@@ -48,13 +48,14 @@ pub(crate) struct PageGeometry {
 
 /// Where a page starts: `top` is what is subtracted from a y coordinate to get
 /// a page-local one, `clip_top` is where the page's content window begins.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PageStart {
     pub(crate) top: f32,
     pub(crate) clip_top: f32,
 }
 
-/// True when a page already holds visible content.
+/// Slop for float comparisons when deciding whether a break is at the current
+/// page start or inside it.
 const BREAK_EPSILON: f32 = 0.5;
 
 pub(crate) fn paginate(
@@ -342,6 +343,78 @@ mod tests {
         windows
             .iter()
             .position(|(lower, upper, _)| top >= *lower - 0.001 && top < *upper)
+    }
+
+    fn line(top: f32, height: f32) -> LineSpan {
+        LineSpan {
+            top,
+            visual_top: top,
+            bottom: top + height,
+            has_text: true,
+        }
+    }
+
+    fn start(top: f32, clip_top: f32) -> PageStart {
+        PageStart { top, clip_top }
+    }
+
+    /// The page starts these inputs produced before the module split. A change
+    /// here is a change in how books are paginated, and needs its own reason -
+    /// the property tests only say the result is self-consistent.
+    #[test]
+    fn page_starts_are_unchanged() {
+        let geometry = PageGeometry {
+            page_height: 100.0,
+            margin_top: 10.0,
+            margin_bottom: 10.0,
+        };
+        let lines: Vec<LineSpan> = (0..10)
+            .map(|index| line(index as f32 * 20.0, 20.0))
+            .collect();
+
+        // Ten 20px lines on a 100px page with 10px margins: two pages of four
+        // lines each (80..160, then 160..180), starting at their line tops.
+        assert_eq!(
+            paginate(&lines, &[], &[], geometry),
+            vec![start(0.0, 0.0), start(70.0, 80.0), start(150.0, 160.0),]
+        );
+
+        // A forced break before the sixth line starts a page at the break (100),
+        // and the remaining lines still break at the page bottom after it.
+        assert_eq!(
+            paginate(&lines, &[], &[100.0], geometry),
+            vec![
+                start(0.0, 0.0),
+                start(70.0, 80.0),
+                start(90.0, 100.0),
+                start(170.0, 180.0),
+            ]
+        );
+
+        // A 60px image at 80..140 fits the page that starts at 80 (its content
+        // window ends at 160), so it does not move anything.
+        let blocks = [BlockSpan {
+            top: 80.0,
+            bottom: 140.0,
+        }];
+        assert_eq!(
+            paginate(&lines, &blocks, &[], geometry),
+            vec![start(0.0, 0.0), start(70.0, 80.0), start(150.0, 160.0),]
+        );
+
+        // An image that is the chunk's first content anchors the first page to
+        // its top (4), so the leading margin does not become a blank page.
+        let lines: Vec<LineSpan> = (0..3)
+            .map(|index| line(80.0 + index as f32 * 20.0, 20.0))
+            .collect();
+        let blocks = [BlockSpan {
+            top: 4.0,
+            bottom: 64.0,
+        }];
+        assert_eq!(
+            paginate(&lines, &blocks, &[], geometry),
+            vec![start(0.0, 4.0), start(70.0, 80.0)]
+        );
     }
 
     proptest! {
