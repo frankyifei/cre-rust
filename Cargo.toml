@@ -29,3 +29,16 @@ rust-version = "1.91"
 
 [profile.release]
 panic = "unwind"
+
+# Blitz has no release newer than 0.3.0-beta.4, so the upgrade pins the crates to
+# a revision of upstream main. anyrender is pinned to the revision Blitz itself
+# pins, so the scene types our rasteriser consumes stay the same as the ones
+# Blitz produces.
+[patch.crates-io]
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "ea07ee716d1547ac9e1e677b577548c705e033f7" }
+blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "ea07ee716d1547ac9e1e677b577548c705e033f7" }
+blitz-paint = { git = "https://github.com/DioxusLabs/blitz", rev = "ea07ee716d1547ac9e1e677b577548c705e033f7" }
+blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "ea07ee716d1547ac9e1e677b577548c705e033f7" }
+anyrender = { git = "https://github.com/DioxusLabs/anyrender", rev = "97d06af9fe8fe1c2cc5916c6d09fba10774d86a6" }
+anyrender_svg = { git = "https://github.com/DioxusLabs/anyrender", rev = "97d06af9fe8fe1c2cc5916c6d09fba10774d86a6" }
+anyrender_vello_cpu = { git = "https://github.com/DioxusLabs/anyrender", rev = "97d06af9fe8fe1c2cc5916c6d09fba10774d86a6" }

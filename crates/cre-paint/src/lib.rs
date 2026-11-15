@@ -2779,7 +2779,7 @@ fn render_page_rgba_vello(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyrender::PaintScene;
+    use anyrender::{AntiAliasing, BoxShadowKind, NonUniformRoundedRect, PaintScene};
 
     #[test]
     fn page_clip_mask_limits_both_axes() {
@@ -2810,6 +2810,7 @@ mod tests {
             Paint::Gradient(&gradient),
             None,
             &kurbo::Rect::new(0.0, 0.0, 16.0, 8.0),
+            AntiAliasing::Enabled,
         );
         let (bitmap, _, _) =
             render_page(&scene, 16, 8, 0.0, 0.0, 16.0, 0.0, 8.0, 0xffffff, 1.0, &[]);
@@ -2839,6 +2840,7 @@ mod tests {
             Paint::Gradient(&gradient),
             None,
             &kurbo::Rect::new(0.0, 0.0, 16.0, 8.0),
+            AntiAliasing::Enabled,
         );
         let (bitmap, _, _) = render_page_vello(&scene, 16, 8, 0.0, 0.0, 16.0, 0.0, 8.0, 0xffffff);
         assert!(
@@ -2898,6 +2900,7 @@ mod tests {
             Color::from_rgba8(255, 0, 0, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);
@@ -2923,6 +2926,7 @@ mod tests {
             Color::from_rgba8(255, 0, 0, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);
@@ -2937,10 +2941,14 @@ mod tests {
         let mut scene = Scene::default();
         scene.draw_box_shadow(
             Affine::IDENTITY,
-            kurbo::Rect::new(3.0, 3.0, 13.0, 13.0),
-            Color::from_rgba8(0, 0, 0, 255),
+            &NonUniformRoundedRect::new(kurbo::Rect::new(3.0, 3.0, 13.0, 13.0), Default::default()),
+            kurbo::Vec2::ZERO,
             0.0,
             2.0,
+            Color::from_rgba8(0, 0, 0, 255),
+            // The test looks at the centre of the shadow, so it needs the kind
+            // that paints under the box.
+            BoxShadowKind::OutsetUnclipped,
         );
         let pixmap = render_tiny(&scene, 16, 16);
         let inside = pixel(&pixmap, 8, 8);
@@ -2972,6 +2980,7 @@ mod tests {
             Color::from_rgba8(0, 0, 0, 255),
             None,
             &kurbo::Line::new((0.0, 6.0), (12.0, 6.0)),
+            AntiAliasing::Enabled,
         );
         let pixmap = render_tiny(&scene, 12, 12);
         let dark = (0..12).filter(|x| pixel(&pixmap, *x, 6).0 < 100).count();
@@ -2982,7 +2991,10 @@ mod tests {
 
     #[test]
     fn filter_brightness_changes_pixels() {
-        let filter = Filter::single(FilterEffect::brightness(2.0));
+        let filter = Filter::single(
+            FilterEffect::brightness(2.0),
+            kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+        );
         let mut scene = Scene::default();
         scene.push_layer(
             AnyFill::NonZero,
@@ -2999,6 +3011,7 @@ mod tests {
             Color::from_rgba8(128, 128, 128, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);
@@ -3022,6 +3035,7 @@ mod tests {
             Paint::Gradient(&gradient),
             None,
             &kurbo::Line::new((0.0, 5.0), (12.0, 5.0)),
+            AntiAliasing::Enabled,
         );
         let pixmap = render_tiny(&scene, 12, 12);
         let left = pixel(&pixmap, 1, 5).0;
@@ -3068,6 +3082,7 @@ mod tests {
             Paint::Gradient(&gradient),
             None,
             &kurbo::Rect::new(0.0, 0.0, 16.0, 16.0),
+            AntiAliasing::Enabled,
         );
         let pixmap = render_tiny(&scene, 16, 16);
         let right = pixel(&pixmap, 14, 8).0;
@@ -3090,6 +3105,7 @@ mod tests {
             Paint::Image(brush),
             None,
             &kurbo::Rect::new(0.0, 0.0, 4.0, 2.0),
+            AntiAliasing::Enabled,
         );
         let pixmap = render_tiny(&scene, 4, 2);
         assert_eq!(pixel(&pixmap, 0, 0), (255, 0, 0, 255));
@@ -3114,6 +3130,7 @@ mod tests {
             Paint::Image(brush),
             None,
             &kurbo::Rect::new(0.0, 0.0, 8.0, 2.0),
+            AntiAliasing::Enabled,
         );
         let pixmap = render_tiny(&scene, 8, 2);
         assert_eq!(pixel(&pixmap, 0, 0), (255, 0, 0, 255));
@@ -3141,6 +3158,7 @@ mod tests {
             Paint::Image(brush),
             None,
             &kurbo::Rect::new(0.0, 0.0, 4.0, 2.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 4, 2);
@@ -3157,6 +3175,7 @@ mod tests {
             Color::from_rgba8(255, 0, 0, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         scene.push_layer(
             AnyFill::NonZero,
@@ -3173,6 +3192,7 @@ mod tests {
             Color::from_rgba8(0, 0, 255, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);
@@ -3193,6 +3213,7 @@ mod tests {
             Color::from_rgba8(255, 0, 0, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         scene.push_clip_layer(
             AnyFill::NonZero,
@@ -3205,6 +3226,7 @@ mod tests {
             Color::from_rgba8(0, 255, 0, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         scene.fill(
@@ -3213,6 +3235,7 @@ mod tests {
             Color::from_rgba8(0, 0, 255, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);
@@ -3236,6 +3259,7 @@ mod tests {
             Color::from_rgba8(255, 0, 0, 255),
             None,
             &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);
@@ -3257,6 +3281,7 @@ mod tests {
             Color::from_rgba8(0, 128, 0, 255),
             None,
             &kurbo::Rect::new(2.0, 2.0, 8.0, 8.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);
@@ -3365,6 +3390,7 @@ mod tests {
             Paint::Image(brush),
             None,
             &kurbo::Rect::new(0.0, 0.0, 4.0, 4.0),
+            AntiAliasing::Enabled,
         );
         let pixmap = render_tiny(&scene, 2, 2);
         assert_eq!(pixel(&pixmap, 0, 0), (255, 0, 0, 255));
@@ -3452,6 +3478,7 @@ mod tests {
             Paint::Image(brush),
             None,
             &kurbo::Rect::new(0.0, 0.0, 1.0, 1.0),
+            AntiAliasing::Enabled,
         );
         let pixmap = render_tiny(&scene, 1, 1);
         let (r, g, b, a) = pixel(&pixmap, 0, 0);
@@ -3466,12 +3493,10 @@ mod tests {
 
     #[test]
     fn drop_shadow_filter_offsets_the_shadow() {
-        let filter = Filter::single(FilterEffect::drop_shadow(
-            2.0,
-            2.0,
-            0.0,
-            Color::from_rgba8(0, 0, 0, 255),
-        ));
+        let filter = Filter::single(
+            FilterEffect::drop_shadow(2.0, 2.0, 0.0, Color::from_rgba8(0, 0, 0, 255)),
+            kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+        );
         let mut scene = Scene::default();
         scene.push_layer(
             AnyFill::NonZero,
@@ -3488,6 +3513,7 @@ mod tests {
             Color::from_rgba8(255, 0, 0, 255),
             None,
             &kurbo::Rect::new(1.0, 1.0, 3.0, 3.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);
@@ -3498,7 +3524,10 @@ mod tests {
 
     #[test]
     fn gaussian_blur_filter_spreads_a_rect() {
-        let filter = Filter::single(FilterEffect::blur(1.5));
+        let filter = Filter::single(
+            FilterEffect::blur(1.5),
+            kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+        );
         let mut scene = Scene::default();
         scene.push_layer(
             AnyFill::NonZero,
@@ -3515,6 +3544,7 @@ mod tests {
             Color::from_rgba8(0, 0, 0, 255),
             None,
             &kurbo::Rect::new(3.0, 3.0, 7.0, 7.0),
+            AntiAliasing::Enabled,
         );
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);

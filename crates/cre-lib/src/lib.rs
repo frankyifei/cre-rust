@@ -1617,6 +1617,9 @@ fn rendered_text_nodes(doc: &HtmlDocument, lines: &[LineBox]) -> std::collection
 
 fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
     if let Some(element) = node.element_data()
+        // A replaced element's own line box holds only the object replacement
+        // character; its rect is paginated as a content box instead.
+        && !is_replaced_element(&element.name.local.to_string())
         && let Some(inline_layout) = element.inline_layout_data.as_ref()
     {
         let root_layout = node.unrounded_layout();
@@ -1653,6 +1656,29 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
                 top
             };
             let text_range = line.text_range();
+            // An inline replaced element (an `<img>`, an inline `<svg>`) is a
+            // line of its own that holds only the object replacement character
+            // U+FFFC. Blitz reports its rect through `collect_content_boxes`,
+            // which is what paginates it; keeping the placeholder line as well
+            // produced two page starts for one tall picture (a blank page
+            // followed by the picture). crengine has no text for it either.
+            //
+            // The line's node is the anonymous block that wraps the picture, so
+            // neither its tag nor its box says "image": the text is the only
+            // signal. TODO(upstream): drop this check once Blitz exposes a
+            // replaced line (or stops laying the placeholder out as text).
+            let placeholder = inline_layout
+                .text
+                .get(text_range.clone())
+                .is_some_and(|text| {
+                    text.contains('\u{FFFC}')
+                        && text
+                            .chars()
+                            .all(|ch| ch == '\u{FFFC}' || ch.is_whitespace())
+                });
+            if placeholder {
+                continue;
+            }
             let class = element_class(node);
             let math = class
                 .map(|value| {
@@ -3885,6 +3911,17 @@ fn extend_lines_for_math(lines: &mut [LineBox], math: &[(f32, f32, bool)]) {
     }
 }
 
+/// True for elements whose box is replaced by outside content: an image, an
+/// inline SVG, a video.
+///
+/// Blitz gives such an element a line box of its own that holds only the
+/// object replacement character U+FFFC. That line is not text — the element's
+/// rect is already a content box — so it must not paginate (a tall picture
+/// otherwise produced two page starts: one for the line, one for the box).
+fn is_replaced_element(tag: &str) -> bool {
+    matches!(tag, "img" | "svg" | "video" | "canvas" | "object" | "embed")
+}
+
 /// Collects the absolute rects of replaced elements (images and friends).
 fn collect_content_boxes(doc: &HtmlDocument, root: &Node) -> Vec<ContentBox> {
     let mut boxes = Vec::new();
@@ -3896,10 +3933,7 @@ fn collect_content_boxes(doc: &HtmlDocument, root: &Node) -> Vec<ContentBox> {
 fn collect_content_boxes_into(doc: &HtmlDocument, node: &Node, out: &mut Vec<ContentBox>) {
     if let Some(element) = node.element_data() {
         let tag = element.name.local.to_string();
-        if matches!(
-            tag.as_str(),
-            "img" | "svg" | "video" | "canvas" | "object" | "embed"
-        ) {
+        if is_replaced_element(&tag) {
             let rects = doc.node_client_rects(node.id);
             let mut pushed = false;
             for rect in &rects {

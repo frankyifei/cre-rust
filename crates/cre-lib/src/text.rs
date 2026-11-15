@@ -17,9 +17,18 @@ impl Document {
 
     pub fn page_text(&self, page: usize) -> Result<String> {
         let lines = self.page_text_lines(page)?;
-        Ok(join_text_boxes(lines.iter().map(|(_, text_box, line)| {
-            (text_box.text.as_str(), *line)
-        })))
+        let text = join_text_boxes(
+            lines
+                .iter()
+                .map(|(_, text_box, line)| (text_box.text.as_str(), *line)),
+        );
+        // Blitz gives a replaced element (an image) the object replacement
+        // character in its text run. crengine's page text has nothing there, and
+        // a picture-only page - a cover, a plate - reads as an empty page, so
+        // the placeholder is dropped here.
+        // TODO(upstream): keep this until Blitz stops putting U+FFFC into the
+        // text runs it reports for replaced elements.
+        Ok(text.replace('\u{FFFC}', ""))
     }
 
     pub fn text_at(&self, position: PagePosition) -> Result<Option<String>> {

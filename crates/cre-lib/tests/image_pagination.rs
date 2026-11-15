@@ -100,6 +100,32 @@ fn small_image_stays_with_the_text() {
         1,
         "a small image must not force a page break"
     );
+    // The image's placeholder line must not swallow the neighbouring text.
+    let text = doc.page_text(1).unwrap();
+    assert!(
+        text.contains("text"),
+        "missing text before the image: {text:?}"
+    );
+    assert!(
+        text.contains("more"),
+        "missing text after the image: {text:?}"
+    );
+}
+
+/// An image inside a paragraph line is text-line content, not a picture page:
+/// the line keeps its words even though Blitz also reports the image's rect.
+#[test]
+fn inline_image_keeps_its_paragraph_text() {
+    let inline = "<p>before <svg width=\"40\" height=\"40\" viewBox=\"0 0 40 40\">\
+                  <rect width=\"40\" height=\"40\" fill=\"#000000\"/></svg> after</p>";
+    let path = write_page("inline.html", inline);
+    let doc = Document::with_options(Path::new(&path), &options()).unwrap();
+    assert_eq!(doc.page_count(), 1, "an inline image must not paginate");
+    let text = doc.page_text(1).unwrap();
+    assert!(
+        text.contains("before") && text.contains("after"),
+        "the paragraph text around an inline image was lost: {text:?}"
+    );
 }
 
 /// Image hit-testing gets screen pixels from KOReader, but `getClientBoundingRect`

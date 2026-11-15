@@ -15,7 +15,7 @@ lz4_flex = "0.11"
 base64 = "0.22"
 anyhow = "1"
 anyrender = "0.14"
-parley = { version = "=0.12.0", default-features = false, features = ["complex-scripts"] }
+parley = { version = "0.13", default-features = false, features = ["complex-scripts"] }
 blitz-dom = { version = "=0.3.0-beta.4", default-features = false, features = [
     "floats",
     "complex-scripts",

@@ -8,9 +8,12 @@
 use std::sync::Arc;
 
 use anyrender::Paint;
+use anyrender::BoxShadowGeometry;
 use anyrender::filters::{Filter, FilterEffect};
-use anyrender::recording::{BoxShadowCommand, ClipCommand, LayerCommand, RenderCommand};
-use kurbo::{Affine, BezPath, RoundedRect, Shape};
+use anyrender::recording::{
+    BoxShadowCommand, ClipCommand, LayerCommand, MaskLayerCommand, RenderCommand,
+};
+use kurbo::{Affine, BezPath, Shape};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
 use tiny_skia::{
     BlendMode as SkBlendMode, FillRule, FilterQuality, Mask, PathBuilder, Pixmap, PixmapPaint,
@@ -119,6 +122,7 @@ impl<'a> Rasterizer<'a> {
                 RenderCommand::GlyphRun(cmd) => self.glyph_run(cmd),
                 RenderCommand::PushLayer(cmd) => self.push_layer(cmd),
                 RenderCommand::PushClipLayer(cmd) => self.push_clip(cmd),
+                RenderCommand::PushMaskLayer(cmd) => self.push_mask_layer(cmd),
                 RenderCommand::PopLayer => self.pop_layer(),
                 RenderCommand::BoxShadow(cmd) => self.box_shadow(cmd),
             }
@@ -171,6 +175,13 @@ impl<'a> Rasterizer<'a> {
                     &mut self.image_cache,
                 );
             }
+            // `Paint::Pattern` (an anyrender_svg `<pattern>` fill, new in
+            // anyrender 97d06af) is not painted here: a pattern is a whole
+            // nested scene, which needs rasterising into a tile before
+            // tiny-skia can use it as a shader. Nothing reaches this arm today
+            // because cre-lib rasterises pattern SVGs to a PNG with resvg
+            // (`rasterize_pattern_svgs`) before Blitz sees them.
+            // TODO(upstream): paint the tile scene and drop that conversion.
             _ => {}
         }
     }
@@ -227,6 +238,21 @@ impl<'a> Rasterizer<'a> {
             &mut self.faces,
             self.glyph_cache,
         );
+    }
+
+    /// `mask-image` and CSS masks: the content drawn until the pop becomes the
+    /// mask for the content drawn before it.
+    ///
+    /// The tiny-skia rasterizer has no mask layers, so this clips to the same
+    /// shape instead. No book we ship uses CSS masks; the fallback keeps the
+    /// command from being silently dropped when one does.
+    fn push_mask_layer(&mut self, cmd: &MaskLayerCommand) {
+        let clip = ClipCommand {
+            fill: cmd.fill,
+            transform: cmd.transform,
+            clip: cmd.clip.clone(),
+        };
+        self.push_clip(&clip);
     }
 
     fn push_clip(&mut self, cmd: &ClipCommand) {
@@ -319,22 +345,52 @@ impl<'a> Rasterizer<'a> {
     }
 
     fn box_shadow(&mut self, cmd: &BoxShadowCommand) {
+        // anyrender's own geometry: it applies CSS `spread` to the box and to
+        // each corner's radius, moves the result by `offset`, and computes the
+        // area the shadow may paint into (`Outset` is cut out of the box,
+        // `Inset` stays inside it).
+        let geometry = BoxShadowGeometry::new(
+            &cmd.box_shape,
+            cmd.offset,
+            cmd.spread,
+            cmd.std_dev,
+            cmd.kind,
+        );
         let transform = self.page_transform * cmd.transform;
-        let path = RoundedRect::new(
-            cmd.rect.x0,
-            cmd.rect.y0,
-            cmd.rect.x1,
-            cmd.rect.y1,
-            cmd.radius.max(0.0),
-        )
-        .to_path(0.1);
+        let (width, height) = (self.width, self.height);
+        let area = geometry
+            .needs_clip()
+            .then(|| shape_mask(&geometry.area, transform, AnyFill::NonZero, width, height))
+            .flatten();
+
         if cmd.std_dev <= 0.5 {
-            let clip = self.clip.as_deref();
+            let clip = push_clip_mask(self.clip.clone(), area);
             let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
-            draw_fill(pixmap, &path, transform, cmd.brush, AnyFill::NonZero, clip);
+            draw_fill(
+                pixmap,
+                &geometry.unblurred_path(),
+                transform,
+                cmd.color,
+                AnyFill::NonZero,
+                clip.as_deref(),
+            );
             return;
         }
-        let (width, height) = (self.width, self.height);
+
+        // The shape to blur: the shadow box, or for an inset shadow the box
+        // around it with the hole cut out, so the blur starts at its edge.
+        let path = if geometry.is_inset() {
+            let outer = geometry
+                .box_shape
+                .bounding_box()
+                .union(geometry.shadow.bounding_box())
+                .inflate(3.0 * geometry.std_dev + 1.0, 3.0 * geometry.std_dev + 1.0);
+            let mut path = outer.to_path(0.1);
+            path.extend(geometry.shadow.to_path(0.1).reverse_subpaths());
+            path
+        } else {
+            geometry.shadow.to_path(0.1)
+        };
         let Some(mut mask) = Mask::new(width, height) else {
             return;
         };
@@ -343,12 +399,13 @@ impl<'a> Rasterizer<'a> {
         };
         mask.fill_path(&sk_path, FillRule::Winding, true, Transform::identity());
         blur_mask(&mut mask, cmd.std_dev as f32);
-        let mask = push_clip_mask(self.clip.clone(), Some(mask));
-        let clip = mask.as_deref();
+        let mask = intersect_optional(area.as_ref(), Some(mask));
+        let clip = push_clip_mask(self.clip.clone(), mask);
+        let clip = clip.as_deref();
         let Some(page) = full_page_path(width, height) else {
             return;
         };
-        let paint = skia_paint(cmd.brush);
+        let paint = skia_paint(cmd.color);
         let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
         pixmap.fill_path(
             &page,
@@ -614,12 +671,15 @@ fn blur_axis(
 fn apply_filter(pixmap: &mut Pixmap, filter: &Filter) {
     for node in filter.nodes() {
         match &node.effect {
-            FilterEffect::GaussianBlur(blur) => blur_pixmap(pixmap, blur.std_deviation),
+            FilterEffect::GaussianBlur(blur) => {
+                // Isotropic blur: the larger axis covers both.
+                blur_pixmap(pixmap, blur.std_deviation_x.max(blur.std_deviation_y))
+            }
             FilterEffect::DropShadow(shadow) => apply_drop_shadow(
                 pixmap,
                 shadow.dx,
                 shadow.dy,
-                shadow.std_deviation,
+                shadow.std_deviation_x.max(shadow.std_deviation_y),
                 shadow.color,
             ),
             FilterEffect::ColorMatrix(matrix) => apply_color_matrix(pixmap, &matrix.0),
