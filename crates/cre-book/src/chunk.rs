@@ -510,9 +510,9 @@ pub fn find_closing_tag(body: &str, from: usize, name: &str) -> Option<usize> {
 ///
 /// This is the ceiling for [`layout_reserve`]; the chunk planner uses it as
 /// is, because a smaller chunk only ever costs a relayout.
-pub const LAYOUT_MEMORY_RESERVE: usize = 24 * 1024 * 1024;
+pub const LAYOUT_MEMORY_RESERVE: usize = crate::memory::WIDE.reserve_bytes;
 
-pub const MAX_CHUNK_BYTES: usize = 128 * 1024;
+pub const MAX_CHUNK_BYTES: usize = crate::memory::WIDE.chunk_max_bytes;
 
 /// Free memory and where the figure came from, for the diagnostics page.
 pub fn memory_available_detail() -> Option<(u64, &'static str)> {
@@ -561,14 +561,14 @@ pub fn memory_available_detail() -> Option<(u64, &'static str)> {
 /// ~4.4 s in four chunks) and expensive in memory. Pagination is unaffected as
 /// long as chunks end at spine-item boundaries, because every spine item
 /// starts a page anyway.
-pub const MIN_CHUNK_BYTES: usize = 64 * 1024;
+pub const MIN_CHUNK_BYTES: usize = crate::memory::WIDE.chunk_min_bytes;
 
 /// Resident cost of keeping a book laid out, per byte of generated HTML
 /// (DOM nodes, computed styles and parley line boxes). Measured whole-book
 /// layouts: 251 kB of XHTML cost 28 MB, 579 kB cost 44 MB. 128 B/B is the
 /// safe upper bound, and chunk *sizing* keeps using it so it errs towards
 /// smaller chunks.
-pub const LAYOUT_BYTES_PER_HTML_BYTE: usize = 128;
+pub const LAYOUT_BYTES_PER_HTML_BYTE: usize = crate::memory::WIDE.layout_bytes_per_html_byte;
 
 /// Bytes the kernel says it can still hand out, if the platform reports it.
 pub fn available_memory_bytes() -> Option<usize> {
@@ -582,25 +582,7 @@ pub fn available_memory_bytes() -> Option<usize> {
 /// estimated decoded bytes, because blitz decodes a chunk's images while
 /// parsing it (a dense illustrated book costs far more than its text).
 pub fn chunk_budgets(available: Option<usize>) -> (usize, Option<usize>, usize) {
-    let Some(available) = available else {
-        return (usize::MAX, None, usize::MAX);
-    };
-    let budget = available
-        .saturating_sub(LAYOUT_MEMORY_RESERVE)
-        .min(available / 2)
-        .max(MIN_CHUNK_BYTES * LAYOUT_BYTES_PER_HTML_BYTE);
-    let text = (budget / LAYOUT_BYTES_PER_HTML_BYTE).clamp(MIN_CHUNK_BYTES, MAX_CHUNK_BYTES);
-    // Images get 60% of the layout budget when there is plenty of memory, but
-    // only a third on a small device: a chunk activation (e.g. jumping to
-    // another part of the book) has to fit next to the reader UI and the page
-    // cache, not just next to the text layout.
-    let image_share = if available < 128 * 1024 * 1024 {
-        budget / 3
-    } else {
-        (budget * 3) / 5
-    };
-    let images = image_share;
-    (text, Some(images), budget)
+    crate::memory::MemoryPolicy::with_available(available).chunk_budgets()
 }
 
 /// Chooses the layout chunk size for `total_html` bytes of generated content.
@@ -611,23 +593,7 @@ pub fn chunk_budgets(available: Option<usize>) -> (usize, Option<usize>, usize) 
 /// the memory actually available, the layout is split so that one chunk's DOM
 /// fits in roughly half of what the kernel can hand out.
 pub fn plan_chunk_bytes(total_html: usize, available: Option<usize>) -> usize {
-    let Some(available) = available else {
-        // No memory information: trust the device rather than degrading the
-        // layout for everyone.
-        return usize::MAX;
-    };
-    // Never plan to use more than half of what is available, and always leave
-    // the reserve free: the layout spike happens while KOReader is also
-    // allocating for the reader UI, and the kernel needs cache headroom.
-    let budget = available
-        .saturating_sub(LAYOUT_MEMORY_RESERVE)
-        .min(available / 2)
-        .max(MIN_CHUNK_BYTES * LAYOUT_BYTES_PER_HTML_BYTE);
-    let max_html = budget / LAYOUT_BYTES_PER_HTML_BYTE;
-    if total_html <= max_html {
-        return usize::MAX;
-    }
-    max_html.clamp(MIN_CHUNK_BYTES, MAX_CHUNK_BYTES)
+    crate::memory::MemoryPolicy::with_available(available).plan_chunk_bytes(total_html)
 }
 
 /// Splits a format that is produced as one HTML document (FB2, TXT, a

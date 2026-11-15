@@ -10,10 +10,9 @@
 use std::fmt;
 
 use cre_book::chunk::{LAYOUT_MEMORY_RESERVE, memory_available_detail};
+use cre_book::memory::memory_total_bytes;
 
-use crate::{
-    CHUNK_DOM_BYTES_PER_HTML_BYTE, ChunkSource, layout_reserve, memory_total_bytes, resident_bytes,
-};
+use crate::{CHUNK_DOM_BYTES_PER_HTML_BYTE, ChunkSource, layout_reserve, resident_bytes};
 
 /// Bytes a page needs in the page index (line entries, page metadata and the
 /// first-line XPointer). A line entry is a node id, a byte offset and a page

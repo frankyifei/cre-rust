@@ -349,7 +349,7 @@ impl Document {
         loop {
             let evicted = {
                 let mut order = self.page_cache_order.borrow_mut();
-                if order.len() <= PAGE_IMAGE_CACHE_CAPACITY {
+                if order.len() <= self.memory.page_image_cache_capacity() {
                     break;
                 }
                 order.remove(0)

@@ -80,6 +80,7 @@ impl Document {
                 options.width,
                 options.height,
                 font_datas,
+                cre_book::memory::MemoryPolicy::detect().image_raster_cache_bytes(),
             )),
             None,
             false,
@@ -133,6 +134,7 @@ impl Document {
             content_width,
             content_height,
             font_datas,
+            cre_book::memory::MemoryPolicy::detect().image_raster_cache_bytes(),
         ));
         match format {
             DocumentFormat::Epub => {
@@ -533,6 +535,7 @@ impl Document {
                         options.width,
                         options.height,
                         font_datas,
+                        cre_book::memory::MemoryPolicy::detect().image_raster_cache_bytes(),
                     )),
                     None,
                     false,
@@ -627,6 +630,7 @@ impl Document {
                     options.width,
                     options.height,
                     font_datas,
+                    cre_book::memory::MemoryPolicy::detect().image_raster_cache_bytes(),
                 ));
                 let html = prepare_page_images(html, &resources, options, &images);
                 // Stream the chunks through the compressor instead of holding
@@ -803,6 +807,7 @@ impl Document {
             layout_height: options.layout_height,
             page_margin: options.page_margin,
             margins: PageMargins::uniform(options.page_margin),
+            memory: cre_book::memory::MemoryPolicy::detect(),
             stylesheet: options.stylesheet.clone(),
             embedded_styles_enabled: options.embedded_styles_enabled,
             font_css_size: options.font_size,
@@ -867,7 +872,7 @@ impl Document {
             _ => {}
         }
         let bytes: usize = self.sources.iter().map(|source| source.text_len).sum();
-        bytes >= LAZY_OPEN_MIN_BYTES
+        bytes >= self.memory.lazy_open_threshold()
     }
 
     /// Overrides the lazy/full open policy for a document that has not been laid

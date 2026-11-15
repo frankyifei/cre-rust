@@ -19,20 +19,18 @@ use blitz_traits::net::NetProvider;
 use parley::FontContext;
 
 use cre_book::ResourceSource;
-use cre_book::chunk::available_memory_bytes;
 use cre_book::images::fit_cover_images;
 
 use crate::page_breaks;
 use crate::xpointer;
 use crate::{
-    ActiveChunk, BackgroundLayout, CHUNK_DOM_BYTES_PER_HTML_BYTE, ChunkLayout, ChunkSource,
-    ContentBox, Document, DocumentOptions, FontBlob, LAYOUT_MEMORY_RESERVE, LayoutPhase, LineBox,
-    LineEntry, LocalPage, PageMargins, PageStart, StageTimer, collect_anchor_maps,
-    collect_content_boxes, collect_line_flows, collect_lines, collect_math_boxes,
-    contains_ignore_ascii_case, create_document, css_page_geometry, document_css_for_svg,
-    extend_lines_for_math, first_non_blank_line_flow, page_chunk_clip_bottom, page_for_node,
-    page_for_spine_node, paginate, parse_text_position, prepare_inline_svgs, rendered_text_nodes,
-    resident_bytes, trim_memory,
+    ActiveChunk, BackgroundLayout, ChunkLayout, ChunkSource, ContentBox, Document, DocumentOptions,
+    FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, PageMargins, PageStart, StageTimer,
+    collect_anchor_maps, collect_content_boxes, collect_line_flows, collect_lines,
+    collect_math_boxes, contains_ignore_ascii_case, create_document, css_page_geometry,
+    document_css_for_svg, extend_lines_for_math, first_non_blank_line_flow, page_chunk_clip_bottom,
+    page_for_node, page_for_spine_node, paginate, parse_text_position, prepare_inline_svgs,
+    rendered_text_nodes, resident_bytes, trim_memory,
 };
 
 /// Trims freed heap pages back to the OS, but only once the resident set has
@@ -130,7 +128,7 @@ impl ChunkLayoutPass {
                         .map(|fixed| document.fixed_size(fixed).1)
                 })
                 .collect(),
-            gate: LayoutMemoryGate::new(),
+            gate: LayoutMemoryGate::new(document.memory.layout_gate_limit()),
             trim: std::sync::Mutex::new(TrimGuard::new()),
         }
     }
@@ -244,13 +242,9 @@ struct LayoutMemoryGate {
 }
 
 impl LayoutMemoryGate {
-    fn new() -> Self {
+    fn new(limit: Option<u64>) -> Self {
         Self {
-            // The chunk planner sizes a chunk so its layout fits in
-            // `available - LAYOUT_MEMORY_RESERVE`; running several at once must
-            // not spend the reserve KOReader keeps for its own widgets.
-            limit: available_memory_bytes()
-                .map(|bytes| bytes.saturating_sub(LAYOUT_MEMORY_RESERVE) as u64),
+            limit,
             active: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -287,12 +281,11 @@ impl LayoutMemoryGate {
 
 /// How many chunk layouts to run at once during the open-time pass.
 ///
-/// One chunk's layout costs roughly `CHUNK_DOM_BYTES_PER_HTML_BYTE` per byte
-/// of its generated HTML, and the pass holds that many DOMs at the same time,
-/// so the count is bounded by the free memory the chunk planner saw (half of
-/// it, leaving room for the page bitmap and the reader). It is also capped at
-/// four: past that the pass is bound by memory bandwidth, not cores.
+/// The count comes from [`cre_book::memory::MemoryPolicy`]: one chunk costs
+/// about one chunk-DOM per HTML byte, the pass holds that many at once, and the
+/// table caps the count. `CRE_LAYOUT_WORKERS` overrides it for experiments.
 fn layout_worker_count(
+    memory: &cre_book::memory::MemoryPolicy,
     remaining: usize,
     largest_html: usize,
     rss_before: Option<u64>,
@@ -304,23 +297,7 @@ fn layout_worker_count(
     {
         return workers.min(remaining.max(1));
     }
-    let cores = std::thread::available_parallelism()
-        .map(|count| count.get())
-        .unwrap_or(1);
-    if cores < 2 || remaining < 1 {
-        return 1;
-    }
-    let (Some(available), Some(rss_after)) = (available_memory_bytes(), rss_after) else {
-        return 1;
-    };
-    // One chunk's layout is planned to fit in what is left after the reserve
-    // the reader keeps; running several at once must not eat into it.
-    let usable = available.saturating_sub(LAYOUT_MEMORY_RESERVE);
-    let estimated = largest_html.saturating_mul(CHUNK_DOM_BYTES_PER_HTML_BYTE);
-    let observed = rss_after.saturating_sub(rss_before.unwrap_or(rss_after)) as usize;
-    let per_chunk = estimated.max(observed).max(1);
-    let headroom = usable.saturating_sub(rss_after as usize);
-    (headroom / per_chunk).clamp(1, cores.min(4)) as usize
+    memory.layout_workers(remaining, largest_html, rss_before, rss_after)
 }
 
 impl Document {
@@ -1100,6 +1077,7 @@ impl Document {
         };
         trim_memory();
         let workers = layout_worker_count(
+            &self.memory,
             count.saturating_sub(2),
             self.sources
                 .iter()

@@ -22,11 +22,10 @@ use blitz_traits::shell::{ColorScheme, Viewport};
 use cre_book::chunk::{
     LAYOUT_BYTES_PER_HTML_BYTE, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, plan_chunk_bytes,
 };
-use cre_book::chunk::{
-    LAYOUT_MEMORY_RESERVE, available_memory_bytes, chunk_budgets, stream_single_document_chunks,
-};
+use cre_book::chunk::{available_memory_bytes, chunk_budgets, stream_single_document_chunks};
 use cre_book::html::attr_value;
 use cre_book::images::normalize_page_images;
+use cre_book::memory::MemoryPolicy;
 use cre_book::normalize_path;
 use cre_book::{GeneratedResources, MapResources, ResourceSource, generated_resource};
 use cre_epub::{EpubBook, HtmlOptions, PageMapItem as RawPageMapItem, TocItem as RawTocItem};
@@ -76,7 +75,6 @@ const SEARCH_FLAGS_DOTALL: i32 = 1 << 5;
 /// laid out at open, which keeps page numbers exact from the first draw and
 /// costs at most a second on the device; above it the reader gets the first page
 /// in a fraction of the time and the rest arrives in the background.
-const LAZY_OPEN_MIN_BYTES: usize = 3 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DocumentFormat {
@@ -352,32 +350,14 @@ struct TocAnchorId {
 /// styles and line boxes do not grow with the book. The low-memory check and
 /// the worker estimate use this figure, so a book is not refused because its
 /// chunks were priced as whole documents.
-const CHUNK_DOM_BYTES_PER_HTML_BYTE: usize = 64;
+const CHUNK_DOM_BYTES_PER_HTML_BYTE: usize = cre_book::memory::WIDE.chunk_dom_bytes_per_html_byte;
 
 /// The reserve the low-memory check assumes, scaled to the device.
 ///
-/// The fixed 24 MB was most of a 38 MB budget, so a book that needed 30 MB was
-/// refused although it fit. A device with little free memory gets an 8 MB
-/// floor instead; a roomy one keeps the old 24 MB.
+/// A thin view of [`MemoryPolicy::layout_reserve`], kept for the diagnostics
+/// that price a document against a hypothetical amount of free memory.
 fn layout_reserve(available: usize) -> usize {
-    (available / 8).clamp(8 * 1024 * 1024, LAYOUT_MEMORY_RESERVE)
-}
-
-/// Installed memory, where the platform reports it (diagnostics only).
-fn memory_total_bytes() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        let info = std::fs::read_to_string("/proc/meminfo").ok()?;
-        info.lines()
-            .find(|line| line.starts_with("MemTotal:"))
-            .and_then(|line| line.split_whitespace().nth(1))
-            .and_then(|value| value.parse::<u64>().ok())
-            .map(|kb| kb.saturating_mul(1024))
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
-    }
+    MemoryPolicy::with_available(Some(available)).layout_reserve()
 }
 
 /// Decoded image bytes that live next to one chunk's DOM on the in-memory
@@ -468,8 +448,6 @@ fn resident_bytes() -> Option<u64> {
         None
     }
 }
-
-const PAGE_IMAGE_CACHE_CAPACITY: usize = 2usize;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FixedLayout {
@@ -806,6 +784,10 @@ pub struct Document {
     layout_height: u32,
     page_margin: f32,
     margins: PageMargins,
+    /// The device's memory limits, probed once at open. Chunk size, reserves,
+    /// caches, the lazy-open threshold and the worker count all come from it;
+    /// see `cre_book::memory`.
+    memory: MemoryPolicy,
     font_css_size: f32,
     viewport_scale: f32,
     font_gamma: f32,
@@ -4664,13 +4646,13 @@ struct ImageRasterCache {
 }
 
 impl ImageRaster {
-    fn with_fonts(width: u32, height: u32, fonts: &[FontBlob]) -> Self {
+    fn with_fonts(width: u32, height: u32, fonts: &[FontBlob], cache_bytes: usize) -> Self {
         Self {
             max_width: width.max(1),
             max_height: height.max(1),
             svg_fonts: svg_font_database(fonts),
             cache: std::sync::Mutex::new(ImageRasterCache {
-                limit: 8 * 1024 * 1024,
+                limit: cache_bytes,
                 ..ImageRasterCache::default()
             }),
             content: std::sync::Mutex::new(std::collections::HashSet::new()),
@@ -5216,7 +5198,12 @@ mod image_placeholder_tests {
 
     #[test]
     fn oversized_content_image_becomes_a_size_placeholder() {
-        let images = ImageRaster::with_fonts(600, 800, &[]);
+        let images = ImageRaster::with_fonts(
+            600,
+            800,
+            &[],
+            cre_book::memory::WIDE.image_raster_cache_bytes,
+        );
         let bytes = png_bytes(1200, 1600);
         // A CSS background image has no other painter: it keeps its pixels.
         assert!(images.placeholder("background.png", &bytes).is_none());
@@ -5255,7 +5242,12 @@ mod image_placeholder_tests {
 
     #[test]
     fn small_content_images_keep_their_intrinsic_size() {
-        let images = ImageRaster::with_fonts(600, 800, &[]);
+        let images = ImageRaster::with_fonts(
+            600,
+            800,
+            &[],
+            cre_book::memory::WIDE.image_raster_cache_bytes,
+        );
         images.set_content_images(["small.png".to_string()]);
         let bytes = png_bytes(300, 400);
         // The placeholder declares the raster's own size, so a small image is

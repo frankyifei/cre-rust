@@ -5,6 +5,7 @@ pub mod css;
 pub mod fonts;
 pub mod html;
 pub mod images;
+pub mod memory;
 pub mod resources;
 pub mod ruby;
 pub mod text;
