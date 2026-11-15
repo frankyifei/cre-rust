@@ -5428,6 +5428,91 @@ mod tests {
         Doc::new(600, 800, 0)
     }
 
+    /// A single-font sfnt with only a `name` table.
+    ///
+    /// `parse_font_face` reads the name table and treats a missing `OS/2` or
+    /// `post` table as "no extra detail", so a font this small is enough to
+    /// pin how names map to `FontFace`.
+    fn tiny_font(names: &[(u16, &str)]) -> Vec<u8> {
+        let mut strings = Vec::new();
+        let mut records = Vec::new();
+        for (name_id, value) in names {
+            let offset = strings.len() as u16;
+            for unit in value.encode_utf16() {
+                strings.extend_from_slice(&unit.to_be_bytes());
+            }
+            let length = strings.len() as u16 - offset;
+            records.extend_from_slice(&3u16.to_be_bytes()); // platform: Windows
+            records.extend_from_slice(&1u16.to_be_bytes()); // encoding: Unicode BMP
+            records.extend_from_slice(&0x0409u16.to_be_bytes()); // language: en-US
+            records.extend_from_slice(&name_id.to_be_bytes());
+            records.extend_from_slice(&length.to_be_bytes());
+            records.extend_from_slice(&offset.to_be_bytes());
+        }
+        let mut name = Vec::new();
+        name.extend_from_slice(&0u16.to_be_bytes()); // version
+        name.extend_from_slice(&(names.len() as u16).to_be_bytes());
+        name.extend_from_slice(&(6 + records.len() as u16).to_be_bytes()); // string offset
+        name.extend_from_slice(&records);
+        name.extend_from_slice(&strings);
+        while name.len() % 4 != 0 {
+            name.push(0);
+        }
+
+        let mut font = Vec::new();
+        font.extend_from_slice(&0x0001_0000u32.to_be_bytes()); // sfnt version
+        font.extend_from_slice(&1u16.to_be_bytes()); // one table
+        font.extend_from_slice(&16u16.to_be_bytes()); // searchRange
+        font.extend_from_slice(&0u16.to_be_bytes()); // entrySelector
+        font.extend_from_slice(&0u16.to_be_bytes()); // rangeShift
+        font.extend_from_slice(b"name");
+        font.extend_from_slice(&0u32.to_be_bytes()); // checksum (not validated)
+        font.extend_from_slice(&28u32.to_be_bytes()); // offset: header + directory
+        font.extend_from_slice(&(name.len() as u32).to_be_bytes());
+        font.extend_from_slice(&name);
+        font
+    }
+
+    /// The font list KOReader shows comes from the `name` table. read-fonts is
+    /// pinned to the version parley uses, so this test is what catches a
+    /// bump that changes how a name record is decoded.
+    #[test]
+    fn font_names_come_from_the_name_table() {
+        let data = tiny_font(&[
+            (1, "Cre Test Family"),
+            (2, "Bold Italic"),
+            (4, "Cre Test Family Bold Italic"),
+            (6, "CreTestFamily-BoldItalic"),
+        ]);
+        let font = read_fonts::FontRef::fonts(&data)
+            .next()
+            .expect("one font in the file")
+            .expect("valid font");
+        let face = parse_font_face(Path::new("/tmp/CreTest.ttf"), &font, 0).expect("face");
+        assert_eq!(face.family, "Cre Test Family");
+        assert_eq!(face.full_name, "Cre Test Family Bold Italic");
+        assert_eq!(face.postscript_name, "CreTestFamily-BoldItalic");
+        assert_eq!(face.weight, 700, "Bold in the name means weight 700");
+        assert!(face.italic, "Italic in the subfamily must be recorded");
+        assert!(!face.monospace);
+        assert!(!face.math);
+    }
+
+    /// A font with no name records at all still needs a stable family, or the
+    /// fonts menu shows an empty entry.
+    #[test]
+    fn a_font_without_names_falls_back_to_the_file_stem() {
+        let data = tiny_font(&[]);
+        let font = read_fonts::FontRef::fonts(&data)
+            .next()
+            .expect("one font in the file")
+            .expect("valid font");
+        let face = parse_font_face(Path::new("/tmp/SomeFont.ttf"), &font, 0).expect("face");
+        assert_eq!(face.family, "SomeFont");
+        assert_eq!(face.weight, 400);
+        assert!(!face.italic);
+    }
+
     #[test]
     fn typography_sliders_become_css() {
         let mut doc = reader_doc();
