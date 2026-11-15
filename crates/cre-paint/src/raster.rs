@@ -38,9 +38,21 @@ struct FullLayer {
     blend: SkBlendMode,
     filter: Option<Arc<Filter>>,
     backdrop_filter: Option<Arc<Filter>>,
-    /// Where the filter can reach; `Rect` means the filter and composite are
-    /// done on that rect only, `OffPage` that the layer was not even allocated.
+    /// Where the filter can reach; `Rect` means the layer renders into a tile
+    /// of that size, `OffPage` that it was not even allocated.
     region: FilterRegion,
+    /// Set when the layer renders into a tile: the page geometry to restore on
+    /// pop. `None` means the layer is page-sized.
+    tile: Option<TileRestore>,
+}
+
+/// Page geometry saved while a filtered layer renders into a tile.
+struct TileRestore {
+    width: u32,
+    height: u32,
+    page_transform: Affine,
+    local_top: f32,
+    local_bottom: f32,
 }
 
 pub(crate) struct Rasterizer<'a> {
@@ -272,13 +284,9 @@ impl<'a> Rasterizer<'a> {
     fn push_layer(&mut self, cmd: &LayerCommand) {
         let old = self.clip.take();
         let transform = self.page_transform * cmd.transform;
-        let mask = shape_mask(&cmd.clip, transform, cmd.fill, self.width, self.height);
-        let clip = push_clip_mask(old.clone(), mask);
-        self.clip = clip.clone();
-        let pixmap = Pixmap::new(self.width, self.height).expect("non-zero layer bitmap");
         // A filtered layer only affects the pixels under its clip grown by the
-        // filter's reach. Text shadows are per line and would otherwise blur
-        // (and composite) a whole page per line - seconds on a shadowed page.
+        // filter's reach. Text shadows are per line and would otherwise blur (and
+        // composite) a whole page per line - seconds on a shadowed page.
         let region = match cmd.filter.as_deref() {
             // `CRE_FULL_PAGE_FILTER=1` restores filtering the whole page, for
             // comparing a page that looks wrong against the slow path.
@@ -291,15 +299,66 @@ impl<'a> Rasterizer<'a> {
             _ => FilterRegion::Page,
         };
         if matches!(region, FilterRegion::OffPage) {
-            // Nothing this layer paints can reach the page. Keep the clip so
-            // the drawing that follows is discarded cheaply, but skip the
-            // bitmap and the filter.
+            // Nothing this layer paints can reach the page (the chunk scene
+            // holds every line, and most shadowed lines are off this page).
+            // Keep the clip so the drawing is discarded, but skip the bitmap
+            // and the filter.
+            let mask = shape_mask(&cmd.clip, transform, cmd.fill, self.width, self.height);
+            self.clip = push_clip_mask(old.clone(), mask);
             self.layers.push(LayerFrame {
                 old_clip: old,
                 full: None,
             });
             return;
         }
+        if let FilterRegion::Rect(tile) = region {
+            // Filtered layer that only covers part of the page: render it into
+            // a tile of that size (a page-sized pixmap and clip mask per line
+            // dominated the cost), then composite it at its origin.
+            //
+            // TODO(upstream): Blitz paints a text shadow as one filtered layer
+            // per *line* - `draw_line_text_shadows` batches the runs of one
+            // line that share a shadow list, not the whole block, so a page of
+            // poetry is one layer per line. Batching per element would make
+            // this a layer or two per page; until then each layer is kept cheap
+            // here (tile-sized, off-page ones skipped).
+            let parent_clip = old.as_deref().and_then(|mask| crop_mask(mask, tile));
+            let tile_restore = TileRestore {
+                width: self.width,
+                height: self.height,
+                page_transform: self.page_transform,
+                local_top: self.local_top,
+                local_bottom: self.local_bottom,
+            };
+            self.width = tile.width();
+            self.height = tile.height();
+            self.page_transform = Affine::translate((-f64::from(tile.x()), -f64::from(tile.y())))
+                * self.page_transform;
+            self.local_top -= tile.y() as f32;
+            self.local_bottom -= tile.y() as f32;
+            let transform = self.page_transform * cmd.transform;
+            let mask = shape_mask(&cmd.clip, transform, cmd.fill, self.width, self.height);
+            self.clip = push_clip_mask(parent_clip, mask);
+            let pixmap = Pixmap::new(self.width, self.height).expect("non-zero layer bitmap");
+            self.layers.push(LayerFrame {
+                old_clip: old,
+                full: Some(FullLayer {
+                    pixmap,
+                    clip: self.clip.clone(),
+                    alpha: cmd.alpha.clamp(0.0, 1.0),
+                    blend: map_blend(cmd.blend),
+                    filter: cmd.filter.clone(),
+                    backdrop_filter: None,
+                    region,
+                    tile: Some(tile_restore),
+                }),
+            });
+            return;
+        }
+        let mask = shape_mask(&cmd.clip, transform, cmd.fill, self.width, self.height);
+        let clip = push_clip_mask(old.clone(), mask);
+        self.clip = clip.clone();
+        let pixmap = Pixmap::new(self.width, self.height).expect("non-zero layer bitmap");
         self.layers.push(LayerFrame {
             old_clip: old,
             full: Some(FullLayer {
@@ -309,7 +368,8 @@ impl<'a> Rasterizer<'a> {
                 blend: map_blend(cmd.blend),
                 filter: cmd.filter.clone(),
                 backdrop_filter: cmd.backdrop_filter.clone(),
-                region,
+                region: FilterRegion::Page,
+                tile: None,
             }),
         });
     }
@@ -319,68 +379,30 @@ impl<'a> Rasterizer<'a> {
             return;
         };
         let old_clip = frame.old_clip;
-        if let Some(mut full) = frame.full {
-            // Filter and composite only the region the layer can affect; the
-            // rest of the page-sized layer is transparent.
-            if let (Some(filter), FilterRegion::Rect(region)) = (&full.filter, full.region)
-                && let Some(mut tile) = full.pixmap.clone_rect(region)
-            {
-                    apply_filter(&mut tile, filter);
-                    self.clip = old_clip;
-                    let parent_clip = self.clip.as_deref();
-                    let parent = pixmap_mut(&mut self.base, &mut self.layers);
-                    parent.draw_pixmap(
-                        region.x(),
-                        region.y(),
-                        tile.as_ref(),
-                        &PixmapPaint {
-                            opacity: full.alpha,
-                            blend_mode: full.blend,
-                            quality: FilterQuality::Nearest,
-                        },
-                        Transform::identity(),
-                    parent_clip,
-                );
-                return;
-            }
+        let Some(mut full) = frame.full else {
+            self.clip = old_clip;
+            return;
+        };
+        if let Some(tile_restore) = full.tile.take() {
+            // Tile-sized filtered layer: filter the tile and composite it at
+            // the origin `filter_region` chose.
             if let Some(filter) = &full.filter {
                 apply_filter(&mut full.pixmap, filter);
             }
+            let FilterRegion::Rect(tile) = full.region else {
+                return;
+            };
             self.clip = old_clip;
+            self.width = tile_restore.width;
+            self.height = tile_restore.height;
+            self.page_transform = tile_restore.page_transform;
+            self.local_top = tile_restore.local_top;
+            self.local_bottom = tile_restore.local_bottom;
             let parent_clip = self.clip.as_deref();
-            let (width, height) = (self.width, self.height);
             let parent = pixmap_mut(&mut self.base, &mut self.layers);
-            if let Some(backdrop) = &full.backdrop_filter {
-                let mut filtered = Pixmap::new(width, height).expect("backdrop bitmap");
-                filtered.draw_pixmap(
-                    0,
-                    0,
-                    parent.as_ref(),
-                    &PixmapPaint {
-                        opacity: 1.0,
-                        blend_mode: SkBlendMode::SourceOver,
-                        quality: FilterQuality::Nearest,
-                    },
-                    Transform::identity(),
-                    None,
-                );
-                apply_filter(&mut filtered, backdrop);
-                parent.draw_pixmap(
-                    0,
-                    0,
-                    filtered.as_ref(),
-                    &PixmapPaint {
-                        opacity: 1.0,
-                        blend_mode: SkBlendMode::Source,
-                        quality: FilterQuality::Nearest,
-                    },
-                    Transform::identity(),
-                    full.clip.as_deref(),
-                );
-            }
             parent.draw_pixmap(
-                0,
-                0,
+                tile.x(),
+                tile.y(),
                 full.pixmap.as_ref(),
                 &PixmapPaint {
                     opacity: full.alpha,
@@ -390,9 +412,55 @@ impl<'a> Rasterizer<'a> {
                 Transform::identity(),
                 parent_clip,
             );
-        } else {
-            self.clip = old_clip;
+            return;
         }
+        if let Some(filter) = &full.filter {
+            apply_filter(&mut full.pixmap, filter);
+        }
+        self.clip = old_clip;
+        let parent_clip = self.clip.as_deref();
+        let (width, height) = (self.width, self.height);
+        let parent = pixmap_mut(&mut self.base, &mut self.layers);
+        if let Some(backdrop) = &full.backdrop_filter {
+            let mut filtered = Pixmap::new(width, height).expect("backdrop bitmap");
+            filtered.draw_pixmap(
+                0,
+                0,
+                parent.as_ref(),
+                &PixmapPaint {
+                    opacity: 1.0,
+                    blend_mode: SkBlendMode::SourceOver,
+                    quality: FilterQuality::Nearest,
+                },
+                Transform::identity(),
+                None,
+            );
+            apply_filter(&mut filtered, backdrop);
+            parent.draw_pixmap(
+                0,
+                0,
+                filtered.as_ref(),
+                &PixmapPaint {
+                    opacity: 1.0,
+                    blend_mode: SkBlendMode::Source,
+                    quality: FilterQuality::Nearest,
+                },
+                Transform::identity(),
+                full.clip.as_deref(),
+            );
+        }
+        parent.draw_pixmap(
+            0,
+            0,
+            full.pixmap.as_ref(),
+            &PixmapPaint {
+                opacity: full.alpha,
+                blend_mode: full.blend,
+                quality: FilterQuality::Nearest,
+            },
+            Transform::identity(),
+            parent_clip,
+        );
     }
 
     fn box_shadow(&mut self, cmd: &BoxShadowCommand) {
@@ -568,6 +636,23 @@ fn is_full_page_rect(path: &BezPath, width: u32, height: u32) -> bool {
 
 /// Intersects the current clip with a new mask, keeping the clip in an `Arc`
 /// so restoring a layer is a pointer clone instead of a full-page copy.
+/// Copies `rect` out of a page-sized mask, so a tile has the parent clip in
+/// its own coordinates.
+fn crop_mask(mask: &Mask, rect: IntRect) -> Option<Arc<Mask>> {
+    let mut out = Mask::new(rect.width(), rect.height())?;
+    let source = mask.data();
+    let source_width = mask.width() as usize;
+    let width = rect.width() as usize;
+    let x = rect.x() as usize;
+    let y = rect.y() as usize;
+    let destination = out.data_mut();
+    for row in 0..rect.height() as usize {
+        let start = (y + row) * source_width + x;
+        destination[row * width..(row + 1) * width].copy_from_slice(&source[start..start + width]);
+    }
+    Some(Arc::new(out))
+}
+
 fn push_clip_mask(current: Option<Arc<Mask>>, new: Option<Mask>) -> Option<Arc<Mask>> {
     match (current, new) {
         (Some(current), Some(mut new)) => {
@@ -776,6 +861,13 @@ fn blur_axis(
     radius: usize,
     horizontal: bool,
 ) {
+    if channels == 4 {
+        // Premultiplied RGBA: walk whole pixels. Looping channel-by-channel
+        // touches each pixel four times with a stride of four bytes, which is
+        // what made a text shadow's per-line blur cost milliseconds.
+        blur_axis_rgba(src, dst, width, height, radius, horizontal);
+        return;
+    }
     let (lines, len) = if horizontal {
         (height, width)
     } else {
@@ -803,6 +895,56 @@ fn blur_axis(
                 }
                 if pos >= radius {
                     sum = sum.saturating_sub(u32::from(src[index(pos - radius)]));
+                }
+            }
+        }
+    }
+}
+
+fn blur_axis_rgba(
+    src: &[u8],
+    dst: &mut [u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    horizontal: bool,
+) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let (lines, len) = if horizontal {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    let stride = width * 4;
+    let window = (radius * 2 + 1) as u32;
+    for line in 0..lines {
+        let base = if horizontal { line * stride } else { line * 4 };
+        let step = if horizontal { 4 } else { stride };
+        let pixel = |pos: usize| base + pos * step;
+        let mut sum = [0u32; 4];
+        for pos in 0..=radius.min(len.saturating_sub(1)) {
+            let at = pixel(pos);
+            for channel in 0..4 {
+                sum[channel] += u32::from(src[at + channel]);
+            }
+        }
+        for pos in 0..len {
+            let at = pixel(pos);
+            for channel in 0..4 {
+                dst[at + channel] = (sum[channel] / window) as u8;
+            }
+            if pos + radius + 1 < len {
+                let next = pixel(pos + radius + 1);
+                for channel in 0..4 {
+                    sum[channel] += u32::from(src[next + channel]);
+                }
+            }
+            if pos >= radius {
+                let old = pixel(pos - radius);
+                for channel in 0..4 {
+                    sum[channel] = sum[channel].saturating_sub(u32::from(src[old + channel]));
                 }
             }
         }
@@ -993,4 +1135,3 @@ mod region_tests {
         ));
     }
 }
-
