@@ -76,7 +76,11 @@ impl Document {
             "",
             Arc::new(EmptyNet),
             ResourceSource::empty(),
-            Arc::new(ImageRaster::new(options.width, options.height)),
+            Arc::new(ImageRaster::with_fonts(
+                options.width,
+                options.height,
+                font_datas,
+            )),
             None,
             false,
             metadata,
@@ -125,7 +129,11 @@ impl Document {
         let content_height = ((options.height as f32 - options.page_margin * 2.0)
             * options.viewport_scale)
             .max(1.0) as u32;
-        let svg_raster = Arc::new(ImageRaster::new(content_width, content_height));
+        let svg_raster = Arc::new(ImageRaster::with_fonts(
+            content_width,
+            content_height,
+            font_datas,
+        ));
         match format {
             DocumentFormat::Epub => {
                 let phase_started = std::time::Instant::now();
@@ -521,7 +529,11 @@ impl Document {
                     "cre://book/",
                     Arc::new(EmptyNet),
                     ResourceSource::empty(),
-                    Arc::new(ImageRaster::new(options.width, options.height)),
+                    Arc::new(ImageRaster::with_fonts(
+                        options.width,
+                        options.height,
+                        font_datas,
+                    )),
                     None,
                     false,
                     metadata,
@@ -611,7 +623,11 @@ impl Document {
                 // pass and the painter use the same namespace as every other
                 // format.
                 let resources = ResourceSource::files(root.clone());
-                let images = Arc::new(ImageRaster::new(options.width, options.height));
+                let images = Arc::new(ImageRaster::with_fonts(
+                    options.width,
+                    options.height,
+                    font_datas,
+                ));
                 let html = prepare_page_images(html, &resources, options, &images);
                 // Stream the chunks through the compressor instead of holding
                 // every chunk's HTML at once; a standalone document chunks the

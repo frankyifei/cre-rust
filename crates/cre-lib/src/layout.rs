@@ -465,7 +465,7 @@ fn layout_chunk_html(
         // see `prepare_inline_svgs`. Text-only chunks skip the work entirely.
         let prepared_svg = contains_ignore_ascii_case(html, "<svg").then(|| {
             let css = document_css_for_svg(html, resources);
-            prepare_inline_svgs(html, &css, options.width)
+            prepare_inline_svgs(html, &css, options.width, font_blobs)
         });
         let html = prepared_svg.as_deref().unwrap_or(html);
         let doc = create_document(

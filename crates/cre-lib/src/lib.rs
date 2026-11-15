@@ -2585,7 +2585,13 @@ pub fn render_svg_image(
     target_width: Option<u32>,
     target_height: Option<u32>,
 ) -> Option<(Vec<u8>, u32, u32)> {
-    render_svg_scaled(data, target_width, target_height, true)
+    render_svg_scaled(
+        data,
+        target_width,
+        target_height,
+        true,
+        &default_svg_fonts(),
+    )
 }
 
 /// Rasterizes an SVG so it fits within `max_width` x `max_height` without ever
@@ -2596,7 +2602,56 @@ pub fn render_svg_image_fit(
     max_width: u32,
     max_height: u32,
 ) -> Option<(Vec<u8>, u32, u32)> {
-    render_svg_scaled(data, Some(max_width), Some(max_height), false)
+    render_svg_scaled(
+        data,
+        Some(max_width),
+        Some(max_height),
+        false,
+        &default_svg_fonts(),
+    )
+}
+
+/// Font database used to rasterise SVG text.
+///
+/// `usvg` turns `<text>` into paths while parsing and reads the fonts from
+/// `usvg::Options::fontdb`. A Kindle has no system fonts, so the reader's fonts
+/// are registered here and every generic family is pointed at them: usvg falls
+/// back to `serif` for a family it cannot find, and that fallback must not be
+/// empty or a cover whose `<text font-family="Arial">` loses its title.
+///
+/// TODO(upstream): Blitz keeps its SVG font database private
+/// (`blitz-dom/src/util.rs`, `load_system_fonts()` only), so the reader fonts
+/// cannot be handed to it; if it grows an API for that, our inline-SVG
+/// rasterisation below can go.
+fn svg_font_database(fonts: &[FontBlob]) -> Arc<resvg::usvg::fontdb::Database> {
+    let mut database = resvg::usvg::fontdb::Database::new();
+    for font in fonts {
+        database.load_font_source(resvg::usvg::fontdb::Source::Binary(font.clone()));
+    }
+    if database.is_empty() {
+        // No reader font configured (tests, tools): use the host's fonts.
+        database.load_system_fonts();
+        return Arc::new(database);
+    }
+    let main = database
+        .faces()
+        .find_map(|face| face.families.first().map(|(name, _)| name.clone()));
+    if let Some(family) = main {
+        database.set_serif_family(&family);
+        database.set_sans_serif_family(&family);
+        database.set_monospace_family(&family);
+        database.set_cursive_family(&family);
+        database.set_fantasy_family(&family);
+    }
+    Arc::new(database)
+}
+
+/// The process-wide database used by the public SVG API, which has no reader
+/// fonts to work with.
+fn default_svg_fonts() -> Arc<resvg::usvg::fontdb::Database> {
+    static FONTS: std::sync::OnceLock<Arc<resvg::usvg::fontdb::Database>> =
+        std::sync::OnceLock::new();
+    FONTS.get_or_init(|| svg_font_database(&[])).clone()
 }
 
 fn render_svg_scaled(
@@ -2604,11 +2659,13 @@ fn render_svg_scaled(
     target_width: Option<u32>,
     target_height: Option<u32>,
     allow_upscale: bool,
+    fonts: &Arc<resvg::usvg::fontdb::Database>,
 ) -> Option<(Vec<u8>, u32, u32)> {
     let mut options = resvg::usvg::Options::default();
-    let mut fontdb = resvg::usvg::fontdb::Database::new();
-    fontdb.load_system_fonts();
-    options.fontdb = std::sync::Arc::new(fontdb);
+    options.font_family = fonts
+        .family_name(&resvg::usvg::fontdb::Family::Serif)
+        .to_string();
+    options.fontdb = Arc::clone(fonts);
 
     let tree = resvg::usvg::Tree::from_data(data, &options).ok()?;
     let size = tree.size();
@@ -4240,9 +4297,9 @@ fn prepare_page_images(
 ///
 /// TODO(upstream): drop both halves once Blitz passes the document's cascaded
 /// `fill`/`stroke` into the inline SVG and `anyrender_svg` renders patterns.
-fn prepare_inline_svgs(html: &str, css: &str, width_hint: u32) -> String {
+fn prepare_inline_svgs(html: &str, css: &str, width_hint: u32, fonts: &[FontBlob]) -> String {
     let styled = apply_document_css_to_inline_svgs(html, &svg_presentation_rules(css));
-    rasterize_pattern_svgs(&styled, width_hint)
+    rasterize_unsupported_inline_svgs(&styled, width_hint, fonts)
 }
 
 /// Copies the SVG presentation rules of a document into every inline `<svg>`.
@@ -4369,22 +4426,41 @@ fn svg_tag_boundary(byte: Option<u8>) -> bool {
     matches!(byte, Some(b'>') | Some(b'/')) || byte.is_some_and(|b| b.is_ascii_whitespace())
 }
 
-/// Rasterizes inline SVGs that paint with a `<pattern>` and swaps the drawing
-/// for the resulting picture. `resvg` supports patterns; `anyrender_svg`, which
-/// blitz-paint uses, does not.
-fn rasterize_pattern_svgs(html: &str, width_hint: u32) -> String {
-    if !contains_ignore_ascii_case(html, "<pattern") {
+/// Rasterizes the inline SVG blocks that Blitz cannot draw correctly and swaps
+/// the drawing for the resulting picture:
+///
+/// * a `<pattern>` fill, because our tiny-skia backend has no pattern shader
+///   yet (anyrender parses it, we do not paint `Paint::Pattern`);
+/// * `<text>`, because usvg inside Blitz reads the system font database, which
+///   is empty on a device — the words would be dropped. Blocking drawings with
+///   `<a>` hotspots are left as vectors when only the text is the problem, so
+///   an image map keeps its links.
+///
+/// TODO(upstream): delete the text half once Blitz can be given the document's
+/// fonts for SVG parsing (see `svg_font_database`).
+fn rasterize_unsupported_inline_svgs(html: &str, width_hint: u32, fonts: &[FontBlob]) -> String {
+    let patterns = contains_ignore_ascii_case(html, "<pattern");
+    let text = contains_ignore_ascii_case(html, "<text");
+    if !patterns && !text {
         return html.to_string();
     }
     let ranges = inline_svg_ranges(html);
     if ranges.is_empty() {
         return html.to_string();
     }
+    // Only built when something actually has to be rasterised: registering a
+    // CJK font is cheap but not free, and most chunks have no such SVG.
+    let mut database: Option<Arc<resvg::usvg::fontdb::Database>> = None;
     let mut out = String::with_capacity(html.len());
     let mut cursor = 0usize;
     for (start, end) in ranges {
         let block = &html[start..end];
-        if !contains_ignore_ascii_case(block, "<pattern") || !pattern_is_referenced(block) {
+        let pattern = contains_ignore_ascii_case(block, "<pattern") && pattern_is_referenced(block);
+        let text = contains_ignore_ascii_case(block, "<text");
+        if !pattern && !text {
+            continue;
+        }
+        if text && !pattern && contains_svg_anchor(block) {
             continue;
         }
         let Some(open_end) = html[start..].find('>').map(|pos| start + pos + 1) else {
@@ -4397,8 +4473,9 @@ fn rasterize_pattern_svgs(html: &str, width_hint: u32) -> String {
         // Twice the CSS size of the drawing keeps it sharp on screen without
         // holding a full-page bitmap per picture.
         let target = (width * 2.0).clamp(240.0, width_hint.max(240) as f32 * 2.0);
+        let database = database.get_or_insert_with(|| svg_font_database(fonts));
         let Some((rgba, raster_width, raster_height)) =
-            render_svg_image(block.as_bytes(), Some(target as u32), None)
+            render_svg_scaled(block.as_bytes(), Some(target as u32), None, true, database)
         else {
             continue;
         };
@@ -4415,6 +4492,24 @@ fn rasterize_pattern_svgs(html: &str, width_hint: u32) -> String {
     }
     out.push_str(&html[cursor..]);
     out
+}
+
+/// True when the drawing contains an `<a>` element (an image-map hotspot).
+fn contains_svg_anchor(block: &str) -> bool {
+    let lower = block.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut from = 0usize;
+    while let Some(pos) = lower[from..].find("<a") {
+        let index = from + pos + 2;
+        if bytes
+            .get(index)
+            .is_none_or(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'>'))
+        {
+            return true;
+        }
+        from = index;
+    }
+    false
 }
 
 /// True when the drawing references one of its own `<pattern>` elements.
@@ -4541,6 +4636,8 @@ type PlaceholderCache = HashMap<(u32, u32), Arc<Vec<u8>>>;
 struct ImageRaster {
     max_width: u32,
     max_height: u32,
+    /// Reader fonts for SVG `<text>`; see `svg_font_database`.
+    svg_fonts: Arc<resvg::usvg::fontdb::Database>,
     cache: std::sync::Mutex<ImageRasterCache>,
     /// Resource keys referenced by `<img>` elements. Only those may become a
     /// placeholder: a CSS `background-image` has no other painter, so it must
@@ -4563,10 +4660,11 @@ struct ImageRasterCache {
 }
 
 impl ImageRaster {
-    fn new(width: u32, height: u32) -> Self {
+    fn with_fonts(width: u32, height: u32, fonts: &[FontBlob]) -> Self {
         Self {
             max_width: width.max(1),
             max_height: height.max(1),
+            svg_fonts: svg_font_database(fonts),
             cache: std::sync::Mutex::new(ImageRasterCache {
                 limit: 8 * 1024 * 1024,
                 ..ImageRasterCache::default()
@@ -4692,7 +4790,13 @@ impl ImageRaster {
         {
             return Some((**hit).clone());
         }
-        let (rgba, width, height) = render_svg_image_fit(bytes, self.max_width, self.max_height)?;
+        let (rgba, width, height) = render_svg_scaled(
+            bytes,
+            Some(self.max_width),
+            Some(self.max_height),
+            false,
+            &self.svg_fonts,
+        )?;
         let png = encode_png(&rgba, width, height)?;
         if let Ok(mut cache) = self.cache.lock() {
             cache.bytes += png.len();
@@ -4977,7 +5081,7 @@ body { font-size: 12px; }
                    <rect width="5" height="5" fill="green"/>
                  </pattern></defs>
                  <rect width="20" height="20" fill="url(#p)"/></svg>"#;
-        let out = rasterize_pattern_svgs(pattern, 600);
+        let out = rasterize_unsupported_inline_svgs(pattern, 600, &[]);
         assert!(
             out.contains("<image x=\"0\" y=\"0\" width=\"20\" height=\"20\""),
             "{out}"
@@ -4986,11 +5090,90 @@ body { font-size: 12px; }
         assert!(!out.contains("<pattern"));
 
         let plain = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="5" height="5" fill="green"/></svg>"#;
-        assert_eq!(rasterize_pattern_svgs(plain, 600), plain);
+        assert_eq!(rasterize_unsupported_inline_svgs(plain, 600, &[]), plain);
 
         // A `<pattern>` nobody references still paints fine as vectors.
         let unused = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><defs><pattern id="p" width="10%" height="10%"/></defs><rect width="5" height="5" fill="green"/></svg>"#;
-        assert_eq!(rasterize_pattern_svgs(unused, 600), unused);
+        assert_eq!(rasterize_unsupported_inline_svgs(unused, 600, &[]), unused);
+    }
+
+    /// Inline SVG text is rasterised before Blitz parses the chunk: Blitz's own
+    /// usvg has the system fonts only (none on a device), and our rasteriser
+    /// has the reader's. A drawing with image-map hotspots keeps its vectors,
+    /// because turning it into a picture would drop the links.
+    #[test]
+    fn inline_svg_text_becomes_a_picture_unless_it_has_hotspots() {
+        let plain = r##"<p>x</p><svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><text x="10" y="50" font-size="20">Hi</text></svg><p>y</p>"##;
+        let out = rasterize_unsupported_inline_svgs(plain, 600, &[]);
+        assert!(
+            !contains_ignore_ascii_case(&out, "<text"),
+            "the text should be part of the picture: {out}"
+        );
+        assert!(out.contains("<image"), "{out}");
+        assert!(out.contains("data:image/png;base64,"), "{out}");
+        assert!(
+            out.contains("<p>x</p>") && out.contains("<p>y</p>"),
+            "{out}"
+        );
+
+        let map = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><text x="10" y="50">Hi</text><a href="chapter2"><rect width="50" height="50" fill-opacity="0"/></a></svg>"##;
+        assert_eq!(
+            rasterize_unsupported_inline_svgs(map, 600, &[]),
+            map,
+            "an image map must keep its hotspots"
+        );
+    }
+
+    /// SVG `<text>` is converted to paths while parsing, using the fonts in
+    /// the database we build. On a device that database has no system fonts,
+    /// so the reader's font must be the one that draws the words - including
+    /// when the drawing asks for a family nobody has.
+    #[test]
+    fn svg_text_falls_back_to_the_reader_font() {
+        let font = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
+        let Some(blob) = load_font_blob(Path::new(font)) else {
+            return;
+        };
+        let fonts = svg_font_database(std::slice::from_ref(&blob));
+        assert_eq!(fonts.len(), 1, "only the reader font may be registered");
+        assert_eq!(
+            fonts.family_name(&resvg::usvg::fontdb::Family::Serif),
+            "DejaVu Serif",
+            "the generic families must resolve to the reader font"
+        );
+
+        // A 10x10 marker proves the drawing was rasterised; anything above its
+        // 100 pixels is the text.
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120" viewBox="0 0 300 120">
+  <rect x="0" y="0" width="10" height="10" fill="#000000"/>
+  <text x="10" y="80" font-size="40" font-family="No Such Family" fill="#000000">Cover</text>
+</svg>"##;
+        let (rgba, width, height) =
+            render_svg_scaled(svg, None, None, true, &fonts).expect("rasterised");
+        assert_eq!((width, height), (300, 120));
+        let dark = rgba
+            .chunks_exact(4)
+            .filter(|pixel| pixel[0] < 128 && pixel[3] > 0)
+            .count();
+        assert!(
+            dark > 200,
+            "SVG text did not use the reader font: {dark} dark pixels (marker alone is 100)"
+        );
+
+        // Control: the same font without the generic aliases draws nothing,
+        // because usvg only falls back to `serif` and that family is empty.
+        let mut raw = resvg::usvg::fontdb::Database::new();
+        raw.load_font_source(resvg::usvg::fontdb::Source::Binary(blob));
+        let raw = Arc::new(raw);
+        let (control, _, _) = render_svg_scaled(svg, None, None, true, &raw).expect("rasterised");
+        let control_dark = control
+            .chunks_exact(4)
+            .filter(|pixel| pixel[0] < 128 && pixel[3] > 0)
+            .count();
+        assert_eq!(
+            control_dark, 100,
+            "without the generic aliases the text must be dropped (marker only)"
+        );
     }
 
     #[test]
@@ -5025,7 +5208,7 @@ mod image_placeholder_tests {
 
     #[test]
     fn oversized_content_image_becomes_a_size_placeholder() {
-        let images = ImageRaster::new(600, 800);
+        let images = ImageRaster::with_fonts(600, 800, &[]);
         let bytes = png_bytes(1200, 1600);
         // A CSS background image has no other painter: it keeps its pixels.
         assert!(images.placeholder("background.png", &bytes).is_none());
@@ -5064,7 +5247,7 @@ mod image_placeholder_tests {
 
     #[test]
     fn small_content_images_keep_their_intrinsic_size() {
-        let images = ImageRaster::new(600, 800);
+        let images = ImageRaster::with_fonts(600, 800, &[]);
         images.set_content_images(["small.png".to_string()]);
         let bytes = png_bytes(300, 400);
         // The placeholder declares the raster's own size, so a small image is
