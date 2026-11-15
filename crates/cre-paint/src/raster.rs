@@ -7,8 +7,8 @@
 
 use std::sync::Arc;
 
-use anyrender::Paint;
 use anyrender::BoxShadowGeometry;
+use anyrender::Paint;
 use anyrender::filters::{Filter, FilterEffect};
 use anyrender::recording::{
     BoxShadowCommand, ClipCommand, LayerCommand, MaskLayerCommand, RenderCommand,
