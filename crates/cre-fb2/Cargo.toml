@@ -7,6 +7,6 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23"
 cre-book = { path = "../cre-book" }
 roxmltree = "0.21"
