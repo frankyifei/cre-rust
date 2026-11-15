@@ -54,6 +54,7 @@ pub mod fonts;
 
 mod memory_report;
 mod page_breaks;
+mod pagination;
 mod position;
 mod xpointer;
 
@@ -331,11 +332,8 @@ pub(crate) struct LineBox {
     pub(crate) sort_top: f32,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PageStart {
-    pub(crate) top: f32,
-    pub(crate) clip_top: f32,
-}
+/// Where a page starts; defined by the pagination module, which owns the rules.
+pub(crate) use pagination::PageStart;
 
 struct TocAnchorId {
     resource: String,
@@ -1746,6 +1744,8 @@ impl StageTimer {
     }
 }
 
+/// Paginates a chunk: maps the line boxes and image boxes into the pure
+/// spans `pagination` works on.
 fn paginate(
     lines: &[LineBox],
     boxes: &[ContentBox],
@@ -1754,174 +1754,32 @@ fn paginate(
     margin_top: f32,
     margin_bottom: f32,
 ) -> Vec<PageStart> {
-    const BREAK_EPSILON: f32 = 0.5;
-
-    // The first page starts at the top margin, but never below the first
-    // line: documents whose content begins above the configured top margin
-    // (e.g. a bare HTML file without the generator's body padding) must not
-    // lose their opening line.
-    let first_top = lines
-        .first()
-        .map(|line| line.visual_top)
-        .into_iter()
-        .chain(boxes.first().map(|box_| box_.top))
-        .fold(f32::INFINITY, f32::min);
-    let first_clip_top = if first_top.is_finite() {
-        first_top.min(margin_top)
-    } else {
-        margin_top
-    };
-    let page_content_height = (page_height - margin_top - margin_bottom).max(1.0);
-    let mut starts = vec![PageStart {
-        top: 0.0,
-        clip_top: first_clip_top,
-    }];
-    let mut forced_index = 0usize;
-    let mut pending_break = false;
-    // Where the pending forced break starts the page. It is the element's own
-    // top, not the first line's: a section that opens with a top margin (a
-    // chapter title pushed 40% down, say) keeps that margin on the new page
-    // instead of having it trimmed away.
-    let mut pending_break_at: Option<f32> = None;
-    // Visible content on the current page: a line with text or an image box.
-    // A chunk starts on a fresh page, so a break before its very first content
-    // would only add an empty page.
-    let mut page_has_content = false;
-
-    // Walk lines and image boxes together, in document order.
-    let mut items: Vec<(f32, Option<usize>, Option<usize>)> =
-        Vec::with_capacity(lines.len() + boxes.len());
-    for (index, line) in lines.iter().enumerate() {
-        items.push((line.visual_top, Some(index), None));
-    }
-    for (index, box_) in boxes.iter().enumerate() {
-        items.push((box_.top, None, Some(index)));
-    }
-    items.sort_by(|left, right| left.0.total_cmp(&right.0));
-
-    for (_, line_slot, box_slot) in items {
-        if let Some(box_index) = box_slot {
-            let box_ = &boxes[box_index];
-            // A spine item can start with an image instead of text (image-only
-            // chapters, pre-paginated manga pages). Forced page breaks were
-            // only consumed in the text-line branch, so the break at such a
-            // section was ignored and two spine items shared a page. Consume
-            // the break here too, before deciding whether the image fits.
-            while forced_index < forced_breaks.len()
-                && forced_breaks[forced_index] <= box_.top + BREAK_EPSILON
-            {
-                if forced_breaks[forced_index] > starts.last().unwrap().clip_top + BREAK_EPSILON
-                    && box_.top > starts.last().unwrap().clip_top + BREAK_EPSILON
-                    && page_has_content
-                {
-                    let clip_top = forced_breaks[forced_index].min(box_.top);
-                    starts.push(PageStart {
-                        top: (clip_top - margin_top).max(0.0),
-                        clip_top,
-                    });
-                    page_has_content = false;
-                }
-                forced_index += 1;
-            }
-            let current_clip_top = starts.last().unwrap().clip_top;
-            if pending_break && page_has_content && box_.top > current_clip_top + BREAK_EPSILON {
-                starts.push(PageStart {
-                    top: (box_.top - margin_top).max(0.0),
-                    clip_top: box_.top,
-                });
-            }
-            pending_break = false;
-            let current_clip_top = starts.last().unwrap().clip_top;
-            let clip_bottom = starts.last().unwrap().top + page_height - margin_bottom;
-            let height = box_.bottom - box_.top;
-            // Keep an image whole: start a new page when it does not fit in
-            // the space left, unless it is taller than a page even on its own
-            // (then it has to be clipped, which the CSS max-height prevents).
-            if box_.bottom > clip_bottom
-                && box_.top > current_clip_top
-                && height <= page_content_height
-            {
-                if page_has_content {
-                    starts.push(PageStart {
-                        top: (box_.top - margin_top).max(0.0),
-                        clip_top: box_.top,
-                    });
-                } else {
-                    // Only blank space (a leading margin or padding) is above
-                    // the picture, so moving it down would leave an empty page:
-                    // start this page at the picture instead, which is what a
-                    // browser does when a page begins with a full-page image.
-                    let start = starts.last_mut().unwrap();
-                    start.clip_top = box_.top;
-                    start.top = (box_.top - margin_top).max(0.0);
-                }
-            }
-            page_has_content = true;
-            continue;
-        }
-        let Some(line_index) = line_slot else {
-            continue;
-        };
-        let line = &lines[line_index];
-        let current = starts.last().unwrap();
-        while forced_index < forced_breaks.len()
-            && forced_breaks[forced_index] <= line.visual_top + BREAK_EPSILON
-        {
-            if forced_breaks[forced_index] > current.clip_top + BREAK_EPSILON
-                && line.top > current.clip_top + BREAK_EPSILON
-            {
-                pending_break = true;
-                pending_break_at = Some(forced_breaks[forced_index]);
-            }
-            forced_index += 1;
-        }
-
-        // A page that only holds an empty line box is a blank page between two
-        // chapters, and it cannot produce an XPointer. Wait for the first line
-        // that carries text instead.
-        let has_text = line.text_end > line.text_start;
-        if pending_break && has_text {
-            pending_break = false;
-            if page_has_content {
-                starts.push(page_start_for_break(
-                    line,
-                    pending_break_at.take(),
-                    margin_top,
-                ));
-                // The break already starts a page at this line; running the
-                // height check as well pushed a second start for the same line,
-                // which made an empty page and a duplicate start XPointer.
-                page_has_content = true;
-                continue;
-            }
-        }
-
-        let current = starts.last().unwrap();
-        let clip_bottom = current.top + page_height - margin_bottom;
-        if has_text && line.bottom > clip_bottom && line.top > current.clip_top {
-            starts.push(page_start_for_line(line, margin_top));
-        }
-        if has_text {
-            page_has_content = true;
-        }
-    }
-    starts
-}
-
-/// Page start for a forced break: the break's own position when it is above
-/// the line (so a leading margin stays visible), never below the line.
-fn page_start_for_break(line: &LineBox, at: Option<f32>, margin_top: f32) -> PageStart {
-    let clip_top = at.unwrap_or(line.visual_top).min(line.visual_top);
-    PageStart {
-        top: (clip_top - margin_top).max(0.0),
-        clip_top,
-    }
-}
-
-fn page_start_for_line(line: &LineBox, margin_top: f32) -> PageStart {
-    let clip_top = line.visual_top;
-    let top = (clip_top - margin_top).max(0.0);
-    PageStart { top, clip_top }
+    let spans: Vec<pagination::LineSpan> = lines
+        .iter()
+        .map(|line| pagination::LineSpan {
+            top: line.top,
+            visual_top: line.visual_top,
+            bottom: line.bottom,
+            has_text: line.text_end > line.text_start,
+        })
+        .collect();
+    let blocks: Vec<pagination::BlockSpan> = boxes
+        .iter()
+        .map(|box_| pagination::BlockSpan {
+            top: box_.top,
+            bottom: box_.bottom,
+        })
+        .collect();
+    pagination::paginate(
+        &spans,
+        &blocks,
+        forced_breaks,
+        pagination::PageGeometry {
+            page_height,
+            margin_top,
+            margin_bottom,
+        },
+    )
 }
 
 fn collect_anchor_maps(root: &Node) -> HashMap<(String, Option<String>), NodeId> {

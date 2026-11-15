@@ -65,6 +65,7 @@ resvg = { version = "0.50.0", default-features = false, features = [
 url = "2"
 
 [dev-dependencies]
+proptest = "1"
 # The integration tests build a synthetic EPUB; nothing in the engine
 # reads or writes a zip (that is `cre-epub`'s container).
 zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
