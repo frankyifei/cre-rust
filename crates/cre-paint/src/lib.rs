@@ -9,7 +9,8 @@ use peniko::{Color, Extend as PenikoExtend, Fill as AnyFill, Gradient, GradientK
 use tiny_skia::{
     FillRule, GradientStop as SkGradientStop, LineCap, LineJoin,
     LinearGradient as SkLinearGradient, Mask, Paint as SkPaint, PathBuilder, Pixmap, PixmapRef,
-    RadialGradient as SkRadialGradient, Shader, SpreadMode, Stroke as SkStroke, Transform,
+    RadialGradient as SkRadialGradient, Shader, SpreadMode, Stroke as SkStroke,
+    SweepGradient as SkSweepGradient, Transform,
 };
 
 mod raster;
@@ -1505,9 +1506,9 @@ fn gradient_shader(gradient: &Gradient, transform: Affine) -> Option<Shader<'sta
             );
             SkRadialGradient::new(
                 start,
-                // 0.12 added a start radius; 0.0 is the old behaviour (a point
-                // source).
-                0.0,
+                // 0.12 renders a two-point conical gradient from the start
+                // radius; peniko carries it for focal (`fx`/`fr`) gradients.
+                position.start_radius.max(0.0),
                 end,
                 position.end_radius.max(0.0001),
                 stops,
@@ -1515,126 +1516,21 @@ fn gradient_shader(gradient: &Gradient, transform: Affine) -> Option<Shader<'sta
                 transform,
             )
         }
-        // tiny-skia has no sweep shader; the caller falls back to
-        // `draw_sweep_fill`, which evaluates the angle per pixel.
-        GradientKind::Sweep(_) => None,
-    }
-}
-
-/// Splits a peniko gradient into ordered `(offset, straight RGBA)` stops.
-fn gradient_stop_list(gradient: &Gradient) -> Vec<(f32, [u8; 4])> {
-    gradient
-        .stops
-        .iter()
-        .map(|stop| {
-            let rgba = stop
-                .color
-                .to_alpha_color::<peniko::color::Srgb>()
-                .to_rgba8();
-            (stop.offset, [rgba.r, rgba.g, rgba.b, rgba.a])
-        })
-        .collect()
-}
-
-fn interpolate_rgba(from: [u8; 4], to: [u8; 4], t: f32) -> [u8; 4] {
-    let lerp = |a: u8, b: u8| {
-        (f32::from(a) * (1.0 - t) + f32::from(b) * t)
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
-    [
-        lerp(from[0], to[0]),
-        lerp(from[1], to[1]),
-        lerp(from[2], to[2]),
-        lerp(from[3], to[3]),
-    ]
-}
-
-fn color_at_offset(stops: &[(f32, [u8; 4])], t: f32) -> [u8; 4] {
-    let Some(first) = stops.first().copied() else {
-        return [0, 0, 0, 0];
-    };
-    if t <= first.0 {
-        return first.1;
-    }
-    for pair in stops.windows(2) {
-        let (start, from) = pair[0];
-        let (end, to) = pair[1];
-        if t <= end {
-            if end <= start {
-                return to;
+        GradientKind::Sweep(position) => {
+            let center =
+                tiny_skia::Point::from_xy(position.center.x as f32, position.center.y as f32);
+            // tiny-skia measures sweep angles in degrees and requires them in
+            // order; peniko's are radians.
+            let mut start = position.start_angle.to_degrees();
+            let mut end = position.end_angle.to_degrees();
+            while end <= start {
+                end += 360.0;
             }
-            return interpolate_rgba(from, to, (t - start) / (end - start));
-        }
-    }
-    stops.last().map(|stop| stop.1).unwrap_or([0, 0, 0, 0])
-}
-
-/// tiny-skia has no sweep (conic) shader, so conic gradients are filled by
-/// evaluating the angle per pixel. Slower than a shader, but conic gradients
-/// are rare and the alternative is dropping the fill entirely.
-#[allow(clippy::too_many_arguments)]
-fn draw_sweep_fill(
-    pixmap: &mut Pixmap,
-    shape: &BezPath,
-    fill: AnyFill,
-    fill_transform: Affine,
-    gradient: &Gradient,
-    brush_transform: Option<Affine>,
-    clip_mask: Option<&Mask>,
-) {
-    let GradientKind::Sweep(sweep) = &gradient.kind else {
-        return;
-    };
-    let stops = gradient_stop_list(gradient);
-    if stops.is_empty() {
-        return;
-    }
-    let shape_mask =
-        raster::shape_mask(shape, fill_transform, fill, pixmap.width(), pixmap.height());
-    let mask = raster::intersect_optional(clip_mask, shape_mask);
-    let mask_data = mask.as_ref().map(|mask| mask.data());
-    let Some(bounds) = device_bounds(shape, fill_transform, pixmap.width(), pixmap.height()) else {
-        return;
-    };
-    let to_gradient = (fill_transform * brush_transform.unwrap_or(Affine::IDENTITY)).inverse();
-    let center = sweep.center;
-    let span = sweep.end_angle - sweep.start_angle;
-    if !span.is_finite() || span.abs() < 1e-6 {
-        return;
-    }
-    let page_width = pixmap.width();
-    let data = pixmap.data_mut();
-    for py in bounds.1..bounds.3 {
-        let mask_row = mask_data.map(|_| py as usize * page_width as usize);
-        for px in bounds.0..bounds.2 {
-            let mask_a = match (mask_data, mask_row) {
-                (Some(mask), Some(row_start)) => mask[row_start + px as usize] as f32 / 255.0,
-                _ => 1.0,
-            };
-            if mask_a <= 0.0 {
-                continue;
+            while start < 0.0 {
+                start += 360.0;
+                end += 360.0;
             }
-            let p = to_gradient * Point::new(px as f64 + 0.5, py as f64 + 0.5);
-            let angle = (p.y - center.y).atan2(p.x - center.x) as f32;
-            let rel = (angle - sweep.start_angle).rem_euclid(std::f32::consts::TAU);
-            let t = rel / span.abs();
-            let t = match gradient.extend {
-                PenikoExtend::Pad => t,
-                PenikoExtend::Repeat => t.rem_euclid(1.0),
-                PenikoExtend::Reflect => {
-                    let t = t.rem_euclid(2.0);
-                    if t > 1.0 { 2.0 - t } else { t }
-                }
-            };
-            let rgba = color_at_offset(&stops, t);
-            let alpha = (f32::from(rgba[3]) / 255.0) * mask_a;
-            if alpha <= 0.0 {
-                continue;
-            }
-            blend_pixel_data(
-                data, page_width, px as u32, py as u32, rgba[0], rgba[1], rgba[2], alpha,
-            );
+            SkSweepGradient::new(center, start, end, stops, spread, transform)
         }
     }
 }

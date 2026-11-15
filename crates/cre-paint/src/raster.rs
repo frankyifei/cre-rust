@@ -19,8 +19,8 @@ use tiny_skia::{
 
 use super::{
     AnyFill, ImageCache, Scene, covers_page, draw_fill, draw_fill_shader, draw_glyphs,
-    draw_glyphs_with_brush, draw_image_fill, draw_stroke, draw_sweep_fill, gradient_shader,
-    image_draw_stats, skia_paint, solid_color, to_skia_path,
+    draw_glyphs_with_brush, draw_image_fill, draw_stroke, gradient_shader, image_draw_stats,
+    skia_paint, solid_color, to_skia_path,
 };
 
 struct LayerFrame {
@@ -157,16 +157,6 @@ impl<'a> Rasterizer<'a> {
                 let brush_transform = cmd.brush_transform.unwrap_or(Affine::IDENTITY);
                 if let Some(shader) = gradient_shader(gradient, transform * brush_transform) {
                     draw_fill_shader(pixmap, &cmd.shape, transform, shader, cmd.fill, clip);
-                } else if matches!(gradient.kind, peniko::GradientKind::Sweep(_)) {
-                    draw_sweep_fill(
-                        pixmap,
-                        &cmd.shape,
-                        cmd.fill,
-                        transform,
-                        gradient,
-                        cmd.brush_transform,
-                        clip,
-                    );
                 }
             }
             Paint::Image(image) => {
