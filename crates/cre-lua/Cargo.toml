@@ -23,5 +23,4 @@ anyhow = "1"
 cre-lib = { path = "../cre-lib" }
 libc = "0.2"
 mlua = { version = "0.11", features = ["luajit", "module"] }
-read-fonts = "0.46.0"
 regex.workspace = true

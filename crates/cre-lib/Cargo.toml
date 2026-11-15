@@ -46,6 +46,9 @@ image = { version = "0.25", default-features = false, features = [
 percent-encoding = "2"
 regex.workspace = true
 png = "0.18"
+# Font metadata (names, weight, style) for the reader's font list; kept on
+# the same version parley/skrifa resolve, so there is only one copy.
+read-fonts = "0.46.0"
 # SVG rasteriser. `usvg` 0.50 (the parser) is already in the graph because
 # blitz's `anyrender_svg` uses the same release, so this adds only resvg's own
 # renderer plus the decoders `raster-images` turns on (gif/webp/jpeg). Dropping

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_int};
 use std::hash::{Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -7,10 +7,13 @@ use std::ptr;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use cre_lib::fonts::{
+    FontFace, available_weights, family_names, normalize_face_name, parse_font_metadata,
+    select_font_face, sort_font_faces,
+};
 use cre_lib::{Document, DocumentFormat, DocumentOptions};
 use mlua::ffi as lua;
 use mlua::lua_State;
-use read_fonts::TableProvider;
 
 mod bridge_helpers;
 use bridge_helpers::*;
@@ -807,21 +810,6 @@ impl Doc {
     }
 }
 
-#[derive(Clone)]
-struct FontFace {
-    family: String,
-    full_name: String,
-    postscript_name: String,
-    path: PathBuf,
-    index: i32,
-    weight: i32,
-    italic: bool,
-    monospace: bool,
-    math: bool,
-    color: bool,
-    bitmap: bool,
-}
-
 struct CreImage {
     image: Option<(Vec<u8>, u32, u32)>,
 }
@@ -888,287 +876,18 @@ fn registered_font_faces() -> Vec<FontFace> {
     }
 }
 
-fn sort_font_faces(faces: &mut [FontFace]) {
-    faces.sort_by(|left, right| {
-        left.family
-            .to_lowercase()
-            .cmp(&right.family.to_lowercase())
-            .then_with(|| left.weight.cmp(&right.weight))
-            .then_with(|| left.italic.cmp(&right.italic))
-            .then_with(|| left.path.cmp(&right.path))
-            .then_with(|| left.index.cmp(&right.index))
-    });
-}
-
-fn parse_font_metadata(path: &Path) -> Vec<FontFace> {
-    // Fonts can be tens of megabytes (CJK system fonts) and this runs for
-    // every registered face during startup; mmap them instead of reading a
-    // fresh heap copy each time.
-    let Some(blob) = cre_lib::load_font_blob(path) else {
-        return Vec::new();
-    };
-    let data: &[u8] = (*blob).as_ref();
-    read_fonts::FontRef::fonts(data)
-        .enumerate()
-        .filter_map(|(index, font)| {
-            font.ok()
-                .and_then(|font| parse_font_face(path, &font, index))
-        })
-        .collect()
-}
-
-fn parse_font_face(path: &Path, font: &read_fonts::FontRef<'_>, index: usize) -> Option<FontFace> {
-    let subfamily = font_name(font, read_fonts::types::NameId::TYPOGRAPHIC_SUBFAMILY_NAME)
-        .or_else(|| font_name(font, read_fonts::types::NameId::SUBFAMILY_NAME))
-        .unwrap_or_default();
-    let full_name = font_name(font, read_fonts::types::NameId::FULL_NAME).unwrap_or_default();
-    let postscript_name =
-        font_name(font, read_fonts::types::NameId::POSTSCRIPT_NAME).unwrap_or_default();
-    let stem = path.file_stem()?.to_string_lossy().into_owned();
-    let family = font_name(font, read_fonts::types::NameId::WWS_FAMILY_NAME)
-        .or_else(|| font_name(font, read_fonts::types::NameId::TYPOGRAPHIC_FAMILY_NAME))
-        .or_else(|| font_name(font, read_fonts::types::NameId::FAMILY_NAME))
-        .filter(|value| !value.is_empty())
-        .or_else(|| infer_family(&full_name, &postscript_name))
-        .filter(|value| !value.is_empty())
-        .unwrap_or(stem);
-    if family.is_empty() {
-        return None;
-    }
-
-    let mut weight = infer_weight(&format!("{family} {subfamily} {postscript_name}"));
-    let mut italic = contains_style_word(&subfamily, "italic")
-        || contains_style_word(&subfamily, "oblique")
-        || contains_style_word(&postscript_name, "italic")
-        || contains_style_word(&postscript_name, "oblique");
-    if let Ok(os2) = font.os2() {
-        weight = i32::from(os2.us_weight_class());
-        italic |= os2
-            .fs_selection()
-            .intersects(read_fonts::tables::os2::SelectionFlags::ITALIC);
-    }
-    let mut monospace = false;
-    if let Ok(post) = font.post() {
-        italic |= post.italic_angle().to_f64() != 0.0;
-        monospace |= post.is_fixed_pitch() != 0;
-    }
-    if let Ok(os2) = font.os2() {
-        monospace |= os2.panose_10().first().is_some_and(|family| *family == 5);
-    }
-    let math = font
-        .data_for_tag(read_fonts::types::Tag::new(b"MATH"))
-        .is_some();
-    let color = font
-        .data_for_tag(read_fonts::types::Tag::new(b"COLR"))
-        .is_some();
-    let bitmap = font
-        .data_for_tag(read_fonts::types::Tag::new(b"CBDT"))
-        .is_some()
-        || font
-            .data_for_tag(read_fonts::types::Tag::new(b"sbix"))
-            .is_some();
-
-    Some(FontFace {
-        family,
-        full_name,
-        postscript_name,
-        path: path.to_path_buf(),
-        index: index as i32,
-        weight,
-        italic,
-        monospace,
-        math,
-        color,
-        bitmap,
-    })
-}
-
-fn font_name(font: &read_fonts::FontRef<'_>, name_id: read_fonts::types::NameId) -> Option<String> {
-    let name_table = font.name().ok()?;
-    let string_data = name_table.string_data();
-    let mut best: Option<(u32, String)> = None;
-    for record in name_table.name_record() {
-        if record.name_id() != name_id || !record.is_unicode() {
-            continue;
-        }
-        let score = match record.platform_id() {
-            3 => 2,
-            0 | 1 => 1,
-            _ => 0,
-        } + if record.language_id() == 0x0409 || record.language_id() == 0 {
-            4
-        } else {
-            0
-        };
-        if score == 0 {
-            continue;
-        }
-        let Ok(value) = record.string(string_data) else {
-            continue;
-        };
-        let decoded = value.to_string();
-        if decoded.is_empty() {
-            continue;
-        }
-        if best
-            .as_ref()
-            .is_none_or(|(best_score, _)| score > *best_score)
-        {
-            best = Some((score, decoded));
-        }
-    }
-    best.map(|(_, value)| value)
-}
-
-fn infer_family(full_name: &str, postscript_name: &str) -> Option<String> {
-    let source = if !full_name.is_empty() {
-        full_name
-    } else if !postscript_name.is_empty() {
-        postscript_name
-    } else {
-        return None;
-    };
-    let mut value = source.to_string();
-    for style in [
-        " Bold Italic",
-        " Italic",
-        " Bold",
-        " Oblique",
-        "-Bold Italic",
-        "-Italic",
-        "-Bold",
-        "-Oblique",
-        " BoldItalic",
-        "-BoldItalic",
-    ] {
-        if let Some((family, _)) = value.rsplit_once(style) {
-            value = family.to_string();
-            break;
-        }
-    }
-    (!value.is_empty()).then_some(value)
-}
-
-fn infer_weight(text: &str) -> i32 {
-    let text = text.to_lowercase();
-    for (word, weight) in [
-        ("extrablack", 950),
-        ("ultrablack", 950),
-        ("black", 900),
-        ("extrabold", 800),
-        ("ultrabold", 800),
-        ("demibold", 600),
-        ("semibold", 600),
-        ("bold", 700),
-        ("extralight", 200),
-        ("ultralight", 200),
-        ("semilight", 350),
-        ("demilight", 350),
-        ("light", 300),
-        ("medium", 500),
-        ("thin", 100),
-    ] {
-        if text.contains(word) {
-            return weight;
-        }
-    }
-    if text.contains("regular") || text.contains("roman") || text.contains("book") {
-        return 400;
-    }
-    400
-}
-
-fn contains_style_word(text: &str, word: &str) -> bool {
-    let text = text.to_lowercase();
-    let mut start = 0;
-    while let Some(offset) = text[start..].find(word) {
-        let end = start + offset + word.len();
-        let before_ok =
-            start == 0 || !text[start - 1..].starts_with(|ch: char| ch.is_alphanumeric());
-        let after_ok =
-            end >= text.len() || !text[end..].starts_with(|ch: char| ch.is_alphanumeric());
-        if before_ok && after_ok {
-            return true;
-        }
-        start = end;
-    }
-    false
-}
-
-fn normalize_face_name(name: &str) -> String {
-    name.chars()
-        .filter(|ch| !ch.is_whitespace() && *ch != '-' && *ch != '_')
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-fn font_matches(face: &FontFace, normalized: &str) -> bool {
-    [
-        face.family.as_str(),
-        face.full_name.as_str(),
-        face.postscript_name.as_str(),
-    ]
-    .iter()
-    .any(|value| normalize_face_name(value) == normalized)
-}
-
 fn find_font_face(name: &str, bold: bool, italic: bool) -> Option<FontFace> {
     let faces = registered_font_faces();
     select_font_face(&faces, name, bold, italic)
 }
 
-fn select_font_face(faces: &[FontFace], name: &str, bold: bool, italic: bool) -> Option<FontFace> {
-    let normalized = normalize_face_name(name);
-    let matches: Vec<&FontFace> = faces
-        .iter()
-        .filter(|face| font_matches(face, &normalized))
-        .collect();
-    let exact_family = matches
-        .iter()
-        .filter(|face| normalize_face_name(&face.family) == normalized)
-        .copied()
-        .collect::<Vec<_>>();
-    let candidates: &[&FontFace] = if exact_family.is_empty() {
-        &matches
-    } else {
-        &exact_family
-    };
-    candidates
-        .iter()
-        .copied()
-        .min_by_key(|face| {
-            let italic_penalty = usize::from(face.italic != italic);
-            let weight_penalty = if bold {
-                (face.weight - 700).abs()
-            } else {
-                (face.weight - 400).abs()
-            };
-            (
-                face.family.to_lowercase(),
-                italic_penalty,
-                weight_penalty,
-                face.path.clone(),
-                face.index,
-            )
-        })
-        .cloned()
-}
-
 fn font_families() -> Vec<String> {
-    let mut families = BTreeMap::new();
-    for face in registered_font_faces() {
-        if face.family.is_empty() {
-            continue;
-        }
-        families
-            .entry(normalize_face_name(&face.family))
-            .or_insert_with(|| face.family.clone());
-    }
     let bias = font_bias();
-    let mut families = families
+    let mut families = family_names(&registered_font_faces())
         .into_iter()
-        .map(|(normalized, family)| {
-            let bias = bias.get(&normalized).copied().unwrap_or(0);
+        .map(|family| {
+            let key = normalize_face_name(&family);
+            let bias = bias.get(&key).copied().unwrap_or(0);
             (bias, family)
         })
         .collect::<Vec<_>>();
@@ -1452,19 +1171,7 @@ unsafe extern "C-unwind" fn module_font_face_weights(l: *mut lua_State) -> c_int
         let Some(name) = arg_str(l, 1) else {
             return 0;
         };
-        let faces = registered_font_faces();
-        let Some(anchor) = select_font_face(&faces, &name, false, false) else {
-            lua::lua_newtable(l);
-            return 1;
-        };
-        let family = normalize_face_name(&anchor.family);
-        let mut weights = faces
-            .iter()
-            .filter(|face| normalize_face_name(&face.family) == family)
-            .map(|face| face.weight)
-            .collect::<Vec<_>>();
-        weights.sort_unstable();
-        weights.dedup();
+        let weights = available_weights(&registered_font_faces(), &name);
         lua::lua_createtable(l, weights.len() as c_int, 0);
         for (index, weight) in weights.into_iter().enumerate() {
             push_int(l, i64::from(weight));
@@ -5426,91 +5133,6 @@ mod tests {
 
     fn reader_doc() -> Doc {
         Doc::new(600, 800, 0)
-    }
-
-    /// A single-font sfnt with only a `name` table.
-    ///
-    /// `parse_font_face` reads the name table and treats a missing `OS/2` or
-    /// `post` table as "no extra detail", so a font this small is enough to
-    /// pin how names map to `FontFace`.
-    fn tiny_font(names: &[(u16, &str)]) -> Vec<u8> {
-        let mut strings = Vec::new();
-        let mut records = Vec::new();
-        for (name_id, value) in names {
-            let offset = strings.len() as u16;
-            for unit in value.encode_utf16() {
-                strings.extend_from_slice(&unit.to_be_bytes());
-            }
-            let length = strings.len() as u16 - offset;
-            records.extend_from_slice(&3u16.to_be_bytes()); // platform: Windows
-            records.extend_from_slice(&1u16.to_be_bytes()); // encoding: Unicode BMP
-            records.extend_from_slice(&0x0409u16.to_be_bytes()); // language: en-US
-            records.extend_from_slice(&name_id.to_be_bytes());
-            records.extend_from_slice(&length.to_be_bytes());
-            records.extend_from_slice(&offset.to_be_bytes());
-        }
-        let mut name = Vec::new();
-        name.extend_from_slice(&0u16.to_be_bytes()); // version
-        name.extend_from_slice(&(names.len() as u16).to_be_bytes());
-        name.extend_from_slice(&(6 + records.len() as u16).to_be_bytes()); // string offset
-        name.extend_from_slice(&records);
-        name.extend_from_slice(&strings);
-        while name.len() % 4 != 0 {
-            name.push(0);
-        }
-
-        let mut font = Vec::new();
-        font.extend_from_slice(&0x0001_0000u32.to_be_bytes()); // sfnt version
-        font.extend_from_slice(&1u16.to_be_bytes()); // one table
-        font.extend_from_slice(&16u16.to_be_bytes()); // searchRange
-        font.extend_from_slice(&0u16.to_be_bytes()); // entrySelector
-        font.extend_from_slice(&0u16.to_be_bytes()); // rangeShift
-        font.extend_from_slice(b"name");
-        font.extend_from_slice(&0u32.to_be_bytes()); // checksum (not validated)
-        font.extend_from_slice(&28u32.to_be_bytes()); // offset: header + directory
-        font.extend_from_slice(&(name.len() as u32).to_be_bytes());
-        font.extend_from_slice(&name);
-        font
-    }
-
-    /// The font list KOReader shows comes from the `name` table. read-fonts is
-    /// pinned to the version parley uses, so this test is what catches a
-    /// bump that changes how a name record is decoded.
-    #[test]
-    fn font_names_come_from_the_name_table() {
-        let data = tiny_font(&[
-            (1, "Cre Test Family"),
-            (2, "Bold Italic"),
-            (4, "Cre Test Family Bold Italic"),
-            (6, "CreTestFamily-BoldItalic"),
-        ]);
-        let font = read_fonts::FontRef::fonts(&data)
-            .next()
-            .expect("one font in the file")
-            .expect("valid font");
-        let face = parse_font_face(Path::new("/tmp/CreTest.ttf"), &font, 0).expect("face");
-        assert_eq!(face.family, "Cre Test Family");
-        assert_eq!(face.full_name, "Cre Test Family Bold Italic");
-        assert_eq!(face.postscript_name, "CreTestFamily-BoldItalic");
-        assert_eq!(face.weight, 700, "Bold in the name means weight 700");
-        assert!(face.italic, "Italic in the subfamily must be recorded");
-        assert!(!face.monospace);
-        assert!(!face.math);
-    }
-
-    /// A font with no name records at all still needs a stable family, or the
-    /// fonts menu shows an empty entry.
-    #[test]
-    fn a_font_without_names_falls_back_to_the_file_stem() {
-        let data = tiny_font(&[]);
-        let font = read_fonts::FontRef::fonts(&data)
-            .next()
-            .expect("one font in the file")
-            .expect("valid font");
-        let face = parse_font_face(Path::new("/tmp/SomeFont.ttf"), &font, 0).expect("face");
-        assert_eq!(face.family, "SomeFont");
-        assert_eq!(face.weight, 400);
-        assert!(!face.italic);
     }
 
     #[test]

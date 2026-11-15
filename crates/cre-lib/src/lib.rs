@@ -51,6 +51,8 @@ use parley::layout::Affinity;
 use parley::layout::Cluster;
 use percent_encoding::percent_decode_str;
 
+pub mod fonts;
+
 mod memory_report;
 mod page_breaks;
 mod position;
@@ -1619,7 +1621,7 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
     if let Some(element) = node.element_data()
         // A replaced element's own line box holds only the object replacement
         // character; its rect is paginated as a content box instead.
-        && !is_replaced_element(&element.name.local.to_string())
+        && !is_replaced_element(element.name.local.as_ref())
         && let Some(inline_layout) = element.inline_layout_data.as_ref()
     {
         let root_layout = node.unrounded_layout();
@@ -2661,11 +2663,13 @@ fn render_svg_scaled(
     allow_upscale: bool,
     fonts: &Arc<resvg::usvg::fontdb::Database>,
 ) -> Option<(Vec<u8>, u32, u32)> {
-    let mut options = resvg::usvg::Options::default();
-    options.font_family = fonts
-        .family_name(&resvg::usvg::fontdb::Family::Serif)
-        .to_string();
-    options.fontdb = Arc::clone(fonts);
+    let options = resvg::usvg::Options {
+        font_family: fonts
+            .family_name(&resvg::usvg::fontdb::Family::Serif)
+            .to_string(),
+        fontdb: Arc::clone(fonts),
+        ..Default::default()
+    };
 
     let tree = resvg::usvg::Tree::from_data(data, &options).ok()?;
     let size = tree.size();
@@ -5152,7 +5156,9 @@ body { font-size: 12px; }
             render_svg_scaled(svg, None, None, true, &fonts).expect("rasterised");
         assert_eq!((width, height), (300, 120));
         let dark = rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|pixel| pixel[0] < 128 && pixel[3] > 0)
             .count();
         assert!(
@@ -5167,7 +5173,9 @@ body { font-size: 12px; }
         let raw = Arc::new(raw);
         let (control, _, _) = render_svg_scaled(svg, None, None, true, &raw).expect("rasterised");
         let control_dark = control
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|pixel| pixel[0] < 128 && pixel[3] > 0)
             .count();
         assert_eq!(
