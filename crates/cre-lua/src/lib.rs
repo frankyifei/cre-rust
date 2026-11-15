@@ -7,10 +7,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use cre_lib::fonts::{
-    FontFace, available_weights, family_names, normalize_face_name, parse_font_metadata,
-    select_font_face, sort_font_faces,
-};
+use cre_lib::fonts::{FontFace, FontRegistry};
 use cre_lib::{Document, DocumentFormat, DocumentOptions};
 use mlua::ffi as lua;
 use mlua::lua_State;
@@ -827,8 +824,7 @@ impl CreImage {
     }
 }
 
-static REGISTERED_FONTS: OnceLock<Mutex<Vec<FontFace>>> = OnceLock::new();
-static FONT_BIAS: OnceLock<Mutex<HashMap<String, i32>>> = OnceLock::new();
+static FONTS: OnceLock<Mutex<FontRegistry>> = OnceLock::new();
 /// Approximate original crengine `gammatbl.h` table used by `setGammaIndex`.
 const CRE_GAMMA_LEVELS: [f64; 57] = [
     0.300000, 0.350000, 0.400000, 0.450000, 0.500000, 0.550000, 0.600000, 0.650000, 0.700000,
@@ -864,42 +860,40 @@ fn user_hyph_state() -> &'static Mutex<HashSet<String>> {
     STATE.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn registered_font_faces() -> Vec<FontFace> {
-    let registered = REGISTERED_FONTS.get_or_init(|| Mutex::new(Vec::new()));
-    match registered.lock() {
-        Ok(fonts) => {
-            let mut sorted = fonts.clone();
-            sort_font_faces(&mut sorted);
-            sorted
-        }
-        Err(_) => Vec::new(),
-    }
+fn fonts() -> &'static Mutex<FontRegistry> {
+    FONTS.get_or_init(|| Mutex::new(FontRegistry::default()))
 }
 
 fn find_font_face(name: &str, bold: bool, italic: bool) -> Option<FontFace> {
-    let faces = registered_font_faces();
-    select_font_face(&faces, name, bold, italic)
+    fonts()
+        .lock()
+        .ok()
+        .and_then(|registry| registry.resolve(name, bold, italic))
 }
 
 fn font_families() -> Vec<String> {
-    let bias = font_bias();
-    let mut families = family_names(&registered_font_faces())
-        .into_iter()
-        .map(|family| {
-            let key = normalize_face_name(&family);
-            let bias = bias.get(&key).copied().unwrap_or(0);
-            (bias, family)
-        })
-        .collect::<Vec<_>>();
-    families.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
-    families.into_iter().map(|(_, family)| family).collect()
+    fonts()
+        .lock()
+        .map(|registry| registry.families())
+        .unwrap_or_default()
 }
 
-fn font_bias() -> HashMap<String, i32> {
-    let state = FONT_BIAS.get_or_init(|| Mutex::new(HashMap::new()));
-    match state.lock() {
-        Ok(bias) => bias.clone(),
-        Err(_) => HashMap::new(),
+/// Points the document at the face a name resolves to (or just at the name, so
+/// a later family match can pick it up), and relayouts when that changed.
+fn assign_font_face(doc: &mut Doc, face: String) {
+    let selected = find_font_face(&face, false, false);
+    let font_path = selected.as_ref().map(|font| font.path.clone());
+    let font_family = selected
+        .as_ref()
+        .map(|font| font.family.clone())
+        .or_else(|| (!face.trim().is_empty()).then(|| face.clone()));
+    let changed =
+        doc.font_face != face || doc.font_path != font_path || doc.font_family != font_family;
+    doc.font_face = face;
+    doc.font_path = font_path;
+    doc.font_family = font_family;
+    if changed && doc.inner.is_some() {
+        doc.relayout();
     }
 }
 
@@ -1171,7 +1165,10 @@ unsafe extern "C-unwind" fn module_font_face_weights(l: *mut lua_State) -> c_int
         let Some(name) = arg_str(l, 1) else {
             return 0;
         };
-        let weights = available_weights(&registered_font_faces(), &name);
+        let weights = fonts()
+            .lock()
+            .map(|registry| registry.weights(&name))
+            .unwrap_or_default();
         lua::lua_createtable(l, weights.len() as c_int, 0);
         for (index, weight) in weights.into_iter().enumerate() {
             push_int(l, i64::from(weight));
@@ -1214,115 +1211,28 @@ unsafe extern "C-unwind" fn module_register_font(l: *mut lua_State) -> c_int {
             return 0;
         };
         let path = PathBuf::from(&path);
-        let faces = parse_font_metadata(&path);
-        if faces.is_empty() {
-            return 0;
-        }
-        let registered = REGISTERED_FONTS.get_or_init(|| Mutex::new(Vec::new()));
-        if let Ok(mut fonts) = registered.lock() {
-            for face in faces {
-                if !fonts
-                    .iter()
-                    .any(|font| font.path == face.path && font.index == face.index)
-                {
-                    fonts.push(face);
-                }
-            }
+        if let Ok(mut registry) = fonts().lock() {
+            registry.register_file(&path);
         }
     }
     0
 }
 
 fn regularize_registered_font_weights(print_updates: bool) {
-    let registered = REGISTERED_FONTS.get_or_init(|| Mutex::new(Vec::new()));
-    let mut fonts = match registered.lock() {
-        Ok(fonts) => fonts,
-        Err(_) => return,
-    };
-    if fonts.is_empty() {
+    let updates = fonts()
+        .lock()
+        .map(|mut registry| registry.regularize_weights())
+        .unwrap_or_default();
+    if !print_updates {
         return;
     }
-    let snapshot = fonts.clone();
-    let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
-    for (index, face) in snapshot.iter().enumerate() {
-        let key = normalize_face_name(&face.family);
-        if key.is_empty() {
-            continue;
-        }
-        groups.entry(key).or_default().push(index);
+    for update in updates {
+        let label = if update.new == 700 { "bold" } else { "regular" };
+        println!(
+            "CRE: font {} {}: updated weight from {} to {}",
+            update.family, label, update.old, update.new,
+        );
     }
-    let mut updates: Vec<(usize, i32, i32, String, String)> = Vec::new();
-    for (family, indexes_ref) in groups.iter() {
-        let indexes: Vec<usize> = indexes_ref.to_vec();
-        for italic in [false, true] {
-            let regular_index: Option<usize> = {
-                let mut found: Option<usize> = None;
-                let mut best_cost = i32::MAX;
-                for index_ref in &indexes {
-                    let index = *index_ref;
-                    let face = &snapshot[index];
-                    if face.italic != italic || face.weight >= 700 {
-                        continue;
-                    }
-                    let cost = (face.weight - 401).abs();
-                    if cost < best_cost {
-                        found = Some(index);
-                        best_cost = cost;
-                    }
-                }
-                found
-            };
-            if let Some(index) = regular_index {
-                let face = &snapshot[index];
-                if face.weight != 400 {
-                    updates.push((
-                        index,
-                        face.weight,
-                        400,
-                        family.clone(),
-                        "regular".to_string(),
-                    ));
-                }
-            }
-            let bold_index: Option<usize> = {
-                let mut found: Option<usize> = None;
-                let mut best_weight = i32::MAX;
-                for index_ref in &indexes {
-                    let index = *index_ref;
-                    let face = &snapshot[index];
-                    if face.italic != italic || face.weight < 700 {
-                        continue;
-                    }
-                    if face.weight < best_weight {
-                        found = Some(index);
-                        best_weight = face.weight;
-                    }
-                }
-                found
-            };
-            if let Some(index) = bold_index {
-                let face = &snapshot[index];
-                if face.weight != 700 {
-                    updates.push((index, face.weight, 700, family.clone(), "bold".to_string()));
-                }
-            }
-        }
-    }
-    if updates.is_empty() {
-        return;
-    }
-    if print_updates {
-        for (_, old_weight, new_weight, family, label) in updates.iter() {
-            println!(
-                "CRE: font {} {}: updated weight from {} to {}",
-                family, label, old_weight, new_weight,
-            );
-        }
-    }
-    for (index, _, new_weight, _, _) in updates {
-        fonts[index].weight = new_weight;
-    }
-    sort_font_faces(fonts.as_mut());
 }
 
 unsafe extern "C-unwind" fn module_regularize_registered_font_weights(l: *mut lua_State) -> c_int {
@@ -1346,17 +1256,8 @@ unsafe extern "C-unwind" fn module_set_preferred_font(l: *mut lua_State) -> c_in
         } else {
             true
         };
-        let normalized = normalize_face_name(&face);
-        let state = FONT_BIAS.get_or_init(|| Mutex::new(HashMap::new()));
-        if let Ok(mut biases) = state.lock() {
-            if clear_other_bias {
-                biases.clear();
-            }
-            if bias == 0 {
-                biases.remove(&normalized);
-            } else {
-                biases.insert(normalized, bias);
-            }
+        if let Ok(mut registry) = fonts().lock() {
+            registry.set_bias(&face, bias, clear_other_bias);
         }
     }
     0
@@ -3002,21 +2903,7 @@ unsafe extern "C-unwind" fn doc_set_font_face(l: *mut lua_State) -> c_int {
     unsafe {
         if let Some(doc) = doc_mut(l) {
             let face = arg_str(l, 2).unwrap_or_default();
-            let selected = find_font_face(&face, false, false);
-            let font_path = selected.as_ref().map(|font| font.path.clone());
-            let font_family = selected
-                .as_ref()
-                .map(|font| font.family.clone())
-                .or_else(|| (!face.trim().is_empty()).then(|| face.clone()));
-            let changed = doc.font_face != face
-                || doc.font_path != font_path
-                || doc.font_family != font_family;
-            doc.font_face = face;
-            doc.font_path = font_path;
-            doc.font_family = font_family;
-            if changed && doc.inner.is_some() {
-                doc.relayout();
-            }
+            assign_font_face(doc, face);
         }
     }
     0
@@ -3142,21 +3029,7 @@ unsafe extern "C-unwind" fn doc_set_string_property(l: *mut lua_State) -> c_int 
         doc.properties.insert(name.clone(), value.clone());
         match name.as_str() {
             "font.face.default" | "font.face" => {
-                let selected = find_font_face(&value, false, false);
-                let font_path = selected.as_ref().map(|font| font.path.clone());
-                let font_family = selected
-                    .as_ref()
-                    .map(|font| font.family.clone())
-                    .or_else(|| (!value.trim().is_empty()).then(|| value.clone()));
-                let changed = doc.font_face != value
-                    || doc.font_path != font_path
-                    || doc.font_family != font_family;
-                doc.font_face = value;
-                doc.font_path = font_path;
-                doc.font_family = font_family;
-                if changed && doc.inner.is_some() {
-                    doc.relayout();
-                }
+                assign_font_face(doc, value.clone());
             }
             "crengine.highlight.selection.color" => {}
             "crengine.font.fallback.faces" | "crengine.font.family.faces"

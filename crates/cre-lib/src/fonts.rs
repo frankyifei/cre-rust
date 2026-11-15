@@ -337,6 +337,171 @@ pub fn available_weights(faces: &[FontFace], name: &str) -> Vec<i32> {
     weights
 }
 
+/// One weight a family lacks exactly, so a face was relabelled to fill it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WeightUpdate {
+    pub family: String,
+    pub old: i32,
+    pub new: i32,
+}
+
+/// The fonts the reader has registered, and the reader's family preferences.
+///
+/// The registry owns no global state: `cre-lua` keeps it in a `OnceLock` and
+/// this type stays testable.
+#[derive(Default)]
+pub struct FontRegistry {
+    faces: Vec<FontFace>,
+    /// Per-family preference, set by the reader's font menu; higher sorts
+    /// earlier in [`Self::families`].
+    bias: std::collections::HashMap<String, i32>,
+}
+
+impl FontRegistry {
+    /// Parses a font file and adds the faces it has not seen yet.
+    ///
+    /// Returns how many faces were added.
+    pub fn register_file(&mut self, path: &Path) -> usize {
+        let faces = parse_font_metadata(path);
+        let mut added = 0;
+        for face in faces {
+            if !self
+                .faces
+                .iter()
+                .any(|font| font.path == face.path && font.index == face.index)
+            {
+                self.faces.push(face);
+                added += 1;
+            }
+        }
+        if added > 0 {
+            sort_font_faces(&mut self.faces);
+        }
+        added
+    }
+
+    pub fn faces(&self) -> &[FontFace] {
+        &self.faces
+    }
+
+    /// Family names, the reader's preferred ones first.
+    pub fn families(&self) -> Vec<String> {
+        let mut families = family_names(&self.faces)
+            .into_iter()
+            .map(|family| {
+                let bias = self
+                    .bias
+                    .get(&normalize_face_name(&family))
+                    .copied()
+                    .unwrap_or(0);
+                (bias, family)
+            })
+            .collect::<Vec<_>>();
+        families.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+        families.into_iter().map(|(_, family)| family).collect()
+    }
+
+    /// The face a reader asks for by name; see [`select_font_face`].
+    pub fn resolve(&self, name: &str, bold: bool, italic: bool) -> Option<FontFace> {
+        select_font_face(&self.faces, name, bold, italic)
+    }
+
+    pub fn weights(&self, name: &str) -> Vec<i32> {
+        available_weights(&self.faces, name)
+    }
+
+    /// Records the reader's preference for one family.
+    pub fn set_bias(&mut self, name: &str, bias: i32, clear_others: bool) {
+        let key = normalize_face_name(name);
+        if clear_others {
+            self.bias.clear();
+        }
+        if bias == 0 {
+            self.bias.remove(&key);
+        } else {
+            self.bias.insert(key, bias);
+        }
+    }
+
+    /// Relabels the closest face of a family that ships no exact regular (400)
+    /// or bold (700) weight, so the reader's bold toggle finds something.
+    ///
+    /// A family with no weight below 700 cannot be regular, and one with none
+    /// at or above 700 cannot be bold; those are left alone.
+    pub fn regularize_weights(&mut self) -> Vec<WeightUpdate> {
+        use std::collections::HashMap;
+        let snapshot = self.faces.clone();
+        let mut groups: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, face) in snapshot.iter().enumerate() {
+            let key = normalize_face_name(&face.family);
+            if key.is_empty() {
+                continue;
+            }
+            groups.entry(key).or_default().push(index);
+        }
+        let mut updates: Vec<(usize, WeightUpdate)> = Vec::new();
+        for indexes in groups.values() {
+            for italic in [false, true] {
+                let mut regular: Option<usize> = None;
+                let mut best_cost = i32::MAX;
+                let mut bold: Option<usize> = None;
+                let mut best_weight = i32::MAX;
+                for index in indexes {
+                    let face = &snapshot[*index];
+                    if face.italic != italic {
+                        continue;
+                    }
+                    if face.weight < 700 {
+                        let cost = (face.weight - 401).abs();
+                        if cost < best_cost {
+                            regular = Some(*index);
+                            best_cost = cost;
+                        }
+                    } else if face.weight < best_weight {
+                        bold = Some(*index);
+                        best_weight = face.weight;
+                    }
+                }
+                if let Some(index) = regular {
+                    let face = &snapshot[index];
+                    if face.weight != 400 {
+                        updates.push((
+                            index,
+                            WeightUpdate {
+                                family: face.family.clone(),
+                                old: face.weight,
+                                new: 400,
+                            },
+                        ));
+                    }
+                }
+                if let Some(index) = bold {
+                    let face = &snapshot[index];
+                    if face.weight != 700 {
+                        updates.push((
+                            index,
+                            WeightUpdate {
+                                family: face.family.clone(),
+                                old: face.weight,
+                                new: 700,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+        if updates.is_empty() {
+            return Vec::new();
+        }
+        let report = updates.iter().map(|(_, update)| update.clone()).collect();
+        for (index, update) in updates {
+            self.faces[index].weight = update.new;
+        }
+        sort_font_faces(&mut self.faces);
+        report
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,6 +622,88 @@ mod tests {
         let italic = select_font_face(&faces, "Cre Serif", false, true).expect("italic");
         assert_eq!((italic.weight, italic.italic), (400, true));
         assert!(select_font_face(&faces, "Missing", false, false).is_none());
+    }
+
+    #[test]
+    fn registering_a_file_twice_adds_it_once() {
+        let dir = std::env::temp_dir().join("cre-font-registry");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Tiny.ttf");
+        std::fs::write(
+            &path,
+            tiny_font(&[(1, "Cre Tiny"), (2, "Regular"), (4, "Cre Tiny Regular")]),
+        )
+        .unwrap();
+        let mut registry = FontRegistry::default();
+        assert_eq!(registry.register_file(&path), 1);
+        assert_eq!(registry.register_file(&path), 0);
+        assert_eq!(registry.faces().len(), 1);
+        assert_eq!(registry.families(), ["Cre Tiny"]);
+        assert!(registry.resolve("cre tiny", false, false).is_some());
+    }
+
+    #[test]
+    fn regularize_fills_the_missing_regular_and_bold_slots() {
+        let mut registry = FontRegistry {
+            faces: vec![
+                // Light and black, with no regular or bold face at all: the
+                // closest faces are relabelled 400/700.
+                face("Cre Weightless", 300, false),
+                face("Cre Weightless", 800, false),
+                face("Cre Exact", 400, false),
+                face("Cre Exact", 700, false),
+            ],
+            bias: Default::default(),
+        };
+        let updates = registry.regularize_weights();
+        assert_eq!(updates.len(), 2, "only the weightless family needs one");
+        assert!(
+            updates
+                .iter()
+                .all(|update| update.family == "Cre Weightless")
+        );
+        assert!(
+            updates
+                .iter()
+                .any(|update| update.old == 300 && update.new == 400)
+        );
+        assert!(
+            updates
+                .iter()
+                .any(|update| update.old == 800 && update.new == 700)
+        );
+        // The reader now finds a regular and a bold face.
+        assert_eq!(
+            registry
+                .resolve("Cre Weightless", false, false)
+                .map(|f| f.weight),
+            Some(400)
+        );
+        assert_eq!(
+            registry
+                .resolve("Cre Weightless", true, false)
+                .map(|f| f.weight),
+            Some(700)
+        );
+        // The exact family is untouched.
+        assert_eq!(
+            registry.resolve("Cre Exact", true, false).map(|f| f.weight),
+            Some(700)
+        );
+        assert!(registry.regularize_weights().is_empty(), "idempotent");
+    }
+
+    #[test]
+    fn a_preferred_family_sorts_first() {
+        let mut registry = FontRegistry {
+            faces: vec![face("Cre Sans", 400, false), face("Cre Serif", 400, false)],
+            bias: Default::default(),
+        };
+        assert_eq!(registry.families(), ["Cre Sans", "Cre Serif"]);
+        registry.set_bias("Cre Serif", 1, true);
+        assert_eq!(registry.families(), ["Cre Serif", "Cre Sans"]);
+        registry.set_bias("Cre Serif", 0, true);
+        assert_eq!(registry.families(), ["Cre Sans", "Cre Serif"]);
     }
 
     #[test]
