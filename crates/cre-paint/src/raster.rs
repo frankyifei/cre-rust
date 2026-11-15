@@ -16,8 +16,8 @@ use anyrender::recording::{
 use kurbo::{Affine, BezPath, Shape};
 use peniko::{BlendMode, Color, Compose, Fill, Mix};
 use tiny_skia::{
-    BlendMode as SkBlendMode, FillRule, FilterQuality, Mask, PathBuilder, Pixmap, PixmapPaint,
-    Rect as SkRect, Transform,
+    BlendMode as SkBlendMode, FillRule, FilterQuality, IntRect, Mask, PathBuilder, Pixmap,
+    PixmapPaint, Rect as SkRect, Transform,
 };
 
 use super::{
@@ -38,6 +38,9 @@ struct FullLayer {
     blend: SkBlendMode,
     filter: Option<Arc<Filter>>,
     backdrop_filter: Option<Arc<Filter>>,
+    /// Where the filter can reach; `Rect` means the filter and composite are
+    /// done on that rect only, `OffPage` that the layer was not even allocated.
+    region: FilterRegion,
 }
 
 pub(crate) struct Rasterizer<'a> {
@@ -273,6 +276,30 @@ impl<'a> Rasterizer<'a> {
         let clip = push_clip_mask(old.clone(), mask);
         self.clip = clip.clone();
         let pixmap = Pixmap::new(self.width, self.height).expect("non-zero layer bitmap");
+        // A filtered layer only affects the pixels under its clip grown by the
+        // filter's reach. Text shadows are per line and would otherwise blur
+        // (and composite) a whole page per line - seconds on a shadowed page.
+        let region = match cmd.filter.as_deref() {
+            // `CRE_FULL_PAGE_FILTER=1` restores filtering the whole page, for
+            // comparing a page that looks wrong against the slow path.
+            Some(filter)
+                if cmd.backdrop_filter.is_none()
+                    && std::env::var_os("CRE_FULL_PAGE_FILTER").is_none() =>
+            {
+                filter_region(&cmd.clip, transform, filter, self.width, self.height)
+            }
+            _ => FilterRegion::Page,
+        };
+        if matches!(region, FilterRegion::OffPage) {
+            // Nothing this layer paints can reach the page. Keep the clip so
+            // the drawing that follows is discarded cheaply, but skip the
+            // bitmap and the filter.
+            self.layers.push(LayerFrame {
+                old_clip: old,
+                full: None,
+            });
+            return;
+        }
         self.layers.push(LayerFrame {
             old_clip: old,
             full: Some(FullLayer {
@@ -282,6 +309,7 @@ impl<'a> Rasterizer<'a> {
                 blend: map_blend(cmd.blend),
                 filter: cmd.filter.clone(),
                 backdrop_filter: cmd.backdrop_filter.clone(),
+                region,
             }),
         });
     }
@@ -292,6 +320,29 @@ impl<'a> Rasterizer<'a> {
         };
         let old_clip = frame.old_clip;
         if let Some(mut full) = frame.full {
+            // Filter and composite only the region the layer can affect; the
+            // rest of the page-sized layer is transparent.
+            if let (Some(filter), FilterRegion::Rect(region)) = (&full.filter, full.region)
+                && let Some(mut tile) = full.pixmap.clone_rect(region)
+            {
+                    apply_filter(&mut tile, filter);
+                    self.clip = old_clip;
+                    let parent_clip = self.clip.as_deref();
+                    let parent = pixmap_mut(&mut self.base, &mut self.layers);
+                    parent.draw_pixmap(
+                        region.x(),
+                        region.y(),
+                        tile.as_ref(),
+                        &PixmapPaint {
+                            opacity: full.alpha,
+                            blend_mode: full.blend,
+                            quality: FilterQuality::Nearest,
+                        },
+                        Transform::identity(),
+                    parent_clip,
+                );
+                return;
+            }
             if let Some(filter) = &full.filter {
                 apply_filter(&mut full.pixmap, filter);
             }
@@ -574,6 +625,96 @@ fn map_blend(blend: BlendMode) -> SkBlendMode {
     }
 }
 
+/// What part of the page a filtered layer can affect.
+enum FilterRegion {
+    /// The layer's clip does not intersect the page: nothing it draws can be
+    /// seen, so neither the bitmap nor the filter is needed.
+    OffPage,
+    /// The part of the page the filter can reach.
+    Rect(IntRect),
+    /// The whole page (no saving to be had).
+    Page,
+}
+
+/// Device-space rect a filtered layer can affect: its clip grown by the
+/// filter's reach, clipped to the page.
+fn filter_region(
+    clip: &BezPath,
+    transform: Affine,
+    filter: &Filter,
+    width: u32,
+    height: u32,
+) -> FilterRegion {
+    let bounds = clip.bounding_box();
+    if !(bounds.width() > 0.0 && bounds.height() > 0.0) {
+        return FilterRegion::OffPage;
+    }
+    let mut x0 = f64::INFINITY;
+    let mut y0 = f64::INFINITY;
+    let mut x1 = f64::NEG_INFINITY;
+    let mut y1 = f64::NEG_INFINITY;
+    for (x, y) in [
+        (bounds.x0, bounds.y0),
+        (bounds.x1, bounds.y0),
+        (bounds.x1, bounds.y1),
+        (bounds.x0, bounds.y1),
+    ] {
+        let point = transform * kurbo::Point::new(x, y);
+        x0 = x0.min(point.x);
+        y0 = y0.min(point.y);
+        x1 = x1.max(point.x);
+        y1 = y1.max(point.y);
+    }
+    let reach = filter_reach(filter);
+    // One extra pixel absorbs the anti-aliased edge of the clip path.
+    let left = (x0 - reach).floor() as i32 - 1;
+    let top = (y0 - reach).floor() as i32 - 1;
+    let right = (x1 + reach).ceil() as i32 + 1;
+    let bottom = (y1 + reach).ceil() as i32 + 1;
+    // A chunk's scene holds every line, and a page only shows its own window:
+    // most text-shadow layers are entirely off-page and need no work at all.
+    if right <= 0 || bottom <= 0 || left >= width as i32 || top >= height as i32 {
+        return FilterRegion::OffPage;
+    }
+    let left = left.clamp(0, width as i32);
+    let top = top.clamp(0, height as i32);
+    let right = right.clamp(0, width as i32);
+    let bottom = bottom.clamp(0, height as i32);
+    let area = i64::from(right - left) * i64::from(bottom - top);
+    let page = i64::from(width) * i64::from(height);
+    // A region covering the page would only add bookkeeping.
+    if area >= page * 9 / 10 {
+        return FilterRegion::Page;
+    }
+    match IntRect::from_ltrb(left, top, right, bottom) {
+        Some(rect) => FilterRegion::Rect(rect),
+        None => FilterRegion::OffPage,
+    }
+}
+
+/// How far a filter can spread beyond the content it filters, in device pixels.
+fn filter_reach(filter: &Filter) -> f64 {
+    let mut reach = 2.0f64;
+    for node in filter.nodes() {
+        match &node.effect {
+            FilterEffect::GaussianBlur(blur) => {
+                reach = reach
+                    .max(3.0 * f64::from(blur.std_deviation_x.max(blur.std_deviation_y)) + 2.0);
+            }
+            FilterEffect::DropShadow(shadow) => {
+                let offset = f64::from(shadow.dx.abs().max(shadow.dy.abs()));
+                reach = reach.max(
+                    3.0 * f64::from(shadow.std_deviation_x.max(shadow.std_deviation_y))
+                        + offset
+                        + 2.0,
+                );
+            }
+            _ => {}
+        }
+    }
+    reach
+}
+
 fn blur_mask(mask: &mut Mask, std_dev: f32) {
     let radius = blur_radius(std_dev);
     if radius == 0 {
@@ -797,3 +938,59 @@ fn apply_drop_shadow(pixmap: &mut Pixmap, dx: f32, dy: f32, std_dev: f32, color:
     );
     *pixmap = out;
 }
+
+#[cfg(test)]
+mod region_tests {
+    use super::*;
+    use anyrender::filters::{Filter, FilterEffect};
+    use kurbo::Rect;
+
+    fn blur() -> Filter {
+        Filter::single(FilterEffect::blur(1.0), Rect::new(-10.0, -10.0, 10.0, 10.0))
+    }
+
+    /// A text-shadow-sized layer gets a region as small as the clip.
+    #[test]
+    fn a_small_layer_gets_a_small_region() {
+        let clip = Rect::new(10.0, 10.0, 60.0, 40.0).to_path(0.1);
+        let region = filter_region(&clip, Affine::IDENTITY, &blur(), 200, 200);
+        match region {
+            FilterRegion::Rect(rect) => {
+                assert!(
+                    rect.width() < 70 && rect.height() < 70,
+                    "region is not small: {rect:?}"
+                );
+            }
+            _ => panic!("expected a small region"),
+        }
+    }
+
+    /// A layer wholly outside the page is skipped instead of blurred.
+    #[test]
+    fn a_layer_outside_the_page_is_off_page() {
+        let below = Rect::new(10.0, 300.0, 60.0, 330.0).to_path(0.1);
+        assert!(matches!(
+            filter_region(&below, Affine::IDENTITY, &blur(), 200, 200),
+            FilterRegion::OffPage
+        ));
+        let above = Rect::new(10.0, -80.0, 60.0, -60.0).to_path(0.1);
+        assert!(matches!(
+            filter_region(&above, Affine::IDENTITY, &blur(), 200, 200),
+            FilterRegion::OffPage
+        ));
+        // The same layer on page 2 of its chunk is on-page again.
+        let shifted = filter_region(&below, Affine::translate((0.0, -250.0)), &blur(), 200, 200);
+        assert!(matches!(shifted, FilterRegion::Rect(_)));
+    }
+
+    /// A page-sized layer keeps the whole page (no bookkeeping win).
+    #[test]
+    fn a_full_page_layer_keeps_the_page() {
+        let clip = Rect::new(0.0, 0.0, 200.0, 200.0).to_path(0.1);
+        assert!(matches!(
+            filter_region(&clip, Affine::IDENTITY, &blur(), 200, 200),
+            FilterRegion::Page
+        ));
+    }
+}
+

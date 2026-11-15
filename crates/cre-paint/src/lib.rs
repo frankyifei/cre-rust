@@ -3522,6 +3522,82 @@ mod tests {
         assert_eq!(pixel(&pixmap, 7, 7), (255, 255, 255, 255));
     }
 
+    /// A blurred layer is filtered and composited only where it can reach: the
+    /// blur must still spread around the shape it holds.
+    #[test]
+    fn a_blurred_layer_spreads_around_its_shape() {
+        let filter = Filter::single(
+            FilterEffect::blur(2.0),
+            kurbo::Rect::new(20.0, 20.0, 80.0, 80.0),
+        );
+        let mut scene = Scene::default();
+        scene.push_layer(
+            AnyFill::NonZero,
+            peniko::Mix::Normal,
+            1.0,
+            Affine::IDENTITY,
+            &kurbo::Rect::new(20.0, 20.0, 80.0, 80.0),
+            Some(Arc::new(filter)),
+            None,
+        );
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(255, 0, 0, 255),
+            None,
+            &kurbo::Rect::new(30.0, 30.0, 50.0, 50.0),
+            AntiAliasing::Enabled,
+        );
+        scene.pop_layer();
+        let pixmap = render_tiny(&scene, 100, 100);
+        // Above the red box, inside the layer's region: the blur reaches here.
+        let above = pixel(&pixmap, 40, 24).0;
+        assert!(
+            above > 0,
+            "the blur did not spread above the shape: {above}"
+        );
+        // Outside the layer's region the page is untouched.
+        assert_eq!(pixel(&pixmap, 5, 5), (255, 255, 255, 255));
+        assert_eq!(pixel(&pixmap, 95, 95), (255, 255, 255, 255));
+    }
+
+    /// A filtered layer entirely below the page draws nothing (the chunk scene
+    /// holds every line; only the page window is painted).
+    #[test]
+    fn a_layer_below_the_page_draws_nothing() {
+        let filter = Filter::single(
+            FilterEffect::blur(2.0),
+            kurbo::Rect::new(10.0, 150.0, 90.0, 190.0),
+        );
+        let mut scene = Scene::default();
+        scene.push_layer(
+            AnyFill::NonZero,
+            peniko::Mix::Normal,
+            1.0,
+            Affine::IDENTITY,
+            &kurbo::Rect::new(10.0, 150.0, 90.0, 190.0),
+            Some(Arc::new(filter)),
+            None,
+        );
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(255, 0, 0, 255),
+            None,
+            &kurbo::Rect::new(20.0, 160.0, 80.0, 180.0),
+            AntiAliasing::Enabled,
+        );
+        scene.pop_layer();
+        let pixmap = render_tiny(&scene, 100, 100);
+        assert!(
+            pixmap
+                .pixels()
+                .iter()
+                .all(|pixel| pixel.red() == 255 && pixel.green() == 255 && pixel.blue() == 255),
+            "an off-page filtered layer painted something"
+        );
+    }
+
     #[test]
     fn gaussian_blur_filter_spreads_a_rect() {
         let filter = Filter::single(

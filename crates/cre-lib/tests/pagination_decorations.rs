@@ -93,7 +93,10 @@ fn a_natural_break_keeps_the_blocks_top_padding() {
     );
     let path = write_page("natural-decoration.html", &body);
     let doc = Document::with_options(&path, &options()).unwrap();
-    assert!(doc.page_count() >= 2, "expected the block to move to page 2");
+    assert!(
+        doc.page_count() >= 2,
+        "expected the block to move to page 2"
+    );
     let y = line_y(&doc, 2, "NATURAL-TEXT");
     assert!(
         y >= 20.0 + 40.0,
