@@ -18,8 +18,6 @@ mod raster;
 /// Rasterized glyph cache. Rasterizing dominates first-page cost on slow
 /// targets, so a glyph is turned into a coverage bitmap once per paint.
 /// Key: font pointer, glyph id, and the raster size quantized to 1/4 px.
-use std::collections::VecDeque;
-
 type GlyphKey = (usize, u16, u32);
 type GlyphBitmap = Arc<Option<GlyphRaster>>;
 
@@ -320,12 +318,21 @@ fn object_fit_rect(
 /// cache per document and clears it when the font context changes.
 #[derive(Default)]
 pub struct PaintCache {
-    glyphs: HashMap<GlyphKey, GlyphBitmap>,
+    glyphs: HashMap<GlyphKey, CachedGlyph>,
     bytes: usize,
-    order: VecDeque<GlyphKey>,
+    /// Monotonic clock for the LRU: a hit bumps the entry's stamp instead of
+    /// moving it in an order list.
+    tick: u64,
+
     /// Page bitmap kept between renders: `Pixmap::new` zeroes several
     /// megabytes and the rasteriser fills it with the background anyway.
     scratch: Option<Pixmap>,
+}
+
+struct CachedGlyph {
+    bitmap: GlyphBitmap,
+    weight: usize,
+    used: u64,
 }
 
 impl PaintCache {
@@ -341,7 +348,6 @@ impl PaintCache {
 
     pub fn clear(&mut self) {
         self.glyphs.clear();
-        self.order.clear();
         self.bytes = 0;
     }
 
@@ -366,8 +372,15 @@ impl PaintCache {
         self.glyphs.len()
     }
 
-    fn get(&self, key: &GlyphKey) -> Option<GlyphBitmap> {
-        self.glyphs.get(key).cloned()
+    /// A hit counts as recent: without this the budget was drained first-in
+    /// first-out, and the glyphs used on every page were evicted before the
+    /// rare oversized masks that had just been rasterised.
+    fn get(&mut self, key: &GlyphKey) -> Option<GlyphBitmap> {
+        self.tick += 1;
+        let tick = self.tick;
+        let entry = self.glyphs.get_mut(key)?;
+        entry.used = tick;
+        Some(entry.bitmap.clone())
     }
 
     fn insert(&mut self, key: GlyphKey, value: GlyphBitmap) {
@@ -377,24 +390,31 @@ impl PaintCache {
             .map_or(Self::ENTRY_OVERHEAD, |raster| {
                 raster.data.len() + Self::ENTRY_OVERHEAD
             });
-        if self.glyphs.insert(key, value).is_some() {
-            // Replaced an entry; keep the accounting right and skip the push.
-            return;
+        self.tick += 1;
+        if let Some(previous) = self.glyphs.insert(
+            key,
+            CachedGlyph {
+                bitmap: value,
+                weight,
+                used: self.tick,
+            },
+        ) {
+            // Replacing an entry must not double-count its bytes; the new
+            // mask can have a different size.
+            self.bytes = self.bytes.saturating_sub(previous.weight);
         }
-        self.order.push_back(key);
         self.bytes += weight;
         while self.bytes > Self::BUDGET {
-            let Some(old) = self.order.pop_front() else {
+            let Some(oldest) = self
+                .glyphs
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| *key)
+            else {
                 break;
             };
-            if let Some(old_value) = self.glyphs.remove(&old) {
-                let old_weight = old_value
-                    .as_ref()
-                    .as_ref()
-                    .map_or(Self::ENTRY_OVERHEAD, |raster| {
-                        raster.data.len() + Self::ENTRY_OVERHEAD
-                    });
-                self.bytes = self.bytes.saturating_sub(old_weight);
+            if let Some(removed) = self.glyphs.remove(&oldest) {
+                self.bytes = self.bytes.saturating_sub(removed.weight);
             }
         }
     }
@@ -2789,6 +2809,35 @@ fn render_page_rgba_vello(
 mod tests {
     use super::*;
     use anyrender::{AntiAliasing, BoxShadowKind, NonUniformRoundedRect, PaintScene};
+
+    fn glyph_mask(len: usize) -> GlyphBitmap {
+        Arc::new(Some(GlyphRaster {
+            width: 1,
+            height: 1,
+            left: 0.0,
+            top: 0.0,
+            data: vec![0u8; len],
+        }))
+    }
+
+    #[test]
+    fn the_glyph_cache_evicts_least_recently_used_masks() {
+        let mut cache = PaintCache::new();
+        // A third of the budget each: any two fit, three do not.
+        let size = PaintCache::BUDGET / 3;
+        let first = (1usize, 1u16, 4u32);
+        let second = (2, 2, 4);
+        let third = (3, 3, 4);
+        cache.insert(first, glyph_mask(size));
+        cache.insert(second, glyph_mask(size));
+        // A hit on `first` makes `second` the oldest entry.
+        assert!(cache.get(&first).is_some());
+        cache.insert(third, glyph_mask(size));
+
+        assert!(cache.get(&second).is_none(), "the stale entry goes first");
+        assert!(cache.get(&first).is_some());
+        assert!(cache.get(&third).is_some());
+    }
 
     #[test]
     fn page_clip_mask_limits_both_axes() {
