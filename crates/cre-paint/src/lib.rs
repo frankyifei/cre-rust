@@ -825,11 +825,14 @@ fn rgba_to_gray(rgba: &[u8], pixels: usize) -> Vec<u8> {
         let luma = (r * 299 + g * 587 + b * 114) / 1000;
         let a = u32::from(pixel[3]);
         // Most page pixels are opaque (the background and solid glyph cores);
-        // only anti-aliased edges need the composite over white.
+        // only anti-aliased edges need the composite over white. `luma`
+        // already carries the alpha (the pixmap is premultiplied), so the
+        // composite only adds the uncovered fraction, 255 - a; multiplying by
+        // `a` again would darken every anti-aliased edge.
         *slot = if a == 255 {
             luma as u8
         } else {
-            ((luma * a + 255 * (255 - a)) / 255) as u8
+            (luma + 255 - a).min(255) as u8
         };
     }
     out
@@ -3636,5 +3639,17 @@ mod tests {
             "blur should fade from the rect: near={near} center={center}"
         );
         assert!(far > 240, "far pixels should stay white: {far}");
+    }
+
+    #[test]
+    fn rgba_to_gray_composites_premultiplied_pixels_over_white() {
+        // Half-transparent white premultiplied is (128, 128, 128, 128): over
+        // white it is white, not the 191 a double alpha multiply produced.
+        assert_eq!(rgba_to_gray(&[128, 128, 128, 128], 1)[0], 255);
+        // Half-transparent black premultiplied is (0, 0, 0, 128): over white
+        // that is the uncovered 127.
+        assert_eq!(rgba_to_gray(&[0, 0, 0, 128], 1)[0], 127);
+        // Opaque pixels still take the plain luma path.
+        assert_eq!(rgba_to_gray(&[255, 0, 0, 255], 1)[0], 76);
     }
 }
