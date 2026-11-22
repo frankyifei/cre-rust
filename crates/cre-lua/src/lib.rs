@@ -3596,7 +3596,9 @@ unsafe extern "C-unwind" fn doc_get_lang_tag(l: *mut lua_State) -> c_int {
     unsafe {
         let x = arg_int(l, 2) as f32;
         let y = arg_int(l, 3) as f32;
-        let Some(inner) = doc_lazy_ref(l).and_then(|doc| doc.inner.as_ref()) else {
+        // The text and word lookups below read the laid out page, so this
+        // method needs the synced accessor, not the metadata-only one.
+        let Some(inner) = doc_ref(l).and_then(|doc| doc.inner.as_ref()) else {
             return 0;
         };
         let position = cre_lib::PagePosition {
