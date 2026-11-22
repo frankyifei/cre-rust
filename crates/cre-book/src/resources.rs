@@ -225,8 +225,13 @@ impl ResourceSource {
                     .map(|bytes| crate::estimated_image_bytes(&key, bytes))
             }
             ResourceBase::Files(root) => {
-                let bytes = read_file_resource(root, key)?;
-                Some(crate::estimated_image_bytes(key, &bytes))
+                // Only the header is needed to learn the dimensions, and
+                // reading a whole picture file just to estimate it was the
+                // expensive part of opening a standalone document.
+                let (prefix, full_len) = read_file_header(root, key)?;
+                Some(crate::images::estimated_image_bytes_from_prefix(
+                    key, &prefix, full_len,
+                ))
             }
         }
     }
@@ -266,6 +271,28 @@ impl ResourceSource {
             ResourceBase::Empty | ResourceBase::Files(_) => {}
         }
     }
+}
+
+/// How much of a file-backed image is read to learn its size.
+const FILE_HEADER_BYTES: u64 = 512 * 1024;
+
+/// Reads the header prefix of one file-backed resource and its full length,
+/// refusing to leave the document's directory.
+fn read_file_header(root: &Path, key: &str) -> Option<(Vec<u8>, usize)> {
+    use std::io::Read;
+    let relative = percent_decode_str(key).decode_utf8_lossy();
+    let candidate = std::fs::canonicalize(root.join(relative.as_ref())).ok()?;
+    if !candidate.starts_with(root) || !candidate.is_file() {
+        return None;
+    }
+    let full_len = std::fs::metadata(&candidate).ok()?.len() as usize;
+    let mut prefix = Vec::with_capacity(full_len.min(FILE_HEADER_BYTES as usize));
+    let mut file = std::fs::File::open(&candidate).ok()?;
+    file.by_ref()
+        .take(FILE_HEADER_BYTES)
+        .read_to_end(&mut prefix)
+        .ok()?;
+    Some((prefix, full_len))
 }
 
 /// Reads one resource of a standalone document, refusing to leave its directory.

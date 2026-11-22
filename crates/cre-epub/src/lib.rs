@@ -139,6 +139,10 @@ pub struct LazyResource {
     /// Rewritten spine documents are no longer kept here: normalization runs
     /// at the single decode point (see `enable_page_fit`).
     pinned: Arc<Mutex<HashMap<String, Arc<Vec<u8>>>>>,
+    /// Decoded-size estimates by resource key. Probing an image inflates a zip
+    /// prefix; chunk planning asks for the same picture once per piece that
+    /// mentions it, and the answer cannot change for a given archive.
+    probe_cache: Arc<Mutex<HashMap<String, Option<usize>>>>,
     zip_archive: Arc<Mutex<Option<LazyResourceZipArchive>>>,
 }
 
@@ -235,6 +239,7 @@ impl LazyResource {
             epub_path: Some(path),
             cache: Arc::new(Mutex::new(ResourceCache::new(resource_cache_bytes()))),
             pinned: Arc::new(Mutex::new(HashMap::new())),
+            probe_cache: Arc::new(Mutex::new(HashMap::new())),
             zip_archive: Arc::new(Mutex::new(zip_archive)),
         }
     }
@@ -252,6 +257,7 @@ impl LazyResource {
             epub_path: Some(path),
             cache: Arc::new(Mutex::new(ResourceCache::new(resource_cache_bytes()))),
             pinned: Arc::new(Mutex::new(HashMap::new())),
+            probe_cache: Arc::new(Mutex::new(HashMap::new())),
             zip_archive: Arc::new(Mutex::new(Some(zip_archive))),
         })
     }
@@ -297,6 +303,7 @@ impl LazyResource {
             epub_path: None,
             cache: Arc::new(Mutex::new(cache)),
             pinned: Arc::new(Mutex::new(HashMap::new())),
+            probe_cache: Arc::new(Mutex::new(HashMap::new())),
             zip_archive: Arc::new(Mutex::new(None)),
         }
     }
@@ -331,13 +338,21 @@ impl LazyResource {
     /// answer it is what made an illustrated book expensive to open.
     pub fn estimated_decoded_bytes(&self, key: &str) -> Option<usize> {
         let key = normalize_path(key);
-        if let Some(probe) = cre_book::images::probe_image(self, &key)
-            && let Some((width, height)) = probe.size
         {
-            return Some((width as usize * height as usize * 4).max(64 * 1024));
+            let cache = self.probe_cache.lock().unwrap();
+            if let Some(cached) = cache.get(&key) {
+                return *cached;
+            }
         }
-        self.entry_size(&key)
-            .map(|size| cre_book::estimated_decoded_from_size(&key, size))
+        let estimate = cre_book::images::probe_image(self, &key)
+            .and_then(|probe| probe.size)
+            .map(|(width, height)| (width as usize * height as usize * 4).max(64 * 1024))
+            .or_else(|| {
+                self.entry_size(&key)
+                    .map(|size| cre_book::estimated_decoded_from_size(&key, size))
+            });
+        self.probe_cache.lock().unwrap().insert(key, estimate);
+        estimate
     }
 
     /// (entries, bytes) currently cached, for tests and diagnostics.
@@ -3034,6 +3049,7 @@ p { font-family: One, serif; }";
             epub_path: None,
             cache: Arc::new(Mutex::new(ResourceCache::new(64))),
             pinned: Arc::new(Mutex::new(HashMap::new())),
+            probe_cache: Arc::new(Mutex::new(HashMap::new())),
             zip_archive: Arc::new(Mutex::new(None)),
         };
         provider.put("cre-page-fit-1.svg", Arc::new(vec![7u8; 128]));

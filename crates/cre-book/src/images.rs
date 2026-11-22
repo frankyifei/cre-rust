@@ -40,10 +40,20 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 
 /// Estimated decoded size of one image, for the chunk memory budget.
 pub fn estimated_image_bytes(name: &str, bytes: &[u8]) -> usize {
-    if let Some((width, height)) = image_dimensions(bytes) {
-        return (width * height * 4) as usize;
+    estimated_image_bytes_from_prefix(name, bytes, bytes.len())
+}
+
+/// Like [`estimated_image_bytes`], but the bytes may be only a prefix of a
+/// resource whose full length is `full_len`.
+///
+/// A file-backed resource does not need to be read whole to learn its size:
+/// the header carries the dimensions, and when it does not the fallback
+/// estimate only needs the real file length, not the bytes.
+pub fn estimated_image_bytes_from_prefix(name: &str, prefix: &[u8], full_len: usize) -> usize {
+    if let Some((width, height)) = header_dimensions(prefix).or_else(|| image_dimensions(prefix)) {
+        return (width as usize * height as usize * 4) as usize;
     }
-    estimated_decoded_from_size(name, bytes.len())
+    estimated_decoded_from_size(name, full_len)
 }
 
 /// What an image's header says: its format, and its intrinsic size when the
@@ -747,5 +757,25 @@ mod tests {
         assert_eq!(probe.mime, "image/svg+xml");
         assert_eq!(probe.size, None);
         assert_eq!(provider.whole_reads.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_truncated_image_header_still_estimates_from_the_real_file_size() {
+        // PNG signature + the IHDR chunk header + 100x50.
+        let mut png = vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, b'I', b'H', b'D', b'R',
+        ];
+        png.extend_from_slice(&100u32.to_be_bytes());
+        png.extend_from_slice(&50u32.to_be_bytes());
+        assert_eq!(
+            estimated_image_bytes_from_prefix("p.png", &png, 1_000_000),
+            100 * 50 * 4
+        );
+        // Without a readable header the fallback uses the resource's real
+        // length, not how much of it happened to be read.
+        assert_eq!(
+            estimated_image_bytes_from_prefix("blob.bin", b"garbage", 1_000_000),
+            estimated_decoded_from_size("blob.bin", 1_000_000)
+        );
     }
 }
