@@ -339,20 +339,23 @@ fn node_to_html(
         "sup" => format!("<sup>{}</sup>", inner_html(node, binary, h_level)),
         "code" => format!("<code>{}</code>", inner_html(node, binary, h_level)),
         "anchor" => {
-            let id = node.attribute("id").unwrap_or("");
+            let id = escape_html(node.attribute("id").unwrap_or(""));
             format!("<a id=\"{id}\"></a>")
         }
         "a" => {
             let href = node.attribute("href").unwrap_or("");
             let inner = inner_html(node, binary, h_level);
+            let href = escape_html(href);
             format!("<a href=\"{href}\">{inner}</a>")
         }
         "image" => {
             let href = node.attribute("href").unwrap_or("");
+            let src = escape_html(href);
             if binary.contains_key(href) {
-                format!("<img src=\"cre://binary/{href}\" alt=\"\">")
+                format!("<img src=\"cre://binary/{src}\" alt=\"\">")
             } else {
-                format!("<img src=\"cre://binary/{href}\" alt=\"[missing image: {href}]\">")
+                let alt = escape_html(&format!("[missing image: {href}]"));
+                format!("<img src=\"cre://binary/{src}\" alt=\"{alt}\">")
             }
         }
         "epigraph" => format!(
@@ -446,5 +449,24 @@ mod tests {
         assert!(html.len() > 1000);
         assert!(html.contains("cre://binary/pixel.png"));
         assert!(html.contains("Chapter One"));
+    }
+
+    #[test]
+    fn link_and_anchor_attributes_are_escaped() {
+        // Untrusted attributes must not break out of the generated markup.
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribnau.de/Books/FictionBook/2">
+  <description><title-info><book-title>Escape Test</book-title><lang>en</lang></title-info></description>
+  <body><p><anchor id="bad&quot;id"/><a href='x"y'>link</a><image href="nope&quot;here"/></p></body>
+</FictionBook>"#;
+        let book = Fb2Book::from_xml(xml).unwrap();
+        let html = book.to_html(&Fb2HtmlOptions::default()).unwrap();
+        assert!(html.contains(r#"id="bad&quot;id""#), "{html}");
+        assert!(html.contains(r#"href="x&quot;y""#), "{html}");
+        assert!(!html.contains("x\"y"), "{html}");
+        assert!(
+            html.contains(r#"alt="[missing image: nope&quot;here]""#),
+            "{html}"
+        );
     }
 }
