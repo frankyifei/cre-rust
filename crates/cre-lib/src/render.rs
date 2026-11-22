@@ -371,7 +371,7 @@ impl Document {
     ) {
         let rendered_text_nodes = rendered_text_nodes(&doc, &lines);
         let mut image_nodes = Vec::new();
-        collect_image_nodes(&doc.root_element(), &mut image_nodes);
+        collect_image_nodes(doc.root_element(), &mut image_nodes);
         *self.active.borrow_mut() = Some(ActiveChunk {
             index,
             image_nodes,
@@ -457,7 +457,7 @@ impl Document {
             )
         };
         let mut image_nodes = Vec::new();
-        collect_image_nodes(&doc.root_element(), &mut image_nodes);
+        collect_image_nodes(doc.root_element(), &mut image_nodes);
         *self.active.borrow_mut() = Some(ActiveChunk {
             index,
             image_nodes,

@@ -27,12 +27,10 @@ use crate::{
     ActiveChunk, BackgroundLayout, ChunkLayout, ChunkSource, ContentBox, Document, DocumentOptions,
     FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, PageMargins, PageStart, StageTimer,
     collect_anchor_maps, collect_content_boxes, collect_image_nodes, collect_line_flows,
-    collect_lines,
-    collect_math_boxes, contains_ignore_ascii_case, create_document, css_page_geometry,
-    document_css_for_svg, extend_lines_for_math, first_non_blank_line_flow, line_has_text,
-    page_chunk_clip_bottom,
-    page_for_node, page_for_spine_node, paginate, parse_text_position, prepare_inline_svgs,
-    rendered_text_nodes, resident_bytes, trim_memory,
+    collect_lines, collect_math_boxes, contains_ignore_ascii_case, create_document,
+    css_page_geometry, document_css_for_svg, extend_lines_for_math, first_non_blank_line_flow,
+    line_has_text, page_chunk_clip_bottom, page_for_node, page_for_spine_node, paginate,
+    parse_text_position, prepare_inline_svgs, rendered_text_nodes, resident_bytes, trim_memory,
 };
 
 /// Trims freed heap pages back to the OS, but only once the resident set has
@@ -730,7 +728,7 @@ impl Document {
         let (layout, doc, lines, page_starts) = self.layout_chunk(chunk_index)?;
         self.page_table.install(chunk_index, layout);
         let mut image_nodes = Vec::new();
-        collect_image_nodes(&doc.root_element(), &mut image_nodes);
+        collect_image_nodes(doc.root_element(), &mut image_nodes);
         *self.active.borrow_mut() = Some(ActiveChunk {
             index: chunk_index,
             image_nodes,

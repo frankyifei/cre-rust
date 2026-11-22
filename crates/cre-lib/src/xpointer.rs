@@ -57,7 +57,8 @@ fn position_for_page(
     // The same mapping the word positions use: a page start and the words on
     // that page cannot disagree.
     let cache = TextMapCache::default();
-    position_for_line_offset(root, &cache, line, 0).or_else(|_| fallback_position_for_line(root, line))
+    position_for_line_offset(root, &cache, line, 0)
+        .or_else(|_| fallback_position_for_line(root, line))
 }
 fn line_for_page<'a>(
     lines: &'a [LineBox],
@@ -349,7 +350,9 @@ pub(crate) fn position_for_line_offset(
         .saturating_add(byte_offset)
         .min(layout.text.len());
     let target = floor_char_boundary(&layout.text, target);
-    let map = cache.map_for(block).context("line block has no layout map")?;
+    let map = cache
+        .map_for(block)
+        .context("line block has no layout map")?;
     let (text_id, codepoint_offset) = map
         .position_at(target)
         .with_context(|| format!("line offset {target} has no source character"))?;

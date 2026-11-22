@@ -2883,13 +2883,12 @@ fn absolute_font_size_keywords_become_px(html: &str, base: f32) -> Cow<'_, str> 
         )
         .expect("font-size keyword regex is valid")
     });
-    sizes
-        .replace_all(html, |captures: &regex::Captures<'_>| {
-            let Some(pixels) = css_font_size_keyword_px(&captures[2], base) else {
-                return captures[0].to_string();
-            };
-            format!("{}{pixels}px", &captures[1])
-        })
+    sizes.replace_all(html, |captures: &regex::Captures<'_>| {
+        let Some(pixels) = css_font_size_keyword_px(&captures[2], base) else {
+            return captures[0].to_string();
+        };
+        format!("{}{pixels}px", &captures[1])
+    })
 }
 
 /// Blitz only paints borders, padding and background on boxes it builds for
@@ -2998,15 +2997,14 @@ fn widen_table_cell_widths(html: &str) -> Cow<'_, str> {
     let style_block = STYLE_BLOCK.get_or_init(|| {
         regex::Regex::new(r"(?is)(<style\b[^>]*>)(.*?)(</style\s*>)").expect("style regex is valid")
     });
-    style_block
-        .replace_all(html, |captures: &regex::Captures<'_>| {
-            format!(
-                "{}{}{}",
-                &captures[1],
-                widen_cell_dimensions_in_stylesheet(&captures[2]),
-                &captures[3]
-            )
-        })
+    style_block.replace_all(html, |captures: &regex::Captures<'_>| {
+        format!(
+            "{}{}{}",
+            &captures[1],
+            widen_cell_dimensions_in_stylesheet(&captures[2]),
+            &captures[3]
+        )
+    })
 }
 
 /// True when the rule's subject is a table cell (`td`/`th`).
@@ -3083,13 +3081,12 @@ fn move_table_captions(html: &str) -> Cow<'_, str> {
         regex::Regex::new(r"(?is)(<table\b[^>]*>)(\s*)<caption\b[^>]*>(.*?)</caption\s*>")
             .expect("caption regex is valid")
     });
-    caption
-        .replace_all(html, |captures: &regex::Captures<'_>| {
-            format!(
-                r#"<div class="cre-caption" style="display:block;text-align:center;">{}</div>{}"#,
-                &captures[3], &captures[1]
-            )
-        })
+    caption.replace_all(html, |captures: &regex::Captures<'_>| {
+        format!(
+            r#"<div class="cre-caption" style="display:block;text-align:center;">{}</div>{}"#,
+            &captures[3], &captures[1]
+        )
+    })
 }
 
 fn strip_multi_column_styles(html: &str) -> Cow<'_, str> {
