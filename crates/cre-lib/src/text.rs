@@ -567,7 +567,12 @@ impl Document {
                     if let Ok(Some((x, _))) =
                         self.parley_segment_x_bounds(page, line_index, byte, next)
                     {
-                        return Ok(Some((x, rect.y)));
+                        // Mid-line, not the top edge: line boxes meet exactly
+                        // (the previous line's bottom equals this line's top),
+                        // and a hit test at that y belongs to the previous
+                        // line, which made word expansion read the previous
+                        // line's word.
+                        return Ok(Some((x, rect.y + rect.height * 0.5)));
                     }
                     // The line has no parley geometry for this character; try
                     // the next visible one instead of estimating.

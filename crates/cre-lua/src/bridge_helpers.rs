@@ -114,7 +114,14 @@ pub(crate) fn expand_to_visible_word_start(inner: &Document, xpointer: &str) -> 
         None => return xpointer.to_string(),
         Some(word) => word,
     };
-    word.xpointer_range.start.to_xpointer()
+    let expanded = word.xpointer_range.start.to_xpointer();
+    // An expansion may move the start backwards, never forwards: a point that
+    // resolves to the wrong character would otherwise leave part of the
+    // selection out.
+    match inner.compare_xpointers(&expanded, xpointer) {
+        Ok(ordering) if ordering >= 0 => expanded,
+        _ => xpointer.to_string(),
+    }
 }
 
 pub(crate) fn expand_to_visible_word_end(inner: &Document, xpointer: &str) -> String {
@@ -134,11 +141,17 @@ pub(crate) fn expand_to_visible_word_end(inner: &Document, xpointer: &str) -> St
         None => return xpointer.to_string(),
         Some(word) => word,
     };
-    word.xpointer_range
+    let expanded = word
+        .xpointer_range
         .end
         .as_ref()
         .map(|position| position.to_xpointer())
-        .unwrap_or(xpointer.to_string())
+        .unwrap_or_else(|| xpointer.to_string());
+    // An expansion may move the end forwards, never backwards.
+    match inner.compare_xpointers(xpointer, &expanded) {
+        Ok(ordering) if ordering >= 0 => expanded,
+        _ => xpointer.to_string(),
+    }
 }
 
 /// Maps a text box from its page's coordinates onto the window being shown.

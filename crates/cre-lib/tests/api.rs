@@ -441,6 +441,67 @@ fn document_maps_xpointer_to_page_coordinates() {
     assert!(x >= first.x && x <= first.x + first.width);
 }
 
+/// Regression: a selection ending at the end of a line used to lose the
+/// last word (or more) when KOReader expanded the end to a whole word. The
+/// point for a line's end position sat on the line's top y, where the hit
+/// test belongs to the previous line (line boxes meet exactly, and the first
+/// box wins), so the expansion read a word from the previous line and moved
+/// the end backwards.
+#[test]
+fn expanding_a_line_end_keeps_the_whole_line() {
+    require_resources();
+    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let boxes: Vec<_> = doc
+        .page_text_boxes(1)
+        .unwrap()
+        .into_iter()
+        .filter(|text_box| !text_box.text.trim().is_empty())
+        .collect();
+    let line = boxes.get(1).expect("page 1 has two text lines");
+    let start = PagePosition {
+        page: 1,
+        x: line.x + 1.0,
+        y: line.y + line.height * 0.5,
+    };
+    let end = PagePosition {
+        page: 1,
+        x: line.x + line.width - 1.0,
+        y: line.y + line.height * 0.5,
+    };
+    let selection = doc.selection(start, end).unwrap().expect("a selection");
+    let range_start = selection.xpointer_range.start.to_xpointer();
+    let range_end = selection
+        .xpointer_range
+        .end
+        .as_ref()
+        .expect("selection end")
+        .to_xpointer();
+
+    let (x, y) = doc
+        .point_from_xpointer(&range_end)
+        .unwrap()
+        .expect("the line end must map to a point");
+    assert!(
+        y > line.y && y < line.y + line.height,
+        "point y {y} must lie inside the line {}..{}",
+        line.y,
+        line.y + line.height
+    );
+    let word = doc
+        .word_at(PagePosition {
+            page: 1,
+            x: x - 1.0,
+            y,
+        })
+        .unwrap()
+        .expect("a word at the line end");
+    let word_start = word.xpointer_range.start.to_xpointer();
+    assert!(
+        doc.compare_xpointers(&range_start, &word_start).unwrap() >= 0,
+        "the word end expansion resolved to the previous line: {word_start}"
+    );
+}
+
 #[test]
 fn document_hit_tests_internal_epub_links() {
     require_resources();

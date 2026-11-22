@@ -282,10 +282,13 @@ fn multi_node_line_start_maps_to_a_point() {
         .next()
         .expect("page 1 has no text boxes");
     assert_eq!(first.text, "Chapter One");
+    // A point maps to the middle of its line, not the top edge (which a hit
+    // test would assign to the previous line).
     assert!(
-        (y - first.y).abs() < 1.0,
-        "y {y} is not on the heading line at {}",
-        first.y
+        y >= first.y && y < first.y + first.height,
+        "y {y} is not inside the heading line {}..{}",
+        first.y,
+        first.y + first.height
     );
     assert!(x >= first.x && x <= first.x + first.width);
 }
