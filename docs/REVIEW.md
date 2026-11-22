@@ -50,7 +50,7 @@ Status: open.
 `table expected` and longjmps over Rust frames.
 *Fix:* drop the extra push (cre.cpp pushes only the CSS, then
 `rawseti(-2, i+1)`).
-Status: open.
+Status: fixed in `Fix the stack index in getStylesheetsMatchingRulesets`.
 
 **R5 — Image scale cache keyed by a recyclable pointer.** `cre-paint/src/
 lib.rs:47–67` keys the cache on `data.as_ptr()` plus length. `draw_placed_
@@ -62,14 +62,16 @@ entries.
 `Arc::ptr_eq`, or key on a stable image id; evict as a real LRU.
 Status: open.
 
-**R6 — Full-text search indexes past an empty page list.** `search.rs:131`
-does `self.page_table.pages()[page - 1]` while `page_count()` (lib.rs:1115)
+**R6 — Full-text search indexed past an empty page list.** `search.rs:131`
+did `self.page_table.pages()[page - 1]` while `page_count()` (lib.rs:1115)
 is `len().max(1)`. A zero-chunk document (supported: `begin_lazy_open` and
-`ensure_layout` both branch on `count == 0`, and EPUB spine items can all be
-`linear="no"`) passes the `all_fresh` check vacuously and panics.
-*Fix:* return `Ok(Vec::new())` when `pages()` is empty and iterate with
-`enumerate`/`get`.
-Status: open.
+`ensure_layout` both branch on `count == 0`) passes the `all_fresh` check
+vacuously and would index out of bounds. No public open path built such a
+document at review time — a spine with no readable documents is rejected —
+but the access was unchecked.
+*Fix:* iterate the page list with `enumerate` and derive the page number
+from the index, so an empty list produces no hits by construction.
+Status: fixed in `Iterate the page list in search instead of indexing it`.
 
 **R7 — Malformed books can force OOM or stack overflow.** Input is
 untrusted:
@@ -113,14 +115,14 @@ Status: open.
 receives premultiplied tiny-skia pixels; compositing over white is
 `luma + 255 - a`, but the code computes `(luma*a + 255*(255-a))/255`. Every
 anti-aliased edge is darkened (50% white becomes 191).
-Status: open.
+Status: fixed in `Composite premultiplied pixels once in rgba_to_gray`.
 
 **R11 — Straight-alpha blend writes into a premultiplied pixmap.**
 `blend_pixel_data` (lib.rs:1402–1439) divides by `out_a`, but when the
 destination is transparent (layer rendering, text shadows) the pixmap expects
 premultiplied channels; colours come out too bright.
 *Fix:* `out = src*src_a + dst*(1-src_a)` with no divide.
-Status: open.
+Status: fixed in `Store premultiplied channels in the transparent blend path`.
 
 **R12 — Full-page clip shortcut ignores the transform.**
 `cre-paint/src/raster.rs:558/574–577` compares the element-local rect against
@@ -150,7 +152,7 @@ Status: open.
 lib.rs:342–355` inserts `id`/`href` raw into generated `<a>`/`<img>` markup;
 other branches already use `escape_html`. A quote in an attribute breaks the
 document.
-Status: open.
+Status: fixed in `Escape FB2 link and anchor attributes in generated HTML`.
 
 **R17 — Link geometry can contain infinities.** `cre-lua/src/lib.rs:4355–
 4384` folds `INFINITY` over an empty rect list and casts to `i64`, producing
@@ -186,17 +188,17 @@ Status: open.
 **R22 — `push_int` clamps by magnitude, not sign.** `cre-lua/src/
 lib.rs:1045–1048` maps every out-of-range value to `lua_Integer::MAX`; on the
 32-bit ARM build a large negative value becomes a large positive one.
-Status: open.
+Status: fixed in `Clamp push_int toward the sign of the value`.
 
 **R23 — `doc_get_lang_tag` uses the metadata-only accessor.** lib.rs:3583
 takes `doc_lazy_ref` but then calls `current_page()`/`text_at()`/`word_at()`,
 which may run before layout is synced. Use `doc_ref`.
-Status: open.
+Status: fixed in `Use the synced document accessor in getLangTag`.
 
 **R24 — Unchecked arithmetic in header progress marks.** `cre-lua/src/
 lib.rs:3231` computes `10_000 * (page - 1)` from a Lua-supplied integer; a
 huge value overflows (panic in debug, wrong mark in release).
-Status: open.
+Status: fixed in `Compute header progress marks without overflow`.
 
 ## 3. Performance
 
