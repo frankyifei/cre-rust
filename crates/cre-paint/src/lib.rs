@@ -1069,7 +1069,7 @@ fn draw_glyphs<'a>(
     clip_top: f32,
     clip_bottom: f32,
     clip_mask: Option<&Mask>,
-    font_gamma: f32,
+    coverage_lut: &[u8; 256],
     faces: &mut HashMap<usize, ttf_parser::Face<'a>>,
     glyph_cache: &mut PaintCache,
 ) {
@@ -1086,7 +1086,7 @@ fn draw_glyphs<'a>(
         glyph_transform,
         clip_top,
         clip_bottom,
-        font_gamma,
+        coverage_lut,
         faces,
         glyph_cache,
         |x, y, coverage| {
@@ -1126,7 +1126,7 @@ fn draw_glyphs_with_brush<'a>(
     clip_top: f32,
     clip_bottom: f32,
     clip_mask: Option<&Mask>,
-    font_gamma: f32,
+    coverage_lut: &[u8; 256],
     faces: &mut HashMap<usize, ttf_parser::Face<'a>>,
     glyph_cache: &mut PaintCache,
 ) {
@@ -1144,7 +1144,7 @@ fn draw_glyphs_with_brush<'a>(
         glyph_transform,
         clip_top,
         clip_bottom,
-        font_gamma,
+        coverage_lut,
         faces,
         glyph_cache,
         |x, y, coverage| {
@@ -1227,12 +1227,11 @@ fn for_each_glyph_pixel<'a>(
     glyph_transform: Option<Affine>,
     clip_top: f32,
     clip_bottom: f32,
-    font_gamma: f32,
+    coverage_lut: &[u8; 256],
     faces: &mut HashMap<usize, ttf_parser::Face<'a>>,
     glyph_cache: &mut PaintCache,
     mut emit: impl FnMut(u32, u32, f32),
 ) {
-    let coverage_lut = glyph_coverage_lut(font_gamma);
     let data = font_data.data.data();
     let key = data.as_ptr() as usize ^ font_data.index as usize;
     let face = faces.entry(key).or_insert_with(|| {

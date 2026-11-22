@@ -61,7 +61,10 @@ pub(crate) struct Rasterizer<'a> {
     page_transform: Affine,
     local_top: f32,
     local_bottom: f32,
-    font_gamma: f32,
+    /// Gamma-mapped coverage for every byte, built once per page instead of
+    /// once per glyph run (a page has one run per line, plus one per shadow
+    /// layer, and the table costs 256 `powf`s).
+    coverage_lut: [u8; 256],
     base: Pixmap,
     /// Colour the base pixmap was filled with, so a full-page background fill
     /// of the same colour can be skipped (it repaints what is already there).
@@ -115,7 +118,7 @@ impl<'a> Rasterizer<'a> {
                 page_transform,
                 local_top,
                 local_bottom,
-                font_gamma,
+                coverage_lut: super::glyph_coverage_lut(font_gamma),
                 base,
                 base_color,
                 clip: initial_clip.map(Arc::new),
@@ -214,7 +217,7 @@ impl<'a> Rasterizer<'a> {
         let transform = self.page_transform * cmd.transform;
         let local_top = self.local_top;
         let local_bottom = self.local_bottom;
-        let font_gamma = self.font_gamma;
+        let coverage_lut = &self.coverage_lut;
         let clip = self.clip.as_deref();
         let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
         if let Some(color) = solid_color(&cmd.brush) {
@@ -230,7 +233,7 @@ impl<'a> Rasterizer<'a> {
                 local_top,
                 local_bottom,
                 clip,
-                font_gamma,
+                coverage_lut,
                 &mut self.faces,
                 self.glyph_cache,
             );
@@ -249,7 +252,7 @@ impl<'a> Rasterizer<'a> {
             local_top,
             local_bottom,
             clip,
-            font_gamma,
+            coverage_lut,
             &mut self.faces,
             self.glyph_cache,
         );

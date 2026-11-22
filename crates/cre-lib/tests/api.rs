@@ -809,7 +809,10 @@ fn document_find_text_direction_filters_by_current_page() {
             .find_text_with_direction(query, false, false, origin, reverse, Some(1))
             .unwrap();
         assert_eq!(one.len(), 1, "origin={origin} reverse={reverse}");
-        assert_eq!(one[0].page, all[0].page, "origin={origin} reverse={reverse}");
+        assert_eq!(
+            one[0].page, all[0].page,
+            "origin={origin} reverse={reverse}"
+        );
         assert_eq!(
             one[0].xpointer_range.start.to_xpointer(),
             all[0].xpointer_range.start.to_xpointer(),

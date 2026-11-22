@@ -148,7 +148,11 @@ impl Document {
                 } else {
                     page >= current_page
                 };
-                let keep_page = if reverse { !before_origin } else { before_origin };
+                let keep_page = if reverse {
+                    !before_origin
+                } else {
+                    before_origin
+                };
                 if !keep_page {
                     // Pages only move forward in reading order, so a page past
                     // the origin that the filter drops ends the scan.
@@ -268,5 +272,4 @@ impl Document {
         }
         Ok(hits)
     }
-
 }
