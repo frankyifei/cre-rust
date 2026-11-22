@@ -128,8 +128,13 @@ impl Document {
         let re = builder.build()?;
 
         let mut hits = Vec::new();
-        for page in 1..=self.page_count() {
-            let meta = &self.page_table.pages()[page - 1];
+        // Iterate the page list itself rather than indexing it by
+        // `page_count()`: the count floors at one so the reader always has a
+        // page, while a document with no chunks (supported by the layout via
+        // its `count == 0` branches) has an empty list and would index out of
+        // bounds here. There is nothing to search in that case.
+        for (page_index, meta) in self.page_table.pages().iter().enumerate() {
+            let page = page_index + 1;
             let chunk_index = meta.chunk;
             let line_base = self.page_table.chunks()[chunk_index].line_base;
             let snapshot = self.page_snapshot_boxes(page)?;
