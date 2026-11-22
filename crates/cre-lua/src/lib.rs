@@ -3235,7 +3235,16 @@ unsafe extern "C-unwind" fn doc_set_header_progress(l: *mut lua_State) -> c_int 
                     );
                     if lua::lua_isnumber(l, -1) != 0 {
                         let page = arg_int(l, -1);
-                        bounds.push(10_000 * (page - 1) / pages);
+                        // The page comes from Lua and can be any integer, so
+                        // the multiply runs in i128 to keep a huge value from
+                        // overflowing (a panic in debug builds, a wrong mark
+                        // in release ones).
+                        let mark = i128::from(page.saturating_sub(1)) * 10_000 / i128::from(pages);
+                        bounds.push(i64::try_from(mark).unwrap_or(if mark < 0 {
+                            i64::MIN
+                        } else {
+                            i64::MAX
+                        }));
                     }
                     lua::lua_pop(l, 1);
                 }
