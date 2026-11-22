@@ -51,7 +51,7 @@ pub fn estimated_image_bytes(name: &str, bytes: &[u8]) -> usize {
 /// estimate only needs the real file length, not the bytes.
 pub fn estimated_image_bytes_from_prefix(name: &str, prefix: &[u8], full_len: usize) -> usize {
     if let Some((width, height)) = header_dimensions(prefix).or_else(|| image_dimensions(prefix)) {
-        return (width as usize * height as usize * 4) as usize;
+        return width as usize * height as usize * 4;
     }
     estimated_decoded_from_size(name, full_len)
 }

@@ -20,10 +20,11 @@ enum BreakDirection {
     After,
 }
 
-#[derive(Clone, Debug)]
 struct BreakRule {
-    /// Selector list as written; matched with `BaseDocument::matches_selector`.
-    selectors: Vec<String>,
+    /// Parsed once per document. `BaseDocument::matches_selector` re-parses
+    /// the selector string on every call, and this check runs for every
+    /// element against every rule.
+    selectors: Vec<blitz_dom::SelectorList>,
     direction: BreakDirection,
 }
 
@@ -34,15 +35,32 @@ struct BreakFlags {
 }
 
 pub(crate) fn collect_forced_breaks(doc: &BaseDocument, root: &Node) -> Vec<f32> {
-    let mut rules = Vec::new();
+    let mut specs = Vec::new();
     let mut style_sources = Vec::new();
     collect_style_text(root, &mut style_sources);
     for css in &style_sources {
-        rules.extend(parse_css_rules(css));
+        specs.extend(parse_css_rules(css));
     }
+    // Parsing happens here because the document supplies the URL context the
+    // parser needs; it happens once instead of once per element per rule.
+    // Parts are parsed separately, like before, so one invalid selector does
+    // not disable the others in its list.
+    let rules: Vec<BreakRule> = specs
+        .into_iter()
+        .filter_map(|(selector_text, direction)| {
+            let selectors: Vec<blitz_dom::SelectorList> = selector_text
+                .split(',')
+                .filter_map(|part| doc.try_parse_selector_list(part.trim()).ok())
+                .collect();
+            (!selectors.is_empty()).then_some(BreakRule {
+                selectors,
+                direction,
+            })
+        })
+        .collect();
 
     let mut breaks = Vec::new();
-    collect_break_positions(doc, root, &rules, &mut breaks);
+    collect_break_positions(root, &rules, &mut breaks);
     breaks.sort_by(f32::total_cmp);
     breaks.dedup_by(|a, b| (*a - *b).abs() < 0.5);
     breaks
@@ -50,7 +68,10 @@ pub(crate) fn collect_forced_breaks(doc: &BaseDocument, root: &Node) -> Vec<f32>
 
 fn collect_style_text(node: &Node, out: &mut Vec<String>) {
     if let Some(element) = node.element_data()
-        && element.name.local.to_string() == "style"
+        && {
+            let local: &str = element.name.local.as_ref();
+            local == "style"
+        }
     {
         let mut text = String::new();
         for child in node.children.iter() {
@@ -83,7 +104,8 @@ fn clean_style_text(text: &str) -> String {
     out
 }
 
-fn parse_css_rules(css: &str) -> Vec<BreakRule> {
+/// `(selector list as written, direction)` for every forced-break rule.
+fn parse_css_rules(css: &str) -> Vec<(String, BreakDirection)> {
     let css = strip_css_comments(css);
     let mut rules = Vec::new();
     let mut rest = css.as_str();
@@ -147,7 +169,7 @@ fn strip_css_comments(css: &str) -> String {
     out
 }
 
-fn break_rule_from(selector_text: &str, declarations: &str) -> Option<BreakRule> {
+fn break_rule_from(selector_text: &str, declarations: &str) -> Option<(String, BreakDirection)> {
     let flags = break_flags(declarations);
     let before = flags.before.unwrap_or(false);
     let after = flags.after.unwrap_or(false);
@@ -159,23 +181,14 @@ fn break_rule_from(selector_text: &str, declarations: &str) -> Option<BreakRule>
     } else {
         BreakDirection::After
     };
-    let mut selectors = Vec::new();
-    for part in selector_text.split(',') {
-        let selector = part.trim();
-        // An at-rule block (`@media`, `@supports`) wraps rules; its own text is
-        // not a selector, the inner rules are scanned separately.
-        if selector.is_empty() || selector.starts_with('@') {
-            continue;
-        }
-        selectors.push(selector.to_string());
-    }
-    if selectors.is_empty() {
+    // The selector parser understands a comma-separated list itself.
+    let selector = selector_text.trim();
+    // An at-rule block (`@media`, `@supports`) wraps rules; its own text is
+    // not a selector, the inner rules are scanned separately.
+    if selector.is_empty() || selector.starts_with('@') {
         return None;
     }
-    Some(BreakRule {
-        selectors,
-        direction,
-    })
+    Some((selector.to_string(), direction))
 }
 
 fn break_flags(declarations: &str) -> BreakFlags {
@@ -201,23 +214,18 @@ fn is_forced_value(value: &str) -> bool {
 }
 
 fn node_attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
-    node.attrs()?
-        .iter()
-        .find(|attr| attr.name.local.to_string() == name)
-        .map(|attr| attr.value.as_str())
+    node.attrs()?.iter().find_map(|attr| {
+        let local: &str = attr.name.local.as_ref();
+        (local == name).then_some(attr.value.as_str())
+    })
 }
 
-fn collect_break_positions(
-    doc: &BaseDocument,
-    node: &Node,
-    rules: &[BreakRule],
-    out: &mut Vec<f32>,
-) {
+fn collect_break_positions(node: &Node, rules: &[BreakRule], out: &mut Vec<f32>) {
     if node.element_data().is_some() {
         let layout = node.unrounded_layout();
         let height = layout.size.height;
         if layout.size.width > 0.0 && height > 0.0 {
-            let flags = break_flags_for(doc, node, rules);
+            let flags = break_flags_for(node, rules);
             let inset = layout.padding + layout.border;
             let origin = node.absolute_position(inset.left, inset.top);
             if flags.before.unwrap_or(false) {
@@ -230,18 +238,18 @@ fn collect_break_positions(
     }
     if let Some(layout_children) = node.layout_children.borrow().as_ref() {
         for child in layout_children.iter() {
-            collect_break_positions(doc, node.with(*child), rules, out);
+            collect_break_positions(node.with(*child), rules, out);
         }
     }
 }
 
-fn break_flags_for(doc: &BaseDocument, node: &Node, rules: &[BreakRule]) -> BreakFlags {
+fn break_flags_for(node: &Node, rules: &[BreakRule]) -> BreakFlags {
     let mut from_rules = BreakFlags::default();
     for rule in rules {
         if rule
             .selectors
             .iter()
-            .any(|selector| doc.matches_selector(node.id, selector).unwrap_or(false))
+            .any(|selector_list| node.matches_selector_raw(selector_list))
         {
             match rule.direction {
                 BreakDirection::Before => from_rules.before = Some(true),
