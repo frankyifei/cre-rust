@@ -628,7 +628,7 @@ fn render_node(node: Node<'_, '_>, ctx: Ctx) -> String {
             "",
             &escape_html(&token_text(node)),
         ),
-        "mo" => render_mo(node, ctx, 1.0, 1.0, false, true),
+        "mo" => render_mo(node, ctx, &token_text(node), 1.0, 1.0, false, true),
         "mtext" | "ms" => {
             let variant = variant_css(node, ctx);
             let style = if variant.is_empty() {
@@ -702,6 +702,20 @@ fn render_children(node: Node<'_, '_>, ctx: Ctx) -> String {
 /// item (the tall table after a piecewise brace, for example).
 fn render_row(node: Node<'_, '_>, ctx: Ctx) -> String {
     let children: Vec<Node> = element_children(node).collect();
+    // The text of every `<mo>`, read once. The fence logic below asks about
+    // the same operators from the stretch pass, the group pass and the render
+    // loop, and each answer used to re-scan the text nodes and allocate.
+    let mo_texts: Vec<Option<String>> = children
+        .iter()
+        .map(|child| {
+            (child.is_element() && child.tag_name().name().eq_ignore_ascii_case("mo"))
+                .then(|| token_text(*child))
+        })
+        .collect();
+    let fences: Vec<Option<&str>> = mo_texts
+        .iter()
+        .map(|text| text.as_deref().filter(|text| is_fence(text)))
+        .collect();
     // `heights` is what the content's line boxes reserve (and therefore what
     // the fence's own box must be, to keep pagination), `ink_heights` is what
     // the stretched glyph has to cover.
@@ -724,20 +738,21 @@ fn render_row(node: Node<'_, '_>, ctx: Ctx) -> String {
         if !child.is_element() || !child.tag_name().name().eq_ignore_ascii_case("mo") {
             continue;
         }
-        if fence_stretch(&children, &ink_heights, index) <= 1.25 {
+        if fence_stretch(&fences, &ink_heights, index) <= 1.25 {
             continue;
         }
-        if let Some(range) = fence_covered(&children, index) {
+        if let Some(range) = fence_covered(&fences, index) {
             bodies.push(range);
             let (start, end) = range;
             let open = start.saturating_sub(1);
             // The range ends at the closing fence when there is one; an
             // unmatched fence (a piecewise `{`) has no closer, so the group
             // ends with the item it covers.
-            let closes = children
+            let closes = fences
                 .get(end)
-                .and_then(|child| mo_fence_text(*child))
-                .is_some_and(|text| is_close_fence(&text) || text == "|" || text == "‖");
+                .copied()
+                .flatten()
+                .is_some_and(|text| is_close_fence(text) || text == "|" || text == "‖");
             let close = if closes { end } else { end - 1 };
             if close >= open && !groups.contains(&(open, close)) {
                 groups.push((open, close));
@@ -775,25 +790,25 @@ fn render_row(node: Node<'_, '_>, ctx: Ctx) -> String {
             opened.push(end);
         }
         if child.is_element() && child.tag_name().name().eq_ignore_ascii_case("mo") {
-            let stretch = fence_stretch(&children, &heights, index);
-            let target = fence_stretch(&children, &ink_heights, index);
-            let text = token_text(*child);
-            let unary = operator_class(&text) == "cre-mo-bin" && operator_context;
-            let body_follows = fence_covered(&children, index)
+            let stretch = fence_stretch(&fences, &heights, index);
+            let target = fence_stretch(&fences, &ink_heights, index);
+            let text = mo_texts[index].as_deref().unwrap_or_default();
+            let class = operator_class(text);
+            let unary = class == "cre-mo-bin" && operator_context;
+            let body_follows = fence_covered(&fences, index)
                 .map(|(start, end)| start > index || end > index + 1)
                 .unwrap_or(true);
             out.push_str(&render_mo(
                 *child,
                 ctx,
+                text,
                 stretch,
                 target,
                 unary,
                 body_follows,
             ));
-            operator_context = matches!(
-                operator_class(&text),
-                "cre-mo-bin" | "cre-mo-rel" | "cre-mo-invisible"
-            ) || is_open_fence(&text);
+            operator_context = matches!(class, "cre-mo-bin" | "cre-mo-rel" | "cre-mo-invisible")
+                || is_open_fence(text);
         } else {
             out.push_str(&render_node(*child, ctx));
             operator_context = false;
@@ -814,16 +829,8 @@ fn render_row(node: Node<'_, '_>, ctx: Ctx) -> String {
     out
 }
 
-fn mo_fence_text(node: Node<'_, '_>) -> Option<String> {
-    if !node.is_element() || !node.tag_name().name().eq_ignore_ascii_case("mo") {
-        return None;
-    }
-    let text = token_text(node);
-    if is_fence(&text) { Some(text) } else { None }
-}
-
-fn fence_stretch(children: &[Node<'_, '_>], heights: &[f32], index: usize) -> f32 {
-    match fence_covered(children, index) {
+fn fence_stretch(fences: &[Option<&str>], heights: &[f32], index: usize) -> f32 {
+    match fence_covered(fences, index) {
         Some((start, end)) => heights[start..end].iter().copied().fold(1.0_f32, f32::max),
         None => 1.0,
     }
@@ -832,8 +839,8 @@ fn fence_stretch(children: &[Node<'_, '_>], heights: &[f32], index: usize) -> f3
 /// Sibling range (`start..end`) that the fence at `index` encloses: the items
 /// between a matching pair, the neighbouring items for a `|`, or the single
 /// item that follows (or precedes) an unmatched fence.
-fn fence_covered(children: &[Node<'_, '_>], index: usize) -> Option<(usize, usize)> {
-    let text = mo_fence_text(children[index])?;
+fn fence_covered(fences: &[Option<&str>], index: usize) -> Option<(usize, usize)> {
+    let text = fences.get(index).copied().flatten()?;
     if text == "|" || text == "‖" {
         // Bars come in pairs (`|x|`, `⟨0|A|x⟩`) and as one-sided delimiters
         // (`\left. A \right|`). A bar that has an earlier bar of the same kind
@@ -841,30 +848,30 @@ fn fence_covered(children: &[Node<'_, '_>], index: usize) -> Option<(usize, usiz
         // them: sizing each bar to its own neighbouring item made the closing
         // bar taller than the opening one whenever those items differed height
         // (a large font in `juliet.epub`).
-        if let Some(open) = children
+        if let Some(open) = fences
             .iter()
             .take(index)
-            .rposition(|child| mo_fence_text(*child).as_deref() == Some(text.as_str()))
+            .rposition(|other| *other == Some(text))
             && open + 1 < index
         {
             return Some((open + 1, index));
         }
         // Opening bar: the item that follows it.
-        if index + 1 < children.len() {
+        if index + 1 < fences.len() {
             return Some((index + 1, index + 2));
         }
         // Lone `\right|`: everything before it in the row.
         return (index > 0).then_some((0, index));
     }
-    if is_open_fence(&text) {
+    if is_open_fence(text) {
         let mut depth = 0i32;
-        for (next, child) in children.iter().enumerate().skip(index + 1) {
-            let Some(other) = mo_fence_text(*child) else {
+        for (next, other) in fences.iter().enumerate().skip(index + 1) {
+            let Some(other) = *other else {
                 continue;
             };
-            if is_open_fence(&other) {
+            if is_open_fence(other) {
                 depth += 1;
-            } else if is_close_fence(&other) {
+            } else if is_close_fence(other) {
                 if depth == 0 {
                     return (index + 1 < next).then_some((index + 1, next));
                 }
@@ -872,17 +879,17 @@ fn fence_covered(children: &[Node<'_, '_>], index: usize) -> Option<(usize, usiz
             }
         }
         // Unmatched: a piecewise brace applies to the item that follows it.
-        return (index + 1 < children.len()).then_some((index + 1, index + 2));
+        return (index + 1 < fences.len()).then_some((index + 1, index + 2));
     }
-    if is_close_fence(&text) {
+    if is_close_fence(text) {
         let mut depth = 0i32;
-        for (previous, child) in children.iter().enumerate().take(index).rev() {
-            let Some(other) = mo_fence_text(*child) else {
+        for (previous, other) in fences.iter().enumerate().take(index).rev() {
+            let Some(other) = *other else {
                 continue;
             };
-            if is_close_fence(&other) {
+            if is_close_fence(other) {
                 depth += 1;
-            } else if is_open_fence(&other) {
+            } else if is_open_fence(other) {
                 if depth == 0 {
                     return (previous + 1 < index).then_some((previous + 1, index));
                 }
@@ -927,19 +934,19 @@ fn render_mi(node: Node<'_, '_>, ctx: Ctx) -> String {
 fn render_mo(
     node: Node<'_, '_>,
     ctx: Ctx,
+    text: &str,
     stretch: f32,
     target: f32,
     unary: bool,
     body_follows: bool,
 ) -> String {
-    let text = token_text(node);
     let class = if unary {
         "cre-mo-unary"
     } else {
-        operator_class(&text)
+        operator_class(text)
     };
     let variant = variant_css(node, ctx);
-    if is_large_operator(&text) {
+    if is_large_operator(text) {
         let size = if ctx.display { 1.5 } else { 1.2 };
         // An explicit mathsize wins over the display-style size.
         let style = if node.attribute("mathsize").is_some() {
@@ -949,9 +956,9 @@ fn render_mo(
         } else {
             format!("{variant};font-size:{size}em")
         };
-        return span_with(node, "cre-mo cre-mo-large", &style, "", &escape_html(&text));
+        return span_with(node, "cre-mo cre-mo-large", &style, "", &escape_html(text));
     }
-    if is_fence(&text) {
+    if is_fence(text) {
         // The fence's box is the height its content's line boxes reserve; the
         // glyph is stretched to cover everything the content paints, scripts
         // included. The MATH `delimited_sub_formula_min_height` constant is
@@ -959,16 +966,16 @@ fn render_mo(
         let content = stretch.clamp(1.0, 12.0);
         let target = target.clamp(content, 12.0);
         if target > 1.25 {
-            return stretched_fence_html(&text, content, target, ctx.metrics, body_follows);
+            return stretched_fence_html(text, content, target, ctx.metrics, body_follows);
         }
-        return span_with(node, "cre-mo cre-fence", variant, "", &escape_html(&text));
+        return span_with(node, "cre-mo cre-fence", variant, "", &escape_html(text));
     }
     span_with(
         node,
         &format!("cre-mo {class}"),
         variant,
         "",
-        &escape_html(&text),
+        &escape_html(text),
     )
 }
 
