@@ -184,7 +184,8 @@ impl Document {
         let lines = &layout.lines;
         self.with_active_chunk(chunk_index, |active| {
             let root = active.doc.root_element();
-            let Some(key) = xpointer::block_and_layout_offset(root, position) else {
+            let Some(key) = xpointer::block_and_layout_offset(root, &active.layout_maps, position)
+            else {
                 return Ok(None);
             };
             let first_greater =

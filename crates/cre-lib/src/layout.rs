@@ -555,6 +555,9 @@ fn layout_chunk_html(
         // page cannot disagree. Only one XPointer per page is built.
         let mut local_xpointer_pages: HashMap<String, usize> = HashMap::new();
         let mut page_positions: Vec<Option<String>> = vec![None; page_starts.len()];
+        // One map per block instead of one per entry: the entries are sorted
+        // by block, so each block's map is built once and reused.
+        let text_maps = xpointer::TextMapCache::default();
         for entry in line_positions.iter() {
             let Some(slot) = page_positions.get_mut(entry.page) else {
                 continue;
@@ -564,6 +567,7 @@ fn layout_chunk_html(
             }
             *slot = xpointer::position_for_layout_offset(
                 root,
+                &text_maps,
                 root.with(entry.block),
                 entry.offset as usize,
             )
@@ -734,6 +738,7 @@ impl Document {
             doc,
             lines,
             page_starts,
+            layout_maps: xpointer::TextMapCache::default(),
         });
         *self.page_boxes_cache.borrow_mut() = None;
         self.clear_page_image_cache();

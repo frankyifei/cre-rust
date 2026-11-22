@@ -379,6 +379,7 @@ impl Document {
             doc,
             lines,
             page_starts,
+            layout_maps: xpointer::TextMapCache::default(),
         });
     }
 
@@ -464,6 +465,7 @@ impl Document {
             doc,
             lines,
             page_starts,
+            layout_maps: xpointer::TextMapCache::default(),
         });
         trim_memory();
         Ok(())

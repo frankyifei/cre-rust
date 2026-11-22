@@ -119,8 +119,11 @@ impl Document {
                 let end = range.end.min(line_end).saturating_sub(line_start);
                 (start < end).then_some((start, end))
             };
-            let text_position = xpointer::position_for_line_offset(root, line, byte_offset)
-                .or_else(|_| xpointer::position_for_line_offset(root, line, 0))?;
+            let text_position =
+                xpointer::position_for_line_offset(root, &active.layout_maps, line, byte_offset)
+                    .or_else(|_| {
+                        xpointer::position_for_line_offset(root, &active.layout_maps, line, 0)
+                    })?;
             let source_id = source_element_at_line_offset(root, line, byte_offset)
                 .or(line.source_element_id)
                 .unwrap_or(line.node_id);
@@ -250,7 +253,8 @@ impl Document {
                 .get(local_line)
                 .context("line snapshot is missing")?;
             let root = active.doc.root_element();
-            let start = xpointer::position_for_line_offset(root, line, start_byte)?;
+            let start =
+                xpointer::position_for_line_offset(root, &active.layout_maps, line, start_byte)?;
             // The end byte is the boundary after the word. Map it to the
             // position just after the word's own last character, not to the
             // first character of the next text node: a word ending at a link
@@ -258,10 +262,16 @@ impl Document {
             let block = root.with(line.node_id);
             let mut end = xpointer::position_after_layout_offset(
                 root,
+                &active.layout_maps,
                 block,
                 line.text_start.saturating_add(end_byte),
             )
-            .unwrap_or(xpointer::position_for_line_offset(root, line, end_byte)?);
+            .unwrap_or(xpointer::position_for_line_offset(
+                root,
+                &active.layout_maps,
+                line,
+                end_byte,
+            )?);
             if end == start {
                 // The line -> source mapping collapsed (it matches text
                 // prefixes, so repeated sentences can resolve to the same
@@ -358,17 +368,29 @@ impl Document {
                     let root = active.doc.root_element();
                     let block = root.with(line.node_id);
                     for (start_byte, end_byte) in ranges {
-                        let Ok(start_position) =
-                            xpointer::position_for_line_offset(root, line, start_byte)
-                        else {
+                        let Ok(start_position) = xpointer::position_for_line_offset(
+                            root,
+                            &active.layout_maps,
+                            line,
+                            start_byte,
+                        ) else {
                             continue;
                         };
                         let end_position = xpointer::position_after_layout_offset(
                             root,
+                            &active.layout_maps,
                             block,
                             line.text_start.saturating_add(end_byte),
                         )
-                        .or_else(|| xpointer::position_for_line_offset(root, line, end_byte).ok());
+                        .or_else(|| {
+                            xpointer::position_for_line_offset(
+                                root,
+                                &active.layout_maps,
+                                line,
+                                end_byte,
+                            )
+                            .ok()
+                        });
                         pending.push(PendingWord {
                             page,
                             line_index: global_line,
@@ -698,13 +720,24 @@ impl Document {
                     // source nodes in document order). No line-end position is
                     // needed, so a neighbouring inline root cannot make the
                     // line look longer than it is.
-                    let start_key = xpointer::block_and_layout_offset(root, &start_position);
-                    let end_key = xpointer::block_and_layout_offset(root, &end_position);
-                    let line_first = xpointer::position_for_line_offset(root, line, 0)
-                        .ok()
-                        .and_then(|position| {
-                            xpointer::resolve_text_position(root, &position).ok()
-                        });
+                    let start_key = xpointer::block_and_layout_offset(
+                        root,
+                        &active.layout_maps,
+                        &start_position,
+                    );
+                    let end_key = xpointer::block_and_layout_offset(
+                        root,
+                        &active.layout_maps,
+                        &end_position,
+                    );
+                    let line_first = xpointer::position_for_line_offset(
+                        root,
+                        &active.layout_maps,
+                        line,
+                        0,
+                    )
+                    .ok()
+                    .and_then(|position| xpointer::resolve_text_position(root, &position).ok());
                     let from_byte = match start_key {
                         Some((id, offset)) if id == block.id => {
                             if offset >= end_byte {
@@ -797,7 +830,9 @@ impl Document {
                 return Ok(None);
             }
             let line_chars = layout.text[start..end].chars().count();
-            let Some(byte) = xpointer::layout_offset_in_block(root, inline_root, target) else {
+            let Some(byte) =
+                xpointer::layout_offset_in_block(root, &active.layout_maps, inline_root, target)
+            else {
                 return Ok(None);
             };
             if byte < start || byte > end {

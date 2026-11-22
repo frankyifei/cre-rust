@@ -56,7 +56,8 @@ fn position_for_page(
     let line = line_for_page(lines, page_starts, page, height, page_margin)?;
     // The same mapping the word positions use: a page start and the words on
     // that page cannot disagree.
-    position_for_line_offset(root, line, 0).or_else(|_| fallback_position_for_line(root, line))
+    let cache = TextMapCache::default();
+    position_for_line_offset(root, &cache, line, 0).or_else(|_| fallback_position_for_line(root, line))
 }
 fn line_for_page<'a>(
     lines: &'a [LineBox],
@@ -241,17 +242,59 @@ impl LayoutTextMap {
     }
 }
 
+/// Cache of per-block layout maps for one active chunk.
+///
+/// Building a `LayoutTextMap` walks every cluster of the block and clones the
+/// text of every node it maps, and callers ask for the same block's map once
+/// per line or per character. The cache keeps the most recent
+/// `TEXT_MAP_CACHE_LIMIT` blocks; entries die with the `ActiveChunk` when its
+/// DOM is replaced.
+#[derive(Default)]
+pub(crate) struct TextMapCache {
+    inner: std::cell::RefCell<TextMapCacheInner>,
+}
+
+#[derive(Default)]
+struct TextMapCacheInner {
+    maps: HashMap<NodeId, std::rc::Rc<LayoutTextMap>>,
+    order: std::collections::VecDeque<NodeId>,
+}
+
+/// Enough for a page's blocks (a highlight may cross a few) and for the same
+/// block's consecutive line entries during layout, without holding every
+/// block's character map of a big chunk resident.
+const TEXT_MAP_CACHE_LIMIT: usize = 64;
+
+impl TextMapCache {
+    fn map_for(&self, block: &Node) -> Option<std::rc::Rc<LayoutTextMap>> {
+        if let Some(map) = self.inner.borrow().maps.get(&block.id) {
+            return Some(map.clone());
+        }
+        let layout = block.element_data()?.inline_layout_data.as_ref()?;
+        let map = std::rc::Rc::new(LayoutTextMap::new(block, layout)?);
+        let mut inner = self.inner.borrow_mut();
+        if inner.maps.len() >= TEXT_MAP_CACHE_LIMIT
+            && let Some(oldest) = inner.order.pop_front()
+        {
+            inner.maps.remove(&oldest);
+        }
+        inner.order.push_back(block.id);
+        inner.maps.insert(block.id, map.clone());
+        Some(map)
+    }
+}
+
 /// Block and layout byte offset of a source position. This is the page table
 /// key: both sides come from the same `LayoutTextMap`, so they always agree.
 pub(crate) fn block_and_layout_offset(
     root: &Node,
+    cache: &TextMapCache,
     position: &TextPosition,
 ) -> Option<(NodeId, usize)> {
     let text_id = resolve_text_position(root, position).ok()?;
     let text = root.with(text_id);
     let block = text.inline_root_ancestor()?;
-    let layout = block.element_data()?.inline_layout_data.as_ref()?;
-    let map = LayoutTextMap::new(block, layout)?;
+    let map = cache.map_for(block)?;
     let offset = map.layout_offset(text_id, position.codepoint_offset)?;
     Some((block.id, offset))
 }
@@ -260,37 +303,39 @@ pub(crate) fn block_and_layout_offset(
 /// position belongs to another block.
 pub(crate) fn layout_offset_in_block(
     root: &Node,
+    cache: &TextMapCache,
     block: &Node,
     position: &TextPosition,
 ) -> Option<usize> {
-    block_and_layout_offset(root, position)
+    block_and_layout_offset(root, cache, position)
         .and_then(|(block_id, offset)| (block_id == block.id).then_some(offset))
 }
 
 pub(crate) fn position_for_layout_offset(
     root: &Node,
+    cache: &TextMapCache,
     block: &Node,
     byte_offset: usize,
 ) -> Option<TextPosition> {
-    let layout = block.element_data()?.inline_layout_data.as_ref()?;
-    let map = LayoutTextMap::new(block, layout)?;
+    let map = cache.map_for(block)?;
     let (text_id, codepoint_offset) = map.position_at(byte_offset)?;
     position_for_text_node(root, text_id, codepoint_offset).ok()
 }
 
 pub(crate) fn position_after_layout_offset(
     root: &Node,
+    cache: &TextMapCache,
     block: &Node,
     byte_offset: usize,
 ) -> Option<TextPosition> {
-    let layout = block.element_data()?.inline_layout_data.as_ref()?;
-    let map = LayoutTextMap::new(block, layout)?;
+    let map = cache.map_for(block)?;
     let (text_id, codepoint_offset) = map.position_after(byte_offset)?;
     position_for_text_node(root, text_id, codepoint_offset).ok()
 }
 
 pub(crate) fn position_for_line_offset(
     root: &Node,
+    cache: &TextMapCache,
     line: &LineBox,
     byte_offset: usize,
 ) -> Result<TextPosition> {
@@ -304,7 +349,7 @@ pub(crate) fn position_for_line_offset(
         .saturating_add(byte_offset)
         .min(layout.text.len());
     let target = floor_char_boundary(&layout.text, target);
-    let map = LayoutTextMap::new(block, layout).context("line block has no layout map")?;
+    let map = cache.map_for(block).context("line block has no layout map")?;
     let (text_id, codepoint_offset) = map
         .position_at(target)
         .with_context(|| format!("line offset {target} has no source character"))?;

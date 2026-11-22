@@ -477,6 +477,8 @@ struct ActiveChunk {
     image_nodes: Vec<NodeId>,
     lines: Vec<LineBox>,
     page_starts: Vec<PageStart>,
+    /// Layout maps of recently queried blocks; see `xpointer::TextMapCache`.
+    layout_maps: xpointer::TextMapCache,
     /// Text nodes that took part in a block's inline layout. Hidden nodes
     /// (`display: none`) are not in here, so text navigation never moves into
     /// text that is not rendered.
