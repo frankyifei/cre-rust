@@ -526,8 +526,8 @@ pub struct MemoryBreakdown {
     /// Decompressed resources kept in the provider's LRU (images read to learn
     /// their size, CSS, spine documents).
     pub resource_cache_bytes: usize,
-    /// Engine-generated resources pinned for the session (rewritten spine
-    /// documents and image-only page wrappers).
+    /// Engine-generated resources pinned for the session (the SVG wrappers
+    /// generated for image-only pages).
     pub pinned_bytes: usize,
     /// Page-sized PNGs of SVG resources.
     pub svg_cache_bytes: usize,

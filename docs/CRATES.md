@@ -82,7 +82,7 @@ Two things deliberately stay per-format, and are not merged:
   two `build_resources` would need a flag for that, which is how the duplicated
   logic becomes a duplicated bug.
 - **whole-page pictures.** EPUB rewrites a plate before chunking
-  (`cre_epub::normalize_full_page_images`), so the chunk budgets already count
+  (`cre_epub::enable_page_fit`), so the chunk budgets already count
   it; MOBI/KF8/FB2/text fit the plate at layout time (`fit_cover_images`). That
   is what `ResourceSource::is_archive()` selects - it is a statement about who
   fits the plate, not about the container.

@@ -165,10 +165,15 @@ Measured on x86_64 release: the box filter drops from 6.3-7.8 ms to
 - The decompressed-resource cache is a byte-bounded LRU (4 MB by default,
   `CRE_RESOURCE_CACHE_KB` overrides). Evicted images are re-read from the zip
   when they are painted again.
-- Resources the engine generated for a book (rewritten XHTML) are **pinned**:
-  they have no zip entry to read again, and evicting them would make the pages
-  that use them blank. The document's own generated table (page-fit wrappers,
-  decoded `data:` pictures) is separate and never evicted.
+- Rewritten XHTML is not cached at all: the inline-SVG and full-page-image
+  rewrites run at the single spine-document decode point
+  (`enable_inline_svg_normalization` / `enable_page_fit`), so every reader of a
+  spine document sees the same normalized text without a pinned copy.
+- Resources the engine generated for a book (the SVG wrappers for image-only
+  pages) are **pinned**: they have no zip entry to read again, and evicting
+  them would make the pages that use them blank. The document's own generated
+  table (page-fit mappings, decoded `data:` pictures) is separate and never
+  evicted.
 - Image keys are resolved the way the provider serves them: percent-decoded,
   and with any query string dropped from `src`/`href`.
 

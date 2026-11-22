@@ -155,7 +155,7 @@ impl Document {
                 ) {
                     return Err(anyhow::Error::new(LowMemory { page }));
                 }
-                let _ = book.normalize_inline_svg_images();
+                book.enable_inline_svg_normalization();
                 let svg_ms = phase_started.elapsed().as_secs_f64() * 1000.0;
                 let raw_toc = std::mem::take(&mut book.toc);
                 let raw_page_map_source = std::mem::take(&mut book.page_map_source);
@@ -173,14 +173,13 @@ impl Document {
                 };
                 let html_options = HtmlOptions::default();
                 let images_started = std::time::Instant::now();
-                let _ = book.normalize_full_page_images(
+                book.enable_page_fit(
                     options.width as f32 / options.viewport_scale.max(0.1),
                     options.height as f32 / options.viewport_scale.max(0.1),
                     html_options.margin_x,
                     html_options.margin_y,
                 );
                 let images_ms = images_started.elapsed().as_secs_f64() * 1000.0;
-                svg_raster.set_page_fit_images(std::mem::take(&mut book.page_fit_images));
                 // Stream the chunks through the compressor instead of returning
                 // every chunk's HTML. On a 24 MB book the old path held the
                 // whole book two or three times before compression.
@@ -219,6 +218,10 @@ impl Document {
                         Ok(())
                     },
                 )?;
+                // The page-fit wrappers are generated while the spine
+                // documents are decoded above, so they become available only
+                // once the streaming pass has finished.
+                svg_raster.set_page_fit_images(book.take_page_fit_images());
                 if std::env::var_os("CRE_LAYOUT_PROFILE").is_some() {
                     eprintln!(
                         "profile epub open: book={open_book_ms:.1}ms svg={:.1}ms images={images_ms:.1}ms \

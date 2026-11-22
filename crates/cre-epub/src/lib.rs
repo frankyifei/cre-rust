@@ -132,22 +132,33 @@ use cre_book::ruby::ruby_cell;
 pub struct LazyResource {
     pub epub_path: Option<PathBuf>,
     cache: Arc<Mutex<ResourceCache>>,
-    /// Resources the engine itself produced: rewritten spine documents and the
-    /// SVG wrappers generated for image-only blocks. They have no zip entry to
-    /// read again, so the LRU must never evict them: a book with enough images
-    /// pushes all of them out of a byte-bounded cache, and the pages that use
-    /// them then render blank.
+    /// Resources the engine itself produced: the SVG wrappers generated for
+    /// image-only blocks. They have no zip entry to read again, so the LRU
+    /// must never evict them: a book with enough images pushes all of them out
+    /// of a byte-bounded cache, and the pages that use them then render blank.
+    /// Rewritten spine documents are no longer kept here: normalization runs
+    /// at the single decode point (see `enable_page_fit`).
     pinned: Arc<Mutex<HashMap<String, Arc<Vec<u8>>>>>,
     zip_archive: Arc<Mutex<Option<LazyResourceZipArchive>>>,
 }
 
 /// Small byte-bounded LRU over decompressed resources.
+///
+/// Access order lives in a per-entry tick instead of an ordered list: the old
+/// `touch` scanned a `VecDeque` and cloned the key on every hit, and every
+/// image read on a page is a hit. Eviction pays an O(n) scan, but only when the
+/// byte budget is exceeded and n is the handful of entries that fit.
 #[derive(Default)]
 struct ResourceCache {
-    entries: HashMap<String, Arc<Vec<u8>>>,
-    order: std::collections::VecDeque<String>,
+    entries: HashMap<String, CacheEntry>,
     bytes: usize,
     limit: usize,
+    tick: u64,
+}
+
+struct CacheEntry {
+    value: Arc<Vec<u8>>,
+    used: u64,
 }
 
 impl ResourceCache {
@@ -159,30 +170,36 @@ impl ResourceCache {
     }
 
     fn get(&mut self, key: &str) -> Option<Arc<Vec<u8>>> {
-        let value = self.entries.get(key).cloned()?;
-        self.touch(key);
-        Some(value)
+        self.tick += 1;
+        let tick = self.tick;
+        let entry = self.entries.get_mut(key)?;
+        entry.used = tick;
+        Some(entry.value.clone())
     }
 
     fn insert(&mut self, key: String, value: Arc<Vec<u8>>) {
+        self.tick += 1;
         self.bytes += value.len();
-        self.entries.insert(key.clone(), value);
-        self.touch(&key);
+        self.entries.insert(
+            key,
+            CacheEntry {
+                value,
+                used: self.tick,
+            },
+        );
         while self.bytes > self.limit {
-            let Some(oldest) = self.order.pop_front() else {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone())
+            else {
                 break;
             };
             if let Some(removed) = self.entries.remove(&oldest) {
-                self.bytes = self.bytes.saturating_sub(removed.len());
+                self.bytes = self.bytes.saturating_sub(removed.value.len());
             }
         }
-    }
-
-    fn touch(&mut self, key: &str) {
-        if let Some(position) = self.order.iter().position(|entry| entry == key) {
-            self.order.remove(position);
-        }
-        self.order.push_back(key.to_string());
     }
 }
 
@@ -254,7 +271,7 @@ impl LazyResource {
         if let Ok(cache) = self.cache.lock()
             && let Some(value) = cache.entries.get(&key)
         {
-            return Some(value.len() as u64);
+            return Some(value.value.len() as u64);
         }
         let mut maybe_archive = self.zip_archive.lock().ok()?;
         let archive = maybe_archive.as_mut()?;
@@ -297,7 +314,7 @@ impl LazyResource {
         if let Ok(cache) = self.cache.lock()
             && let Some(hit) = cache.entries.get(&key)
         {
-            return Some(hit.len());
+            return Some(hit.value.len());
         }
         let mut maybe_archive = self.zip_archive.lock().ok()?;
         let archive = maybe_archive.as_mut()?;
@@ -398,8 +415,9 @@ impl LazyResource {
         if let Ok(cache) = self.cache.lock()
             && let Some(hit) = cache.entries.get(&key)
         {
-            let end = hit.len().min(max_bytes);
-            return Some(hit[..end].to_vec());
+            let value = &hit.value;
+            let end = value.len().min(max_bytes);
+            return Some(value[..end].to_vec());
         }
         self.read_zip_prefix(&key, max_bytes)
     }
@@ -457,7 +475,15 @@ pub struct EpubBook {
     pub resource_provider: LazyResource,
     pub global_layout: SpineLayout,
     /// Generated page-fit wrappers and the original image each stands for.
-    pub page_fit_images: HashMap<String, PageFitImage>,
+    ///
+    /// Filled while spine documents are decoded; see
+    /// [`Self::enable_page_fit`]. Interior mutability keeps the decode path
+    /// `&self` without caching rewritten documents anywhere.
+    pub page_fit_images: std::cell::RefCell<HashMap<String, PageFitImage>>,
+    /// Rewrite image-only inline `<svg>` blocks while decoding.
+    inline_svg_normalization: bool,
+    /// Content box for the full-page image fit, when enabled.
+    page_fit_available: Option<(f32, f32)>,
 }
 
 impl EpubBook {
@@ -588,7 +614,9 @@ impl EpubBook {
             page_map,
             resource_provider: provider,
             global_layout,
-            page_fit_images: HashMap::new(),
+            page_fit_images: std::cell::RefCell::new(HashMap::new()),
+            inline_svg_normalization: false,
+            page_fit_available: None,
         })
     }
 
@@ -601,113 +629,43 @@ impl EpubBook {
         format!("cre://book/{}", encode_path(&normalize_path(path)))
     }
 
-    pub fn normalize_inline_svg_images(&mut self) -> usize {
-        let spine = self.spine.clone();
-        let mut updates = Vec::new();
-
-        for item in spine.iter().filter(|item| item.linear) {
-            if !is_html_resource(&item.media_type, &item.href) {
-                continue;
-            }
-            let doc_key = normalize_path(&item.href);
-            let Some(doc_bytes) = self.resource_provider.get(&doc_key) else {
-                continue;
-            };
-            let text = decode_text(&doc_bytes);
-            if !text.to_ascii_lowercase().contains("<svg") {
-                continue;
-            }
-
-            let normalized = rewrite_inline_svg_image_blocks(
-                &text,
-                parent_dir(&doc_key),
-                &self.resource_provider,
-            );
-            if normalized != text {
-                updates.push((doc_key, normalized));
-            }
-        }
-
-        let mut changed = 0usize;
-        for (doc_key, normalized) in updates {
-            self.resource_provider
-                .put(&doc_key, Arc::new(normalized.into_bytes()));
-            changed += 1;
-        }
-        changed
+    /// Rewrites image-only inline `<svg>` blocks while spine documents are
+    /// decoded.
+    ///
+    /// The rewrite used to run as a pass over every document at open and the
+    /// result was pinned in the resource provider, because a rewritten
+    /// document has no zip entry to read again. Folding it into the single
+    /// decode point ([`Self::spine_document_at`]) removes those pinned copies:
+    /// every consumer of a spine document already decodes it there, and the
+    /// rewrite is a pure function of the zip entry.
+    pub fn enable_inline_svg_normalization(&mut self) {
+        self.inline_svg_normalization = true;
     }
 
-    pub fn normalize_full_page_images(
+    /// Applies the full-page image fit while spine documents are decoded.
+    ///
+    /// Like the inline-SVG rewrite this used to be an eager pass whose
+    /// rewritten documents were pinned in the provider; the fit is a pure
+    /// function of the document and the reader's page box, so it runs at the
+    /// decode point instead. Generated wrappers are still kept, but they are
+    /// a few KB each rather than a copy of every page.
+    pub fn enable_page_fit(
         &mut self,
         page_width: f32,
         page_height: f32,
         margin_x: f32,
         margin_y: f32,
-    ) -> usize {
+    ) {
         let available_width = page_width - margin_x * 2.0;
         let available_height = page_height - margin_y * 2.0;
-        if available_width <= 1.0 || available_height <= 1.0 {
-            return 0;
+        if available_width > 1.0 && available_height > 1.0 {
+            self.page_fit_available = Some((available_width, available_height));
         }
+    }
 
-        let spine = self.spine.clone();
-        let mut updates = Vec::new();
-        let mut generated_counter = 0usize;
-
-        for item in spine.iter() {
-            if !is_html_resource(&item.media_type, &item.href) {
-                continue;
-            }
-            // A pre-paginated page is already laid out in its own viewport and
-            // is scaled by the renderer. Applying the reflow image cap here
-            // would scale the image a second time.
-            if spine_layout(&item.properties, self.global_layout) == SpineLayout::PrePaginated {
-                continue;
-            }
-            let doc_key = normalize_path(&item.href);
-            let Some(doc_bytes) = self.resource_provider.get(&doc_key) else {
-                continue;
-            };
-            let text = decode_text(&doc_bytes);
-            if !text.to_ascii_lowercase().contains("<img") {
-                continue;
-            }
-
-            // A page that holds nothing but one picture is a picture page: the
-            // reader scales it to fill the page even when the file is smaller.
-            // Pages with text keep the "never enlarge" behaviour of `max-width`.
-            let image_only = document_is_single_image(&text);
-            let mut generated = HashMap::new();
-            let mut page_fit = HashMap::new();
-            let normalized = rewrite_full_page_image_tags(
-                &text,
-                parent_dir(&doc_key),
-                &self.resource_provider,
-                &mut generated,
-                &mut page_fit,
-                &mut generated_counter,
-                (available_width, available_height),
-                image_only,
-            );
-            self.page_fit_images.extend(page_fit);
-            if !generated.is_empty() || normalized != text {
-                updates.push((doc_key, normalized, generated));
-            }
-        }
-
-        let mut changed = 0usize;
-        for (doc_key, normalized, generated) in updates {
-            let generated_count = generated.len();
-            for (key, value) in generated {
-                self.resource_provider.put(&key, value);
-            }
-            self.resource_provider
-                .put(&doc_key, Arc::new(normalized.into_bytes()));
-            // A document can change without a generated resource when the
-            // image only needs a fit style.
-            changed += generated_count.max(1);
-        }
-        changed
+    /// Takes the page-fit wrappers generated by the decodes done so far.
+    pub fn take_page_fit_images(&self) -> HashMap<String, PageFitImage> {
+        std::mem::take(&mut *self.page_fit_images.borrow_mut())
     }
 
     /// Uncompressed bytes of XHTML in the spine, from the archive directory.
@@ -757,8 +715,53 @@ impl EpubBook {
             eprintln!("cre-epub: spine document missing: {}", item.href);
             return Ok(None);
         };
-        let text = decode_text(&bytes);
+        let mut text = decode_text(&bytes);
         let layout = spine_layout(&item.properties, self.global_layout);
+        // Both image normalizations run here, at the single decode point, so
+        // no rewritten document has to be kept anywhere.
+        if item.linear && self.inline_svg_normalization && contains_ignore_ascii_case(&text, "<svg")
+        {
+            let doc_key = normalize_path(&item.href);
+            text = rewrite_inline_svg_image_blocks(
+                &text,
+                parent_dir(&doc_key),
+                &self.resource_provider,
+            );
+        }
+        // A pre-paginated page is already laid out in its own viewport and is
+        // scaled by the renderer. Applying the reflow image cap here would
+        // scale the image a second time.
+        if let Some(available) = self.page_fit_available
+            && layout != SpineLayout::PrePaginated
+            && contains_ignore_ascii_case(&text, "<img")
+        {
+            let doc_key = normalize_path(&item.href);
+            // A page that holds nothing but one picture is a picture page:
+            // the reader scales it to fill the page even when the file is
+            // smaller. Pages with text keep the "never enlarge" behaviour of
+            // `max-width`.
+            let image_only = document_is_single_image(&text);
+            let mut generated = HashMap::new();
+            let mut page_fit = HashMap::new();
+            // Seeding the counter from the spine index keeps the generated
+            // keys stable if the same document is decoded twice, so the
+            // wrappers and their page-fit entries are not duplicated.
+            let mut generated_counter = (index + 1) * 100_000;
+            text = rewrite_full_page_image_tags(
+                &text,
+                parent_dir(&doc_key),
+                &self.resource_provider,
+                &mut generated,
+                &mut page_fit,
+                &mut generated_counter,
+                available,
+                image_only,
+            );
+            for (key, value) in generated {
+                self.resource_provider.put(&key, value);
+            }
+            self.page_fit_images.borrow_mut().extend(page_fit);
+        }
         // A pre-paginated XHTML page declares its initial containing block
         // with `meta name=viewport`; an SVG page uses its `viewBox` (or its
         // width/height) instead. A page with neither falls back to 800x600.
@@ -2259,7 +2262,7 @@ fn full_page_image_replacement(
         return None;
     }
 
-    // `normalize_inline_svg_images` rewrites an SVG-backed image to
+    // The inline-SVG rewrite turns an SVG-backed image into
     // `cre://book/<key>`. Treat our own scheme like a relative source;
     // rejecting every `://` here skipped the fit style for exactly those
     // full-page images, so a tall image got its own page after a blank one.
@@ -2850,6 +2853,18 @@ fn scope_selector_list(selectors: &str, scope: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::EpubBook;
+
+    /// The key of the generated page-fit wrapper, whatever its number.
+    fn page_fit_key(book: &EpubBook) -> String {
+        book.page_fit_images
+            .borrow()
+            .keys()
+            .find(|key| key.starts_with("cre-page-fit-"))
+            .cloned()
+            .expect("a generated page-fit wrapper")
+    }
+
     #[test]
     fn a_font_face_reports_its_family_and_urls() {
         let css = "\
@@ -3173,7 +3188,7 @@ p { font-family: One, serif; }";
     #[test]
     fn image_only_svg_blocks_become_plain_images() {
         let mut book = EpubBook::from_bytes(synthetic_inline_svg_epub()).unwrap();
-        assert_eq!(book.normalize_inline_svg_images(), 1);
+        book.enable_inline_svg_normalization();
 
         // An image-only SVG is an image with a viewBox, not a drawing: it must
         // be rewritten to an <img> that points at the image itself, with no
@@ -3189,17 +3204,20 @@ p { font-family: One, serif; }";
     #[test]
     fn ignores_complex_inline_svg_blocks() {
         let mut book = EpubBook::from_bytes(synthetic_complex_inline_svg_epub()).unwrap();
-        assert_eq!(book.normalize_inline_svg_images(), 0);
+        book.enable_inline_svg_normalization();
+        let html = book.to_html(&HtmlOptions::default()).unwrap();
         assert!(book.resource("cre-inline-svg-1.svg").is_none());
+        assert!(html.contains("<svg"), "a drawing must stay an SVG: {html}");
     }
 
     #[test]
     fn normalizes_full_page_height_images_to_page_fit_svg() {
         let mut book = EpubBook::from_bytes(synthetic_full_page_image_epub()).unwrap();
-        assert_eq!(book.normalize_full_page_images(600.0, 800.0, 40.0, 32.0), 1);
+        book.enable_page_fit(600.0, 800.0, 40.0, 32.0);
+        let html = book.to_html(&HtmlOptions::default()).unwrap();
 
-        let generated_key = "cre-page-fit-1.svg";
-        let generated_svg = String::from_utf8(book.resource(generated_key).unwrap()).unwrap();
+        let generated_key = page_fit_key(&book);
+        let generated_svg = String::from_utf8(book.resource(&generated_key).unwrap()).unwrap();
         assert!(generated_svg.contains("viewBox=\"0 0 520 736\""));
         assert!(
             !generated_svg.contains("data:image"),
@@ -3207,7 +3225,9 @@ p { font-family: One, serif; }";
         );
         let fit = book
             .page_fit_images
-            .get(generated_key)
+            .borrow()
+            .get(&generated_key)
+            .cloned()
             .expect("wrapper must map to the original image");
         assert!(fit.source.ends_with("images/one.jpg"), "{:?}", fit.source);
         // The fixture image has no readable header, so it falls back to
@@ -3215,7 +3235,6 @@ p { font-family: One, serif; }";
         assert!(!fit.contain);
         assert_eq!((fit.width, fit.height), (520, 736));
 
-        let html = book.to_html(&HtmlOptions::default()).unwrap();
         assert!(html.contains(&format!("cre://book/{generated_key}")));
         assert!(html.contains("style=\"max-width:100%;height:auto\""));
         assert!(!html.contains("height: 100%; max-width: 100%"));
@@ -3224,8 +3243,9 @@ p { font-family: One, serif; }";
     #[test]
     fn leaves_inline_images_without_full_height_style_unchanged() {
         let mut book = EpubBook::from_bytes(synthetic_normal_image_epub()).unwrap();
-        assert_eq!(book.normalize_full_page_images(600.0, 800.0, 40.0, 32.0), 0);
-        assert!(book.resource("cre-page-fit-1.svg").is_none());
+        book.enable_page_fit(600.0, 800.0, 40.0, 32.0);
+        let _ = book.to_html(&HtmlOptions::default()).unwrap();
+        assert!(book.page_fit_images.borrow().is_empty());
     }
 
     #[test]
@@ -3272,11 +3292,11 @@ p { font-family: One, serif; }";
             &jpg_fixture_bytes(),
         ))
         .unwrap();
-        assert_eq!(book.normalize_full_page_images(600.0, 800.0, 40.0, 32.0), 0);
-        assert!(book.resource("cre-page-fit-1.svg").is_none());
+        book.enable_page_fit(600.0, 800.0, 40.0, 32.0);
         let chunks = book
             .to_html_chunks(&HtmlOptions::default(), 1_000_000)
             .unwrap();
+        assert!(book.page_fit_images.borrow().is_empty());
         assert_eq!(chunks.len(), 1);
         assert!(chunks[0].contains("data-cre-fixed-layout=\"600x800\""));
     }
@@ -3509,7 +3529,7 @@ p { font-family: One, serif; }";
     #[test]
     fn caps_a_tall_inline_image_and_keeps_its_style() {
         let mut book = EpubBook::from_bytes(synthetic_tall_image_with_text_epub()).unwrap();
-        assert_eq!(book.normalize_full_page_images(600.0, 800.0, 40.0, 32.0), 1);
+        book.enable_page_fit(600.0, 800.0, 40.0, 32.0);
         let html = book.to_html(&HtmlOptions::default()).unwrap();
         assert!(html.contains("cre://book/images/one.jpg"));
         assert!(html.contains("max-height:736px"));
@@ -3520,18 +3540,19 @@ p { font-family: One, serif; }";
         assert!(!html.contains("height: 100%"));
     }
 
-    /// `normalize_inline_svg_images` turns a lone full-page SVG image into
+    /// The inline-SVG rewrite turns a lone full-page SVG image into
     /// `<img src="cre://book/...">`. The full-page pass must accept that
     /// scheme too, or a tall cover stays unclipped, gets its own page, and
     /// leaves the preceding page blank (14.epub/15.epub at a 1080x1440 view).
     #[test]
     fn fits_a_full_page_image_with_an_epub_url_source() {
         let mut book = EpubBook::from_bytes(synthetic_epub_url_image_epub()).unwrap();
-        assert_eq!(book.normalize_full_page_images(600.0, 800.0, 40.0, 32.0), 1);
-        // An image-only page is scaled to the page through a generated SVG.
-        assert!(book.resource("cre-page-fit-1.svg").is_some());
+        book.enable_page_fit(600.0, 800.0, 40.0, 32.0);
         let html = book.to_html(&HtmlOptions::default()).unwrap();
-        assert!(html.contains("cre://book/cre-page-fit-1.svg"));
+        let generated_key = page_fit_key(&book);
+        // An image-only page is scaled to the page through a generated SVG.
+        assert!(book.resource(&generated_key).is_some());
+        assert!(html.contains(&format!("cre://book/{generated_key}")));
         assert!(!html.contains("height: 100%"));
     }
 

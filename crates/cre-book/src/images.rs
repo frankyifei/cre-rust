@@ -533,7 +533,7 @@ pub fn fit_cover_images(html: &str, width: f32, height: f32) -> String {
 /// Turns a book's picture-only parts into page-sized plates that point at the
 /// image instead of inlining it.
 ///
-/// This is the counterpart of `cre_epub::normalize_full_page_images` and works
+/// This is the counterpart of `cre_epub::enable_page_fit` and works
 /// for any source that can answer `get(key)` — a PalmDB resource map, a
 /// standalone document's directory, or a `data:` picture already in the markup.
 /// A part that is one picture gets a `cre-page-fit-N` wrapper (written into the

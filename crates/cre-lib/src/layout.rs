@@ -423,10 +423,10 @@ fn layout_chunk_html(
         // to the page. MOBI/KF8 are one document with `<section
         // class="cre-spine">` parts, so it has to be done here, per section.
         //
-        // EPUB keeps its own version (`cre_epub::normalize_full_page_images`)
-        // for two reasons: it rewrites the spine bytes before chunking, so the
-        // chunk budgets already account for it, and it points the `<img>` at a
-        // generated SVG *resource*. The SVG below is inlined instead, which
+        // EPUB keeps its own version (`cre_epub::enable_page_fit`) for two
+        // reasons: it rewrites the spine document at its single decode point,
+        // before chunking, so the chunk budgets already account for it, and it
+        // points the `<img>` at a generated SVG *resource*. The SVG below is inlined instead, which
         // base64-copies the picture into the chunk HTML — fine for one cover,
         // wasteful for a book of plates. Run before the inliner so the
         // `<image>` this generates is inlined too.
