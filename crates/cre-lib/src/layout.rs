@@ -28,7 +28,8 @@ use crate::{
     FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, PageMargins, PageStart, StageTimer,
     collect_anchor_maps, collect_content_boxes, collect_line_flows, collect_lines,
     collect_math_boxes, contains_ignore_ascii_case, create_document, css_page_geometry,
-    document_css_for_svg, extend_lines_for_math, first_non_blank_line_flow, page_chunk_clip_bottom,
+    document_css_for_svg, extend_lines_for_math, first_non_blank_line_flow, line_has_text,
+    page_chunk_clip_bottom,
     page_for_node, page_for_spine_node, paginate, parse_text_position, prepare_inline_svgs,
     rendered_text_nodes, resident_bytes, trim_memory,
 };
@@ -471,6 +472,7 @@ fn layout_chunk_html(
         let mut max_flow = 0i64;
         let mut line_flows = lines.iter().map(|_| 0i64).collect::<Vec<i64>>();
         collect_line_flows(root, 0, &mut max_flow, &line_indices, &mut line_flows);
+        let line_has_text: Vec<bool> = lines.iter().map(|line| line_has_text(root, line)).collect();
         timer.mark("flows");
         let forced_breaks = page_breaks::collect_forced_breaks(&doc, root);
         let mut boxes = collect_content_boxes(&doc, root);
@@ -616,8 +618,8 @@ fn layout_chunk_html(
                 page_margin_css_bottom,
             );
             let page_flow = first_non_blank_line_flow(
-                root,
                 &lines,
+                &line_has_text,
                 *start,
                 clip_bottom,
                 line_flows.as_slice(),

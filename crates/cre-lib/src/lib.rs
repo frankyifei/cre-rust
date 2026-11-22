@@ -3627,9 +3627,29 @@ fn page_chunk_clip_bottom(
         })
 }
 
+/// Whether a line carries non-whitespace text.
+///
+/// `first_non_blank_line_flow` runs once per page over the chunk's whole line
+/// list; extracting every line's text and trimming it per page made page
+/// generation O(pages x lines) with a `String` allocation per line. Read the
+/// flag once per line instead, and only for the source slice.
+fn line_has_text(root: &Node, line: &LineBox) -> bool {
+    let node = root.with(line.node_id);
+    let Some(data) = node.element_data() else {
+        return false;
+    };
+    let Some(inline_layout) = data.inline_layout_data.as_ref() else {
+        return false;
+    };
+    inline_layout
+        .text
+        .get(line.text_start..line.text_end)
+        .is_some_and(|text| !text.trim().is_empty())
+}
+
 fn first_non_blank_line_flow(
-    root: &Node,
     lines: &[LineBox],
+    line_has_text: &[bool],
     start: PageStart,
     clip_bottom: f32,
     line_flows: &[i64],
@@ -3637,13 +3657,11 @@ fn first_non_blank_line_flow(
 ) -> i64 {
     let lower = start.clip_top;
     let upper = clip_bottom;
-    for (local_line, line) in lines.iter().enumerate() {
+    for (local_line, (line, has_text)) in lines.iter().zip(line_has_text).enumerate() {
         if line.top + 0.5 < lower || line.top + 0.5 >= upper {
             continue;
         }
-        if let Some(text) = line_text_from_root(root, line)
-            && !text.trim().is_empty()
-        {
+        if *has_text {
             return line_flows
                 .get(local_line)
                 .copied()
