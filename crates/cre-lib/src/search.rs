@@ -37,6 +37,7 @@ impl Document {
             case_insensitive,
             pattern_is_regex,
             search_flags,
+            None,
             max_hits,
         )
     }
@@ -75,26 +76,24 @@ impl Document {
         if max_hits.is_some_and(|max_hits| max_hits == 0) {
             return Ok(Vec::new());
         }
-        let mut hits = self.find_text_matches(
+        self.find_text_matches(
             query,
             case_insensitive,
             pattern_is_regex,
             search_flags,
-            None,
-        )?;
-        self.apply_search_direction(&mut hits, origin, reverse);
-        if let Some(max_hits) = max_hits {
-            hits.truncate(max_hits);
-        }
-        Ok(hits)
+            Some((origin, reverse)),
+            max_hits,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn find_text_matches(
         &self,
         query: &str,
         case_insensitive: bool,
         pattern_is_regex: bool,
         search_flags: i32,
+        direction: Option<(i32, bool)>,
         max_hits: Option<usize>,
     ) -> Result<Vec<SearchHit>> {
         if query.is_empty() {
@@ -128,6 +127,14 @@ impl Document {
         let re = builder.build()?;
 
         let mut hits = Vec::new();
+        // The direction filter only depends on the current page, so it can run
+        // while pages are walked in reading order instead of over the whole
+        // book's hits afterwards. A forward search can then stop once it has
+        // the requested number of hits, and a reverse one keeps only the
+        // window that survives the final truncation.
+        let current_page = self.current_page();
+        let reverse = direction.is_some_and(|(_, reverse)| reverse);
+        let keep = max_hits.unwrap_or(usize::MAX);
         // Iterate the page list itself rather than indexing it by
         // `page_count()`: the count floors at one so the reader always has a
         // page, while a document with no chunks (supported by the layout via
@@ -135,6 +142,22 @@ impl Document {
         // bounds here. There is nothing to search in that case.
         for (page_index, meta) in self.page_table.pages().iter().enumerate() {
             let page = page_index + 1;
+            if let Some((origin, _)) = direction {
+                let before_origin = if origin == -1 {
+                    page <= current_page
+                } else {
+                    page >= current_page
+                };
+                let keep_page = if reverse { !before_origin } else { before_origin };
+                if !keep_page {
+                    // Pages only move forward in reading order, so a page past
+                    // the origin that the filter drops ends the scan.
+                    if page > current_page {
+                        break;
+                    }
+                    continue;
+                }
+            }
             let chunk_index = meta.chunk;
             let line_base = self.page_table.chunks()[chunk_index].line_base;
             let snapshot = self.page_snapshot_boxes(page)?;
@@ -213,7 +236,7 @@ impl Document {
                     continue;
                 };
 
-                hits.push(SearchHit {
+                let hit = SearchHit {
                     page,
                     xpointer_range: XPointerRange {
                         start: start_position,
@@ -224,31 +247,26 @@ impl Document {
                         .iter()
                         .map(|(_, _, _, text_box)| text_box.clone())
                         .collect(),
-                });
-                if max_hits.is_some_and(|max_hits| hits.len() >= max_hits) {
-                    return Ok(hits);
+                };
+                if reverse {
+                    // Keep the last `keep` hits of reading order: reversing
+                    // them puts exactly what truncating the full result kept.
+                    hits.push(hit);
+                    if hits.len() > keep {
+                        hits.remove(0);
+                    }
+                } else {
+                    hits.push(hit);
+                    if hits.len() >= keep {
+                        return Ok(hits);
+                    }
                 }
             }
+        }
+        if reverse {
+            hits.reverse();
         }
         Ok(hits)
     }
 
-    fn apply_search_direction(&self, hits: &mut Vec<SearchHit>, origin: i32, reverse: bool) {
-        let current_page = self.current_page();
-        if reverse {
-            if origin == -1 {
-                hits.retain(|hit| hit.page >= current_page);
-            } else {
-                hits.retain(|hit| hit.page <= current_page);
-            }
-            // `search` appends hits page by page in reading order; reverse is
-            // all that is needed. Sorting by `TextPosition` was not document
-            // order (it compares path tags).
-            hits.reverse();
-        } else if origin == -1 {
-            hits.retain(|hit| hit.page <= current_page);
-        } else {
-            hits.retain(|hit| hit.page >= current_page);
-        }
-    }
 }

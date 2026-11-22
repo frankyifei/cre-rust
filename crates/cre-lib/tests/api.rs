@@ -797,6 +797,25 @@ fn document_find_text_direction_filters_by_current_page() {
             .len(),
         0
     );
+
+    // `max_hits` must return a prefix of the untruncated result whatever the
+    // direction: the scan stops early for forward searches and keeps the tail
+    // of reading order for reverse ones, but the reported hits are the same.
+    for (origin, reverse) in [(0, false), (0, true), (-1, false), (-1, true)] {
+        let all = doc
+            .find_text_with_direction(query, false, false, origin, reverse, None)
+            .unwrap();
+        let one = doc
+            .find_text_with_direction(query, false, false, origin, reverse, Some(1))
+            .unwrap();
+        assert_eq!(one.len(), 1, "origin={origin} reverse={reverse}");
+        assert_eq!(one[0].page, all[0].page, "origin={origin} reverse={reverse}");
+        assert_eq!(
+            one[0].xpointer_range.start.to_xpointer(),
+            all[0].xpointer_range.start.to_xpointer(),
+            "origin={origin} reverse={reverse}"
+        );
+    }
 }
 
 #[test]
