@@ -513,28 +513,80 @@ impl<'a> Rasterizer<'a> {
         } else {
             geometry.shadow.to_path(0.1)
         };
-        let Some(mut mask) = Mask::new(width, height) else {
-            return;
-        };
         let Some(sk_path) = to_skia_path(&path, transform) else {
             return;
         };
-        mask.fill_path(&sk_path, FillRule::Winding, true, Transform::identity());
-        blur_mask(&mut mask, cmd.std_dev as f32);
-        let mask = intersect_optional(area.as_ref(), Some(mask));
-        let clip = push_clip_mask(self.clip.clone(), mask);
-        let clip = clip.as_deref();
-        let Some(page) = full_page_path(width, height) else {
+        let Some(region) = shadow_region(&path, transform, cmd.std_dev as f32, width, height)
+        else {
             return;
         };
-        let paint = skia_paint(cmd.color);
-        let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
-        pixmap.fill_path(
-            &page,
-            &paint,
+        if region.x() == 0
+            && region.y() == 0
+            && region.width() == width
+            && region.height() == height
+        {
+            let Some(mut mask) = Mask::new(width, height) else {
+                return;
+            };
+            mask.fill_path(&sk_path, FillRule::Winding, true, Transform::identity());
+            blur_mask(&mut mask, cmd.std_dev as f32);
+            let clip = push_clip_mask(self.clip.clone(), area);
+            let mask = intersect_optional(clip.as_deref(), Some(mask));
+            let Some(page) = full_page_path(width, height) else {
+                return;
+            };
+            let paint = skia_paint(cmd.color);
+            let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
+            pixmap.fill_path(
+                &page,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                mask.as_ref(),
+            );
+            return;
+        }
+
+        // A shadow that only covers part of the page: blur just its region.
+        // A page-sized mask plus its blur passes is what dominated the cost
+        // of a small shadow on a full page.
+        let Some(mut mask) = Mask::new(region.width(), region.height()) else {
+            return;
+        };
+        mask.fill_path(
+            &sk_path,
+            FillRule::Winding,
+            true,
+            Transform::from_translate(-(region.x() as f32), -(region.y() as f32)),
+        );
+        blur_mask(&mut mask, cmd.std_dev as f32);
+        let clip = push_clip_mask(self.clip.clone(), area);
+        let parent_clip = clip.as_deref();
+        let Some(tile_rect) = full_page_path(region.width(), region.height()) else {
+            return;
+        };
+        let Some(mut tile) = Pixmap::new(region.width(), region.height()) else {
+            return;
+        };
+        tile.fill_path(
+            &tile_rect,
+            &skia_paint(cmd.color),
             FillRule::Winding,
             Transform::identity(),
-            clip,
+            Some(&mask),
+        );
+        let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
+        pixmap.draw_pixmap(
+            region.x(),
+            region.y(),
+            tile.as_ref(),
+            &PixmapPaint {
+                opacity: 1.0,
+                blend_mode: SkBlendMode::SourceOver,
+                quality: FilterQuality::Nearest,
+            },
+            Transform::identity(),
+            parent_clip,
         );
     }
 }
@@ -681,6 +733,44 @@ pub(crate) fn intersect_optional(current: Option<&Mask>, new: Option<Mask>) -> O
             Some(new)
         }
     }
+}
+
+/// Device rectangle a blurred shadow can reach, clipped to the page.
+///
+/// The path is in page coordinates; `transform` maps it to device space. The
+/// padding covers the blur's reach (three box passes of `radius` each) plus a
+/// pixel of slack for the path rasteriser.
+fn shadow_region(
+    path: &BezPath,
+    transform: Affine,
+    std_dev: f32,
+    width: u32,
+    height: u32,
+) -> Option<IntRect> {
+    let bounds = path.bounding_box();
+    let corners = [
+        transform * kurbo::Point::new(bounds.x0, bounds.y0),
+        transform * kurbo::Point::new(bounds.x1, bounds.y0),
+        transform * kurbo::Point::new(bounds.x0, bounds.y1),
+        transform * kurbo::Point::new(bounds.x1, bounds.y1),
+    ];
+    let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
+    let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for corner in corners {
+        x0 = x0.min(corner.x);
+        y0 = y0.min(corner.y);
+        x1 = x1.max(corner.x);
+        y1 = y1.max(corner.y);
+    }
+    let pad = 3.0 * f64::from(blur_radius(std_dev) as u32) + 2.0;
+    let left = (x0 - pad).floor().clamp(0.0, width as f64) as i32;
+    let top = (y0 - pad).floor().clamp(0.0, height as f64) as i32;
+    let right = (x1 + pad).ceil().clamp(0.0, width as f64) as i32;
+    let bottom = (y1 + pad).ceil().clamp(0.0, height as f64) as i32;
+    if left >= right || top >= bottom {
+        return None;
+    }
+    IntRect::from_ltrb(left, top, right, bottom)
 }
 
 pub(crate) fn full_page_path(width: u32, height: u32) -> Option<tiny_skia::Path> {

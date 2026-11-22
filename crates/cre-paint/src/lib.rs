@@ -3027,6 +3027,36 @@ mod tests {
     }
 
     #[test]
+    fn a_small_box_shadow_only_touches_its_region() {
+        let mut scene = Scene::default();
+        scene.draw_box_shadow(
+            Affine::IDENTITY,
+            &NonUniformRoundedRect::new(
+                kurbo::Rect::new(50.0, 50.0, 70.0, 70.0),
+                Default::default(),
+            ),
+            kurbo::Vec2::ZERO,
+            0.0,
+            2.0,
+            Color::from_rgba8(0, 0, 0, 255),
+            BoxShadowKind::OutsetUnclipped,
+        );
+        let pixmap = render_tiny(&scene, 120, 120);
+        let inside = pixel(&pixmap, 60, 60).0;
+        let nearby = pixel(&pixmap, 45, 60).0;
+        let far = pixel(&pixmap, 110, 110).0;
+        assert!(inside < 80, "shadow center should be dark: {inside}");
+        assert!(
+            nearby < 250 && nearby > inside,
+            "shadow should spread outside the box: {nearby} vs {inside}"
+        );
+        assert!(
+            far > 250,
+            "outside the shadow region the page is untouched: {far}"
+        );
+    }
+
+    #[test]
     fn dashed_stroke_has_gaps() {
         let mut style = kurbo::Stroke::new(2.0);
         style.dash_pattern = [2.0, 2.0].into_iter().collect();
