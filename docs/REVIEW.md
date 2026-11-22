@@ -208,26 +208,32 @@ text node (`RunTextCursor::new`); `text.rs:701–707` calls it three times
 inside the per-line loop of `clipped_lines_between_xpointers`, so a highlight
 costs O(lines × block chars) with text cloning. Build the map once per block
 at activation and binary-search run ranges.
-Status: open.
+Status: fixed in `Cache per-block layout maps for the active chunk`.
 
 **R26 — Whole-chunk string copies.** `create_document` (lib.rs:3185–3330)
-returns `to_string()` even when a preprocessing stage is a no-op; `insert_
-style` lowercases the whole chunk to find `</head>`; each EPUB spine document
-is lowercased four to six times and decompressed at least three times.
-Use `Cow<str>` and a single decode/lowercase pass.
-Status: open.
+returned `to_string()` even when a preprocessing stage was a no-op;
+`insert_style` lowercased the whole chunk to find `</head>`; each EPUB spine
+document is lowercased four to six times and decompressed at least three
+times.
+The preprocessing stages now return `Cow` (and `rewrite_ruby` in cre-book),
+the lowercase passes are case-insensitive searches, and one owned copy is
+made before the in-place stage. The EPUB-side repeated lowercase/decode
+passes (see R37/R38) are still open.
+Status: partially fixed in `Keep chunk preprocessing borrowed until a stage
+actually rewrites`.
 
 **R27 — Full DOM walk per rendered page.** `collect_placed_images`
 (lib.rs:2304–2396) runs twice per page render and allocates a `String` per
 element (`name.local.to_string() == "img"`), then resolves every image in the
 chunk. `find_image_keys_at` repeats the walk per long-press. Precompute the
 chunk image table at activation and compare `as_ref()`.
-Status: open.
+Status: fixed in `Record a chunk's image elements once instead of walking
+the DOM per page`.
 
 **R28 — `first_non_blank_line_flow` is O(pages × lines).**
 lib.rs:3630–3654 scans every line of the chunk per page and builds a `String`
 per line. Precompute a `has_text` flag or keep a monotonic cursor.
-Status: open.
+Status: fixed in `Read each line's text once when numbering pages`.
 
 **R29 — Search materialises every hit before truncating.** `search.rs:78–88`
 collects all matches then applies direction/`max_hits`; a two-character query
