@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -2739,9 +2740,9 @@ fn strip_multi_column_declarations(css: &str) -> String {
 ///
 /// TODO(upstream): delete this once blitz-dom maps the `font` element's `size`
 /// (and `color`/`face`) to the corresponding properties.
-fn font_size_attributes_become_styles(html: &str, base: f32) -> String {
+fn font_size_attributes_become_styles(html: &str, base: f32) -> Cow<'_, str> {
     if !contains_ignore_ascii_case(html, "<font") {
-        return html.to_string();
+        return Cow::Borrowed(html);
     }
     static TAG: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static SIZE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -2805,7 +2806,6 @@ fn font_size_attributes_become_styles(html: &str, base: f32) -> String {
         };
         format!("<font{rebuilt}>")
     })
-    .into_owned()
 }
 
 /// The HTML `<font size>` level: absolute 1..7, or `+1`/`-2` from the default
@@ -2870,9 +2870,9 @@ fn css_font_size_keyword_px(keyword: &str, base: f32) -> Option<u32> {
 ///
 /// TODO(upstream): drop this if stylo ever takes the medium size from the
 /// document instead of its built-in default.
-fn absolute_font_size_keywords_become_px(html: &str, base: f32) -> String {
+fn absolute_font_size_keywords_become_px(html: &str, base: f32) -> Cow<'_, str> {
     if !contains_ignore_ascii_case(html, "font-size") {
-        return html.to_string();
+        return Cow::Borrowed(html);
     }
     static SIZES: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let sizes = SIZES.get_or_init(|| {
@@ -2888,7 +2888,6 @@ fn absolute_font_size_keywords_become_px(html: &str, base: f32) -> String {
             };
             format!("{}{pixels}px", &captures[1])
         })
-        .into_owned()
 }
 
 /// Blitz only paints borders, padding and background on boxes it builds for
@@ -2896,9 +2895,9 @@ fn absolute_font_size_keywords_become_px(html: &str, base: f32) -> String {
 /// `border: thin dotted black` on an inline element is invisible (and takes no
 /// space). Turn such elements into inline blocks, which does paint the border
 /// and reserve its width, like a browser does for the same markup.
-fn inline_borders_become_blocks(html: &str) -> String {
+fn inline_borders_become_blocks(html: &str) -> Cow<'_, str> {
     if !contains_ignore_ascii_case(html, "style") || !contains_ignore_ascii_case(html, "border") {
-        return html.to_string();
+        return Cow::Borrowed(html);
     }
     static TAG: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static STYLE_ATTR: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -2967,7 +2966,6 @@ fn inline_borders_become_blocks(html: &str) -> String {
         out.push_str(&captures[0][end..]);
         out
     })
-    .into_owned()
 }
 
 /// True when a lower-cased `style` value sets a border on any side.
@@ -2990,9 +2988,9 @@ fn has_border_declaration(style: &str) -> bool {
 /// is common for character tables) therefore collapse their cells onto each other
 /// and the text overlaps. Rewriting the declaration to `min-width` gives Blitz the
 /// browser behaviour: the declared width stays a floor, the content sets the size.
-fn widen_table_cell_widths(html: &str) -> String {
+fn widen_table_cell_widths(html: &str) -> Cow<'_, str> {
     if !contains_ignore_ascii_case(html, "<style") {
-        return html.to_string();
+        return Cow::Borrowed(html);
     }
     static STYLE_BLOCK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let style_block = STYLE_BLOCK.get_or_init(|| {
@@ -3007,7 +3005,6 @@ fn widen_table_cell_widths(html: &str) -> String {
                 &captures[3]
             )
         })
-        .into_owned()
 }
 
 /// True when the rule's subject is a table cell (`td`/`th`).
@@ -3075,9 +3072,9 @@ fn widen_cell_dimensions_in_stylesheet(css: &str) -> String {
 /// Blitz ignores `<caption>` (the table layout logs and skips it), so the title
 /// of a table disappears. Move a leading caption in front of the table as a
 /// centred block, which is where the reader would draw it.
-fn move_table_captions(html: &str) -> String {
+fn move_table_captions(html: &str) -> Cow<'_, str> {
     if !contains_ignore_ascii_case(html, "<caption") {
-        return html.to_string();
+        return Cow::Borrowed(html);
     }
     static CAPTION: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let caption = CAPTION.get_or_init(|| {
@@ -3091,14 +3088,13 @@ fn move_table_captions(html: &str) -> String {
                 &captures[3], &captures[1]
             )
         })
-        .into_owned()
 }
 
-fn strip_multi_column_styles(html: &str) -> String {
+fn strip_multi_column_styles(html: &str) -> Cow<'_, str> {
     // These regexes run over every chunk's HTML; a chunk without a
     // `column-*`/`columns` declaration cannot match and is skipped entirely.
     if !contains_ignore_ascii_case(html, "column") {
-        return html.to_string();
+        return Cow::Borrowed(html);
     }
     static STYLE_BLOCK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static STYLE_ATTR: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -3119,7 +3115,7 @@ fn strip_multi_column_styles(html: &str) -> String {
         regex::Regex::new(r#"(?is)(\sstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')"#)
             .expect("style attribute regex is valid")
     });
-    style_attr
+    let out = style_attr
         .replace_all(&html, |captures: &regex::Captures<'_>| {
             if let Some(value) = captures.get(2) {
                 format!(
@@ -3135,7 +3131,8 @@ fn strip_multi_column_styles(html: &str) -> String {
                 )
             }
         })
-        .into_owned()
+        .into_owned();
+    Cow::Owned(out)
 }
 
 /// block's layout text.
@@ -3162,12 +3159,22 @@ fn parse_fixed_layout(html: &str) -> Option<FixedLayout> {
 /// own - did not.
 fn insert_style(html: &mut String, css: &str) {
     let block = format!("<style>{css}</style>");
-    let lower = html.to_ascii_lowercase();
-    let at = lower
-        .rfind("</head>")
-        .or_else(|| lower.rfind("</body>"))
+    let at = rfind_ignore_ascii_case(html, "</head>")
+        .or_else(|| rfind_ignore_ascii_case(html, "</body>"))
         .unwrap_or(html.len());
     html.insert_str(at, &block);
+}
+
+/// Position of the last case-insensitive occurrence of an ASCII needle.
+fn rfind_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
+    let needle = needle.as_bytes();
+    if needle.is_empty() {
+        return Some(haystack.len());
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .rposition(|window| window.eq_ignore_ascii_case(needle))
 }
 
 fn create_document(
@@ -3223,17 +3230,21 @@ fn create_document(
     let html_source = strip_multi_column_styles(base_html);
     let html_source = widen_table_cell_widths(&html_source);
     let html_source = inline_borders_become_blocks(&html_source);
-    let mut html_source = move_table_captions(&html_source);
+    let html_source = move_table_captions(&html_source);
     // Ruby is not specific to EPUB: KF8/MOBI documents carry the same `<ruby>`
     // markup, and Blitz has no ruby box. Stack the note over its base here, in
     // the one place every format passes through, rather than in the EPUB
     // generator as well.
-    html_source = cre_book::rewrite_ruby(&html_source);
-    html_source = font_size_attributes_become_styles(&html_source, options.font_size);
-    html_source = absolute_font_size_keywords_become_px(&html_source, options.font_size);
+    let html_source = cre_book::rewrite_ruby(&html_source);
+    let html_source = font_size_attributes_become_styles(&html_source, options.font_size);
+    let html_source = absolute_font_size_keywords_become_px(&html_source, options.font_size);
+    // Every stage above borrows when it has nothing to rewrite; the stages
+    // below extend the chunk in place, so pay for one owned copy here
+    // instead of one per no-op stage.
+    let mut html_source = html_source.into_owned();
     let stripped_at = started.elapsed().as_secs_f64() * 1000.0;
     let mut math_metrics = None;
-    if html_source.to_ascii_lowercase().contains("<math") {
+    if contains_ignore_ascii_case(&html_source, "<math") {
         // Prefer a loaded font with an OpenType MATH table for math content,
         // the way Chromium's `math { font-family: math }` picks the platform
         // math font. KOReader ships FreeSerif (which has a MATH table) in its

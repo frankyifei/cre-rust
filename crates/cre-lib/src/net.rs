@@ -35,7 +35,7 @@ use crate::{
 fn normalise_served_stylesheet(css: &str, font_size: f32) -> String {
     let css = strip_multi_column_declarations(css);
     let css = widen_cell_dimensions_in_stylesheet(&css);
-    absolute_font_size_keywords_become_px(&css, font_size)
+    absolute_font_size_keywords_become_px(&css, font_size).into_owned()
 }
 
 /// The reader's font size a net provider resolves served CSS against.

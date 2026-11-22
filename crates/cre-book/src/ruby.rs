@@ -20,13 +20,13 @@ use crate::html::{find_matching_close_tag, find_tag_end, next_tag_start, tag_nam
 /// inline-block with the note absolutely positioned above the base (see
 /// [`ruby_cell_markup`]). Exposed so every format that can carry ruby (EPUB,
 /// KF8, MOBI, TXT) shares the same conversion.
-pub fn rewrite_ruby(html: &str) -> String {
+pub fn rewrite_ruby(html: &str) -> std::borrow::Cow<'_, str> {
     if !html
         .as_bytes()
         .windows(5)
         .any(|window| window.eq_ignore_ascii_case(b"<ruby"))
     {
-        return html.to_string();
+        return std::borrow::Cow::Borrowed(html);
     }
     let mut out = String::with_capacity(html.len() + html.len() / 16);
     let mut cursor = 0usize;
@@ -45,7 +45,7 @@ pub fn rewrite_ruby(html: &str) -> String {
         cursor = close_end;
     }
     out.push_str(&html[cursor..]);
-    out
+    std::borrow::Cow::Owned(out)
 }
 
 /// The two stacked blocks of one ruby cell, or `None` when the markup is not a
