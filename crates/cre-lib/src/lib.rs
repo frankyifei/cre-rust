@@ -470,6 +470,10 @@ impl FixedLayout {
 struct ActiveChunk {
     index: usize,
     doc: HtmlDocument,
+    /// Ids of the chunk's `<img>` elements, in document order. The set is
+    /// fixed while the chunk is active, and per-page rendering used to walk
+    /// the whole DOM to rediscover it for every page.
+    image_nodes: Vec<NodeId>,
     lines: Vec<LineBox>,
     page_starts: Vec<PageStart>,
     /// Text nodes that took part in a block's inline layout. Hidden nodes
@@ -1327,7 +1331,6 @@ impl Document {
                     page_top
                 }),
             });
-            let root = active.doc.root_element();
             // `position` is in rendered (device) pixels, like `TextBox`; the
             // document's layout rectangles are CSS pixels. Without dividing by
             // the viewport scale, a HiDPI view compares device coordinates to
@@ -1345,7 +1348,7 @@ impl Document {
             };
             let keys = find_image_keys_at(
                 &active.doc,
-                root,
+                &active.image_nodes,
                 page_bottom,
                 position_x,
                 position_y,
@@ -1565,11 +1568,10 @@ fn collect_lines(root: &Node) -> Vec<LineBox> {
 
 /// `class` attribute of an element.
 fn element_class(node: &Node) -> Option<&str> {
-    node.element_data()?
-        .attrs()
-        .iter()
-        .find(|attr| attr.name.local.to_string() == "class")
-        .map(|attr| attr.value.as_str())
+    node.element_data()?.attrs().iter().find_map(|attr| {
+        let local: &str = attr.name.local.as_ref();
+        (local == "class").then_some(attr.value.as_str())
+    })
 }
 
 /// Text nodes that took part in a block's inline layout. Text outside every
@@ -1830,10 +1832,10 @@ fn collect_toc_anchors(node: &Node, current_resource: Option<String>, out: &mut 
 }
 
 fn node_attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
-    node.attrs()?
-        .iter()
-        .find(|attr| attr.name.local.to_string() == name)
-        .map(|attr| attr.value.as_str())
+    node.attrs()?.iter().find_map(|attr| {
+        let local: &str = attr.name.local.as_ref();
+        (local == name).then_some(attr.value.as_str())
+    })
 }
 
 fn collect_line_flows(
@@ -2037,10 +2039,10 @@ fn nearest_link(root: &Node, start_id: NodeId) -> Option<String> {
     let mut current = Some(start_id);
     while let Some(id) = current {
         let node = root.with(id);
-        if node
-            .element_data()
-            .is_some_and(|element| element.name.local.to_string() == "a")
-        {
+        if node.element_data().is_some_and(|element| {
+            let local: &str = element.name.local.as_ref();
+            local == "a"
+        }) {
             return node_attr(node, "href").map(str::to_string);
         }
         current = node.parent;
@@ -2201,16 +2203,15 @@ fn common_ancestor(root: &Node, left: NodeId, right: NodeId) -> Option<NodeId> {
 
 fn find_image_keys_at(
     doc: &HtmlDocument,
-    node: &Node,
+    image_nodes: &[NodeId],
     page_bottom: f32,
     x: f32,
     y: f32,
     base_url: &str,
 ) -> Vec<String> {
-    if node
-        .element_data()
-        .is_some_and(|element| element.name.local.to_string() == "img")
-    {
+    let root = doc.root_element();
+    for &id in image_nodes {
+        let node = root.with(id);
         let mut rects = doc.node_client_rects(node.id);
         if rects.is_empty() {
             rects.extend(doc.get_client_bounding_rect(node.id));
@@ -2229,14 +2230,20 @@ fn find_image_keys_at(
             return image_key_candidates(src, base_url);
         }
     }
-
-    for child in node.children.iter() {
-        let keys = find_image_keys_at(doc, node.with(*child), page_bottom, x, y, base_url);
-        if !keys.is_empty() {
-            return keys;
-        }
-    }
     Vec::new()
+}
+
+/// Fills `out` with the chunk's `<img>` elements, in document order.
+fn collect_image_nodes(node: &Node, out: &mut Vec<NodeId>) {
+    if node.element_data().is_some_and(|element| {
+        let local: &str = element.name.local.as_ref();
+        local == "img"
+    }) {
+        out.push(node.id);
+    }
+    for child in node.children.iter() {
+        collect_image_nodes(node.with(*child), out);
+    }
 }
 
 /// Every key a `<img src>` may name, most specific first.
@@ -2303,6 +2310,36 @@ fn placed_image_area(images: &[cre_paint::PlacedImage], width: u32, height: u32)
 #[allow(clippy::too_many_arguments)]
 fn collect_placed_images(
     doc: &HtmlDocument,
+    image_nodes: &[NodeId],
+    page_bottom: f32,
+    scale: f32,
+    offset_x: f32,
+    offset_y: f32,
+    images: &ImageRaster,
+    resources: &ResourceSource,
+    base_url: &str,
+    out: &mut Vec<cre_paint::PlacedImage>,
+) {
+    let root = doc.root_element();
+    for &id in image_nodes {
+        place_image_node(
+            doc,
+            root.with(id),
+            page_bottom,
+            scale,
+            offset_x,
+            offset_y,
+            images,
+            resources,
+            base_url,
+            out,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn place_image_node(
+    doc: &HtmlDocument,
     node: &Node,
     page_bottom: f32,
     scale: f32,
@@ -2313,10 +2350,9 @@ fn collect_placed_images(
     base_url: &str,
     out: &mut Vec<cre_paint::PlacedImage>,
 ) {
-    if node
-        .element_data()
-        .is_some_and(|element| element.name.local.to_string() == "img")
-        && let Some(src) = node_attr(node, "src")
+    let Some(src) = node_attr(node, "src") else {
+        return;
+    };
     {
         let resolved = if src.contains("://") {
             src.to_string()
@@ -2378,20 +2414,6 @@ fn collect_placed_images(
                 });
             }
         }
-    }
-    for child in node.children.iter() {
-        collect_placed_images(
-            doc,
-            node.with(*child),
-            page_bottom,
-            scale,
-            offset_x,
-            offset_y,
-            images,
-            resources,
-            base_url,
-            out,
-        );
     }
 }
 

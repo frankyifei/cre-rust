@@ -71,10 +71,9 @@ impl Document {
                     (offset_y * viewport_scale).round().max(0.0) as u32,
                 );
                 {
-                    let root = active.doc.root_element();
                     collect_placed_images(
                         &active.doc,
-                        root,
+                        &active.image_nodes,
                         f32::MAX,
                         viewport_scale * fit,
                         offset_x * viewport_scale,
@@ -113,10 +112,9 @@ impl Document {
                 // Images the page only carries as a size placeholder are not in
                 // the scene; decode their originals for this paint.
                 {
-                    let root = active.doc.root_element();
                     collect_placed_images(
                         &active.doc,
-                        root,
+                        &active.image_nodes,
                         clip_bottom,
                         viewport_scale,
                         0.0,
@@ -228,10 +226,9 @@ impl Document {
                 (offset_y * viewport_scale).round().max(0.0) as u32,
             );
             {
-                let root = active.doc.root_element();
                 collect_placed_images(
                     &active.doc,
-                    root,
+                    &active.image_nodes,
                     f32::MAX,
                     viewport_scale * fit,
                     offset_x * viewport_scale,
@@ -250,10 +247,9 @@ impl Document {
                 y: f64::from(start.top),
             });
             {
-                let root = active.doc.root_element();
                 collect_placed_images(
                     &active.doc,
-                    root,
+                    &active.image_nodes,
                     clip_bottom,
                     viewport_scale,
                     0.0,
@@ -374,8 +370,11 @@ impl Document {
         page_starts: Vec<PageStart>,
     ) {
         let rendered_text_nodes = rendered_text_nodes(&doc, &lines);
+        let mut image_nodes = Vec::new();
+        collect_image_nodes(&doc.root_element(), &mut image_nodes);
         *self.active.borrow_mut() = Some(ActiveChunk {
             index,
+            image_nodes,
             rendered_text_nodes,
             doc,
             lines,
@@ -456,8 +455,11 @@ impl Document {
                 page_margin_css,
             )
         };
+        let mut image_nodes = Vec::new();
+        collect_image_nodes(&doc.root_element(), &mut image_nodes);
         *self.active.borrow_mut() = Some(ActiveChunk {
             index,
+            image_nodes,
             rendered_text_nodes: rendered_text_nodes(&doc, &lines),
             doc,
             lines,
