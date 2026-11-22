@@ -217,8 +217,9 @@ document is lowercased four to six times and decompressed at least three
 times.
 The preprocessing stages now return `Cow` (and `rewrite_ruby` in cre-book),
 the lowercase passes are case-insensitive searches, and one owned copy is
-made before the in-place stage. The EPUB-side repeated lowercase/decode
-passes (see R37/R38) are still open.
+made before the in-place stage. R37 removed the eager normalization passes
+(and their lowercase checks and re-decodes); the per-decode lowercase calls
+inside `spine_document_at` (viewport/body/styles scanning) remain open.
 Status: partially fixed in `Keep chunk preprocessing borrowed until a stage
 actually rewrites`.
 
@@ -239,55 +240,58 @@ Status: fixed in `Read each line's text once when numbering pages`.
 collects all matches then applies direction/`max_hits`; a two-character query
 in a large book allocates every `TextBox` and XPointer first. Apply direction
 inside the page loop and stop at `max_hits`.
-Status: open.
+Status: fixed in `Filter search hits by direction while scanning pages`.
 
 **R30 — Box shadows always allocate a full-page mask.**
 `raster.rs:513–535` blurs the whole page (six passes) for any shadow size.
 Compute the shadow bounds grown by 3σ and reuse the text-shadow filter
 region.
-Status: open.
+Status: fixed in `Blur box shadows in their own region instead of the whole
+page`.
 
 **R31 — Gamma LUT rebuilt per glyph run.** `cre-paint/src/lib.rs:1212,
 1021–1035` recomputes 256 `powf`s per run when contrast is not 1. Build it in
 `Rasterizer::new`.
-Status: open.
+Status: fixed in `Build the glyph coverage LUT once per page`.
 
 **R32 — `PaintCache` evicts FIFO, not LRU.** `cre-paint/src/lib.rs:369–399`
 never refreshes order on `get`, so common glyphs are evicted before rare ones
 and paging back re-rasterises.
-Status: open.
+Status: fixed in `Evict glyph masks by last use in PaintCache`.
 
 **R33 — KF8 open is quadratic.** `cre-kf8/src/lib.rs:583` and `:910` scan the
 whole part per link target; `Part::insert` (465–479) splices and re-sorts per
 fragment. Build id/offset maps once and assemble parts from segment lists.
-Status: open.
+Status: fixed in `Make KF8 assembly and link indexing linear`.
 
 **R34 — MathML rows are quadratic.** `cre-mathml/src/lib.rs:704–815` runs
 subtree extents per child and per-operator sibling scans, allocating a
 `String` per token. Memoise extents and pair fences in one pass.
-Status: open.
+Status: fixed in `Read MathML operator text once per row`.
 
 **R35 — Page breaks re-parse selectors per element.**
 `cre-lib/src/page_breaks.rs:238–251` calls `matches_selector` per element and
 rule; blitz-dom re-parses the selector string every call. Parse once.
-Status: open.
+Status: fixed in `Parse page-break selectors once per chunk`.
 
 **R36 — Font blobs are capped by count, not bytes.**
 `cre-lib/src/net.rs:117–136` (duplicated at 195–211, 287–307) keeps at most
 eight entries; eight 10–30 MB CJK fonts can pin >100 MB. Cap by total bytes.
-Status: open.
+Status: fixed in `Bound the shared font blob cache by bytes`.
 
 **R37 — EPUB `pinned` map is unbounded.** `cre-epub/src/lib.rs:140` keeps
 every rewritten spine document for the session, against the bounded-LRU
 rationale at 105–108; `touch` is O(n) with a `String` clone. Rewritten
 documents have zip entries and can live in the normal LRU.
-Status: open.
+Status: fixed in `Normalize spine documents at decode instead of pinning
+rewritten copies`.
 
 **R38 — Image size probes re-inflate and are not cached.**
 `cre-epub/src/lib.rs:315`–`407–421` re-inflates up to 512 KiB per probe;
 `piece_image_bytes` (1075) probes the same image repeatedly during chunk
 planning. Cache `(mime, size)` per key.
-Status: open.
+Status: fixed in `Cache image size probes and read file headers instead of
+whole pictures`.
 
 ## 4. TODO progress
 
