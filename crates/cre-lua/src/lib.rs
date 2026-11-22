@@ -1044,7 +1044,14 @@ unsafe fn push_bool(l: *mut lua_State, value: bool) {
 
 unsafe fn push_int(l: *mut lua_State, value: i64) {
     // SAFETY: Lua takes the integer by value.
-    let value = lua::lua_Integer::try_from(value).unwrap_or(lua::lua_Integer::MAX);
+    // LuaJIT built for 32-bit targets has a 32-bit `lua_Integer`; a value
+    // outside its range must saturate toward the value's own sign, or a
+    // large negative number would reach Lua as a large positive one.
+    let value = lua::lua_Integer::try_from(value).unwrap_or(if value < 0 {
+        lua::lua_Integer::MIN
+    } else {
+        lua::lua_Integer::MAX
+    });
     unsafe { lua::lua_pushinteger(l, value) };
 }
 
