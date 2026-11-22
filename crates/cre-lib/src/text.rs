@@ -519,6 +519,45 @@ impl Document {
                 return Ok(None);
             }
 
+            // A range that covers the whole line is highlighted over the
+            // line's painted glyphs. `Selection::geometry` reports a middle
+            // line's width as its plain advance, which leaves out
+            // justification: in a justified paragraph painting stretches the
+            // spaces out to the line's right edge, so the highlight stopped
+            // short of the text, by a different amount on every line (its
+            // free space). The positioned glyph runs carry the justification
+            // and drop the hanging whitespace past the line end, so their
+            // extent is what was drawn.
+            if start_byte <= line_box.text_start && end_byte >= line_box.text_end {
+                let mut left = f32::INFINITY;
+                let mut right = f32::NEG_INFINITY;
+                for item in target_line.items() {
+                    let parley::PositionedLayoutItem::GlyphRun(run) = item else {
+                        continue;
+                    };
+                    for glyph in run.positioned_glyphs() {
+                        left = left.min(glyph.x);
+                        right = right.max(glyph.x + glyph.advance);
+                    }
+                }
+                // The run includes the collapsible whitespace that hangs past
+                // the line's end edge (nothing is painted there).
+                let hanging = line_metrics.hanging_advance;
+                if layout.is_rtl() {
+                    left += hanging;
+                } else {
+                    right -= hanging;
+                }
+                if left.is_finite() && right.is_finite() && right > left {
+                    let scale = self.viewport_scale;
+                    let x0 = line_box.left + (left - line_start);
+                    let x1 = line_box.left + (right - line_start);
+                    return Ok(Some((x0 * scale, x1 * scale)));
+                }
+                // A line made of boxes only has no glyphs to measure; fall
+                // back to the selection geometry below.
+            }
+
             let start_cursor = Cursor::from_byte_index(layout, start_byte, Affinity::Upstream);
             let end_cursor = Cursor::from_byte_index(layout, end_byte, Affinity::Downstream);
             let selection = ParleySelection::new(start_cursor, end_cursor);

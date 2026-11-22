@@ -108,3 +108,92 @@ fn every_page_produces_highlight_boxes_for_its_words() {
     }
     assert!(checked > 50, "only {checked} words were tested");
 }
+
+/// Regression: selecting across several lines of a justified paragraph left
+/// each fully covered middle line short of the painted text. parley's
+/// selection geometry reports a whole line's width as its unjustified
+/// advance, while painting stretches the spaces out to the line's end, so
+/// the highlight fell short by the line's free space - a different amount on
+/// every line.
+#[test]
+fn a_multi_line_selection_covers_every_middle_line() {
+    let directory = std::env::temp_dir().join("cre-highlight-justify");
+    std::fs::create_dir_all(&directory).unwrap();
+    let paragraph = "The quick brown fox jumps over the lazy dog while the \
+        industrious beaver builds a sturdy dam across the quietly flowing \
+        river, and the patient heron stands motionless in the shallow water \
+        waiting for a silver fish to swim within reach of its long sharp beak.";
+    let html = format!(
+        "<html><body style=\"margin:0\"><p style=\"text-align: justify; margin: 0\">{paragraph} {paragraph}</p></body></html>"
+    );
+    let path = directory.join("justify.html");
+    std::fs::write(&path, html).unwrap();
+
+    let options = DocumentOptions {
+        width: 758,
+        height: 1024,
+        font_size: 22.0,
+        ..Default::default()
+    };
+    let mut doc = Document::with_options(&path, &options).expect("open");
+    let bitmap = doc.render_page(1).expect("render page 1");
+    let painted_right = |line: &cre_lib::TextBox| {
+        let mut right = 0.0f32;
+        for y in (line.y as u32 + 2)..((line.y + line.height) as u32 - 2) {
+            for x in 0..bitmap.width {
+                let index = (y * bitmap.width + x) as usize;
+                if bitmap.data.get(index).is_some_and(|pixel| *pixel < 160) {
+                    right = right.max(x as f32 + 1.0);
+                }
+            }
+        }
+        right
+    };
+
+    let lines: Vec<_> = doc
+        .page_text_boxes(1)
+        .unwrap()
+        .into_iter()
+        .filter(|line| !line.text.trim().is_empty())
+        .collect();
+    assert!(lines.len() > 5, "page 1 should hold several lines");
+
+    // From the start of the second line into the fifth: lines 2..=4 are then
+    // fully covered, and 2..=3 must reach the painted right edge.
+    let first = &lines[1];
+    let last = &lines[4];
+    let start = PagePosition {
+        page: 1,
+        x: first.x + 1.0,
+        y: first.y + first.height * 0.5,
+    };
+    let end = PagePosition {
+        page: 1,
+        x: last.x + last.width * 0.5,
+        y: last.y + last.height * 0.5,
+    };
+    let selection = doc.selection(start, end).unwrap().expect("a selection");
+    let start = selection.xpointer_range.start.to_xpointer();
+    let end = selection
+        .xpointer_range
+        .end
+        .as_ref()
+        .expect("selection end")
+        .to_xpointer();
+    let boxes = doc.boxes_between_xpointers(&start, &end).unwrap();
+
+    for line in &lines[1..4] {
+        let text_box = boxes
+            .iter()
+            .find(|text_box| (text_box.y - line.y).abs() < 1.0)
+            .unwrap_or_else(|| panic!("no highlight box for the line at y={}", line.y));
+        let painted = painted_right(line);
+        let highlight_right = text_box.x + text_box.width;
+        assert!(
+            (highlight_right - painted).abs() < 4.0,
+            "the highlight for the line at y={} ends at {highlight_right}, \
+             painted text ends at {painted}",
+            line.y
+        );
+    }
+}
