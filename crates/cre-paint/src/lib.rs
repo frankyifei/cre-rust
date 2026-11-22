@@ -1428,15 +1428,21 @@ fn blend_pixel_data(data: &mut [u8], width: u32, x: u32, y: u32, r: u8, g: u8, b
     }
     let out_a = src_a + dst_a * (1.0 - src_a);
     if out_a <= 0.0 {
-        data[idx] = 255;
-        data[idx + 1] = 255;
-        data[idx + 2] = 255;
+        // Premultiplied transparent black. Colour channels must not exceed
+        // the alpha, or a later premultiplied composite adds them anyway.
+        data[idx] = 0;
+        data[idx + 1] = 0;
+        data[idx + 2] = 0;
         data[idx + 3] = 0;
         return;
     }
+    // The pixmap stores premultiplied channels (tiny-skia's format), so the
+    // source-over sum is already the value to store; dividing by the output
+    // alpha would store straight colours, which a later premultiplied
+    // composite would treat as too bright.
     for (offset, src) in [(0usize, r), (1, g), (2, b)] {
         let dst = data[idx + offset] as f32;
-        let out = (src as f32 * src_a + dst * dst_a * (1.0 - src_a)) / out_a;
+        let out = src as f32 * src_a + dst * (1.0 - src_a);
         data[idx + offset] = out.clamp(0.0, 255.0) as u8;
     }
     data[idx + 3] = (out_a * 255.0) as u8;
@@ -3651,5 +3657,15 @@ mod tests {
         assert_eq!(rgba_to_gray(&[0, 0, 0, 128], 1)[0], 127);
         // Opaque pixels still take the plain luma path.
         assert_eq!(rgba_to_gray(&[255, 0, 0, 255], 1)[0], 76);
+    }
+
+    #[test]
+    fn blending_into_a_transparent_destination_stays_premultiplied() {
+        let mut data = [0u8, 0, 0, 0];
+        blend_pixel_data(&mut data, 1, 0, 0, 255, 0, 0, 0.5);
+        // Premultiplied 50% red: half the colour and half the alpha. Storing
+        // straight red (255) here would make the layer composite brighter
+        // than its own alpha allows.
+        assert_eq!(data, [127, 0, 0, 127]);
     }
 }
