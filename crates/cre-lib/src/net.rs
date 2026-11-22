@@ -68,7 +68,7 @@ pub(crate) struct EpubNet {
     css_font_size: Arc<std::sync::atomic::AtomicU32>,
     /// One buffer per font face, so a chunk's document re-fetches the same
     /// bytes instead of decompressing (and pinning) its own copy.
-    font_blobs: std::sync::Mutex<HashMap<String, Bytes>>,
+    font_blobs: FontBlobCache,
     /// Resources the engine generated (page-fit wrappers, decoded `data:`
     /// pictures); consulted before the book itself.
     generated: GeneratedResources,
@@ -117,20 +117,7 @@ impl NetProvider for EpubNet {
         if is_font_key(&key)
             && let Some(bytes) = self.resource_provider.get(&key)
         {
-            let mut cache = self.font_blobs.lock().unwrap();
-            let blob = match cache.get(&key) {
-                Some(blob) => blob.clone(),
-                None => {
-                    let blob = Bytes::from((*bytes).clone());
-                    // A book ships a handful of faces; anything beyond that is
-                    // not worth pinning.
-                    if cache.len() < 8 {
-                        cache.insert(key.clone(), blob.clone());
-                    }
-                    blob
-                }
-            };
-            drop(cache);
+            let blob = self.font_blobs.get(&key, || Bytes::from((*bytes).clone()));
             handler.bytes(request.url.to_string(), blob);
             return;
         }
@@ -157,6 +144,82 @@ impl NetProvider for EpubNet {
     }
 }
 
+/// One buffer per font face, bounded by total bytes.
+///
+/// A book's fonts are registered per document and every chunk's document
+/// fetches them again, so the decompressed bytes are sliced once and shared
+/// instead of copied per chunk. The bound is by bytes, not by entry count: a
+/// book ships a handful of faces, but eight 20 MB CJK fonts are 160 MB, which
+/// a 256 MB device cannot keep resident.
+struct FontBlobCache {
+    inner: std::sync::Mutex<FontBlobCacheInner>,
+}
+
+#[derive(Default)]
+struct FontBlobCacheInner {
+    blobs: HashMap<String, CachedFont>,
+    bytes: usize,
+    tick: u64,
+    limit: usize,
+}
+
+struct CachedFont {
+    bytes: Bytes,
+    used: u64,
+}
+
+/// Font blob budget. A face is served even when it alone exceeds this; it is
+/// just not kept.
+const FONT_BLOB_CACHE_BYTES: usize = 16 * 1024 * 1024;
+
+impl FontBlobCache {
+    fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(FontBlobCacheInner {
+                limit: FONT_BLOB_CACHE_BYTES,
+                ..FontBlobCacheInner::default()
+            }),
+        }
+    }
+
+    /// The cached buffer for `key`, loading it with `load` on first use.
+    fn get(&self, key: &str, load: impl FnOnce() -> Bytes) -> Bytes {
+        let mut inner = self.inner.lock().unwrap();
+        inner.tick += 1;
+        let tick = inner.tick;
+        if let Some(entry) = inner.blobs.get_mut(key) {
+            entry.used = tick;
+            return entry.bytes.clone();
+        }
+        let bytes = load();
+        if bytes.len() > inner.limit {
+            return bytes;
+        }
+        inner.bytes += bytes.len();
+        inner.blobs.insert(
+            key.to_string(),
+            CachedFont {
+                bytes: bytes.clone(),
+                used: tick,
+            },
+        );
+        while inner.bytes > inner.limit {
+            let Some(oldest) = inner
+                .blobs
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = inner.blobs.remove(&oldest) {
+                inner.bytes = inner.bytes.saturating_sub(removed.bytes.len());
+            }
+        }
+        bytes
+    }
+}
+
 /// Whether a resource is a font file, which Blitz reads whole.
 fn is_font_key(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
@@ -171,7 +234,7 @@ pub(crate) struct MapNet {
     resources: MapResources,
     svg: Arc<ImageRaster>,
     /// One buffer per font face (see `EpubNet::font_blobs`).
-    font_blobs: std::sync::Mutex<HashMap<String, Bytes>>,
+    font_blobs: FontBlobCache,
     generated: GeneratedResources,
     /// A KF8 stylesheet is a served resource, so the "use the book's fonts"
     /// setting is applied when it is read.
@@ -195,18 +258,7 @@ impl NetProvider for MapNet {
         if is_font_key(&key)
             && let Some(bytes) = self.resources.get(&key)
         {
-            let mut cache = self.font_blobs.lock().unwrap();
-            let blob = match cache.get(&key) {
-                Some(blob) => blob.clone(),
-                None => {
-                    let blob = Bytes::from(bytes.to_vec());
-                    if cache.len() < 8 {
-                        cache.insert(key.clone(), blob.clone());
-                    }
-                    blob
-                }
-            };
-            drop(cache);
+            let blob = self.font_blobs.get(&key, || Bytes::from(bytes.to_vec()));
             handler.bytes(request.url.to_string(), blob);
             return;
         }
@@ -263,7 +315,7 @@ pub(crate) struct FileNet {
     embedded_fonts: Arc<std::sync::atomic::AtomicBool>,
     css_font_size: Arc<std::sync::atomic::AtomicU32>,
     /// One buffer per font face (see `EpubNet::font_blobs`).
-    font_blobs: std::sync::Mutex<HashMap<String, Bytes>>,
+    font_blobs: FontBlobCache,
     generated: GeneratedResources,
 }
 
@@ -289,19 +341,10 @@ impl NetProvider for FileNet {
             && candidate.starts_with(&self.root)
             && candidate.is_file()
         {
-            let mut cache = self.font_blobs.lock().unwrap();
             let key = candidate.to_string_lossy().to_string();
-            let blob = match cache.get(&key) {
-                Some(blob) => blob.clone(),
-                None => {
-                    let blob = Bytes::from(std::fs::read(&candidate).unwrap_or_default());
-                    if cache.len() < 8 {
-                        cache.insert(key, blob.clone());
-                    }
-                    blob
-                }
-            };
-            drop(cache);
+            let blob = self.font_blobs.get(&key, || {
+                Bytes::from(std::fs::read(&candidate).unwrap_or_default())
+            });
             handler.bytes(request.url.to_string(), blob);
             return;
         }
@@ -370,7 +413,7 @@ impl EpubNet {
             svg,
             embedded_fonts,
             css_font_size,
-            font_blobs: std::sync::Mutex::new(HashMap::new()),
+            font_blobs: FontBlobCache::new(),
             generated,
         }
     }
@@ -387,7 +430,7 @@ impl MapNet {
         Self {
             resources,
             svg,
-            font_blobs: std::sync::Mutex::new(HashMap::new()),
+            font_blobs: FontBlobCache::new(),
             generated,
             fonts_enabled,
             css_font_size,
@@ -408,7 +451,7 @@ impl FileNet {
             svg,
             embedded_fonts,
             css_font_size,
-            font_blobs: std::sync::Mutex::new(HashMap::new()),
+            font_blobs: FontBlobCache::new(),
             generated,
         }
     }
