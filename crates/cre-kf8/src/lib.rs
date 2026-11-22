@@ -146,6 +146,7 @@ impl Kf8Book {
                     base - data.len(),
                 );
             }
+            part.sort_segments();
             parts.push(part);
         }
         if parts.is_empty() {
@@ -470,21 +471,37 @@ impl Part {
                 segment.part_start += data.len();
             }
         }
-        self.segments.push(Segment {
-            raw_start,
-            part_start: at,
-            len: data.len(),
-        });
-        self.segments.sort_by_key(|segment| segment.part_start);
+        // Fragments arrive in raw order, so keep the segment list ordered by
+        // raw start instead of sorting it again after every insert (which made
+        // a fragment-heavy part quadratic in its fragment count).
+        let position = self
+            .segments
+            .partition_point(|segment| segment.raw_start < raw_start);
+        self.segments.insert(
+            position,
+            Segment {
+                raw_start,
+                part_start: at,
+                len: data.len(),
+            },
+        );
+    }
+
+    /// Orders the segment table once assembly is finished, so a fragment list
+    /// that did not arrive in raw order still yields a binary-searchable map.
+    fn sort_segments(&mut self) {
+        self.segments
+            .sort_unstable_by_key(|segment| segment.raw_start);
     }
 
     fn part_offset(&self, raw: usize) -> Option<usize> {
-        for segment in &self.segments {
-            if raw >= segment.raw_start && raw < segment.raw_start + segment.len {
-                return Some(segment.part_start + (raw - segment.raw_start));
-            }
-        }
-        None
+        // Segments are ordered by raw start.
+        let index = self
+            .segments
+            .partition_point(|segment| segment.raw_start <= raw);
+        let segment = self.segments.get(index.checked_sub(1)?)?;
+        (raw < segment.raw_start + segment.len)
+            .then(|| segment.part_start + (raw - segment.raw_start))
     }
 }
 
@@ -546,23 +563,51 @@ fn resolve_targets(
     // (part offset, raw offset, link key) per part.
     type Target = (usize, usize, (u32, u32));
     let mut per_part: Vec<Vec<Target>> = vec![Vec::new(); parts.len()];
+    // Parts cover disjoint raw ranges; ordering them once makes the lookup a
+    // binary search instead of a scan over every part per target.
+    let mut part_ranges: Vec<(usize, usize, usize)> = parts
+        .iter()
+        .enumerate()
+        .map(|(index, part)| {
+            let start = part.segments.first().map_or(0, |segment| segment.raw_start);
+            let end = part
+                .segments
+                .last()
+                .map_or(0, |segment| segment.raw_start + segment.len);
+            (start, end, index)
+        })
+        .collect();
+    part_ranges.sort_unstable_by_key(|range| range.0);
+    let part_for_raw = |raw: usize| -> Option<usize> {
+        let next = part_ranges.partition_point(|range| range.0 <= raw);
+        let (start, end, index) = *part_ranges.get(next.checked_sub(1)?)?;
+        (raw >= start && raw < end).then_some(index)
+    };
     for &(fid, off) in targets {
         let Some(fragment) = fragments.get(fid as usize) else {
             continue;
         };
         let raw = fragment.insert_pos + off as usize;
-        for (part_index, part) in parts.iter().enumerate() {
-            if let Some(offset) = part.part_offset(raw) {
-                per_part[part_index].push((offset, raw, (fid, off)));
-                break;
-            }
-        }
+        let Some(part_index) = part_for_raw(raw) else {
+            continue;
+        };
+        let Some(offset) = parts[part_index].part_offset(raw) else {
+            continue;
+        };
+        per_part[part_index].push((offset, raw, (fid, off)));
     }
     for (part_index, mut list) in per_part.into_iter().enumerate() {
         if list.is_empty() {
             continue;
         }
         list.sort_unstable_by_key(|(offset, _, _)| *offset);
+        // Every id a tag already carries, collected once: testing each anchor
+        // against the raw bytes was a full scan of the part per target.
+        let existing: std::collections::HashSet<String> =
+            tag_id_positions(&parts[part_index].bytes)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect();
         let mut anchors: Vec<AnchorTarget> = Vec::new();
         let mut names: Vec<((u32, u32), String)> = Vec::new();
         for (offset, raw, key) in &list {
@@ -580,10 +625,7 @@ fn resolve_targets(
             let id = own_id
                 .or_else(|| nearest_anchor(&parts[part_index].bytes, *offset))
                 .unwrap_or_else(|| format!("k8-{part_index}-{raw}"));
-            let exists = parts[part_index]
-                .bytes
-                .windows(id.len())
-                .any(|window| window == id.as_bytes());
+            let exists = existing.contains(&id);
             names.push((*key, id.clone()));
             if !exists {
                 anchors.push(AnchorTarget {
@@ -601,6 +643,36 @@ fn resolve_targets(
         }
     }
     ids
+}
+
+/// `(id or name value, tag offset)` for every start tag in `bytes`.
+fn tag_id_positions(bytes: &[u8]) -> Vec<(String, usize)> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while let Some(relative) = bytes[at..].iter().position(|byte| *byte == b'<') {
+        let start = at + relative;
+        let Some(end_relative) = bytes[start..].iter().position(|byte| *byte == b'>') else {
+            break;
+        };
+        let end = start + end_relative;
+        let span = &bytes[start..=end];
+        if !span.starts_with(b"</")
+            && !span.starts_with(b"<!")
+            && !span.starts_with(b"<?")
+            && let Some(tag) = Tag::parse(span)
+        {
+            for name in ["id", "name"] {
+                if let Some(value) = tag.attribute(name) {
+                    let value = value.trim();
+                    if !value.is_empty() {
+                        out.push((value.to_string(), start));
+                    }
+                }
+            }
+        }
+        at = end + 1;
+    }
+    out
 }
 
 /// The id (or `name`) of the closest start tag before `pos`, if any.
@@ -860,6 +932,14 @@ fn kf8_toc(
     // position inside the book puts each section back under its chapter; the
     // reader builds the tree from `depth` plus this order.
     let mut entries: Vec<((usize, usize), Kf8TocItem)> = Vec::new();
+    // Book-provided ids are attribute values; index them once instead of
+    // scanning every part for every TOC entry.
+    let mut id_positions: HashMap<String, (usize, usize)> = HashMap::new();
+    for (index, part) in parts.iter().enumerate() {
+        for (id, offset) in tag_id_positions(&part.bytes) {
+            id_positions.entry(id).or_insert((index, offset));
+        }
+    }
     for entry in ncx_entries(pdb, header) {
         let Some(title) = entry.text else {
             continue;
@@ -879,7 +959,7 @@ fn kf8_toc(
         let Some(id) = target else {
             continue;
         };
-        let position = toc_position(&id, parts).unwrap_or((usize::MAX, usize::MAX));
+        let position = toc_position(&id, parts, &id_positions).unwrap_or((usize::MAX, usize::MAX));
         entries.push((
             position,
             Kf8TocItem {
@@ -900,12 +980,19 @@ fn kf8_toc(
 /// The generator names a target after its part and byte offset
 /// (`k8-<part>-<pos>`); a target that kept the book's own `id` is located by
 /// looking for it in the parts.
-fn toc_position(id: &str, parts: &[Part]) -> Option<(usize, usize)> {
+fn toc_position(
+    id: &str,
+    parts: &[Part],
+    id_positions: &HashMap<String, (usize, usize)>,
+) -> Option<(usize, usize)> {
     if let Some(rest) = id.strip_prefix("k8-")
         && let Some((part, pos)) = rest.split_once('-')
         && let (Ok(part), Ok(pos)) = (part.parse::<usize>(), pos.parse::<usize>())
     {
         return Some((part, pos));
+    }
+    if let Some(position) = id_positions.get(id) {
+        return Some(*position);
     }
     parts.iter().enumerate().find_map(|(index, part)| {
         part.bytes
@@ -1221,11 +1308,20 @@ mod tests {
         // The NCX is written level by level, so the TOC is ordered by the part
         // and byte offset a target encodes.
         let parts: Vec<Part> = Vec::new();
-        assert_eq!(toc_position("k8-4-12232", &parts), Some((4, 12232)));
-        assert_eq!(toc_position("k8-39-418371", &parts), Some((39, 418371)));
+        assert_eq!(
+            toc_position("k8-4-12232", &parts, &HashMap::new()),
+            Some((4, 12232))
+        );
+        assert_eq!(
+            toc_position("k8-39-418371", &parts, &HashMap::new()),
+            Some((39, 418371))
+        );
         // A target that kept the book's own id cannot be parsed: the caller
         // falls back to the end of the list rather than dropping it.
-        assert_eq!(toc_position("p42-sigil_toc_id_3", &parts), None);
+        assert_eq!(
+            toc_position("p42-sigil_toc_id_3", &parts, &HashMap::new()),
+            None
+        );
     }
 
     #[test]
