@@ -3676,7 +3676,6 @@ unsafe extern "C-unwind" fn doc_get_stylesheets_matching_rulesets(l: *mut lua_St
         };
         lua::lua_newtable(l);
         if with_user_stylesheet && !doc.stylesheet.is_empty() {
-            push_str(l, "1");
             push_str(l, &doc.stylesheet);
             lua::lua_rawseti_(l, -2, 1);
         }
