@@ -193,13 +193,15 @@ impl<'a> Rasterizer<'a> {
                     &mut self.image_cache,
                 );
             }
-            // `Paint::Pattern` (an anyrender_svg `<pattern>` fill, new in
-            // anyrender 97d06af) is not painted here: a pattern is a whole
+            // `Paint::Pattern` (an anyrender_svg `<pattern>` fill) is not
+            // painted here: a pattern is a whole
             // nested scene, which needs rasterising into a tile before
             // tiny-skia can use it as a shader. Nothing reaches this arm today
             // because cre-lib rasterises pattern SVGs to a PNG with resvg
-            // (`rasterize_pattern_svgs`) before Blitz sees them.
-            // TODO(upstream): paint the tile scene and drop that conversion.
+            // before Blitz sees them.
+            // Upstream renders patterns as of anyrender aa5be85; the missing
+            // piece is our backend. Paint the tile scene here, then drop that
+            // conversion (see docs/blitz-beta6-workaround-review.md, W2).
             _ => {}
         }
     }
