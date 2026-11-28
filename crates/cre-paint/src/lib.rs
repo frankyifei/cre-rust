@@ -2,8 +2,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(test)]
+use anyrender::AntiAliasing;
 use anyrender::recording::RenderCommand;
-use anyrender::{AntiAliasing, Paint, Scene};
+use anyrender::{Paint, Scene};
 use kurbo::{Affine, BezPath, PathEl, Point, Shape, Stroke};
 use peniko::{Color, Extend as PenikoExtend, Fill as AnyFill, Gradient, GradientKind, ImageFormat};
 use tiny_skia::{
@@ -1238,15 +1240,13 @@ fn for_each_glyph_pixel<'a>(
         ttf_parser::Face::parse(data, font_data.index).expect("parse font data")
     });
 
-    // The scene's `glyph_transform` is the synthesis transform (faux oblique,
-    // stretched fences) expressed in font space, where y grows up. The raster and
-    // the page grow down, so the shear has to be mirrored through the x axis:
-    // without that, a synthesized italic leans left instead of right.
-    let flip = Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, 0.0]);
-    let glyph_transform = glyph_transform
-        .map(|local| flip * local * flip)
-        .unwrap_or(Affine::IDENTITY);
-    let glyph_transform = transform * glyph_transform;
+    // `glyph_transform` is a synthesis transform (faux oblique, stretched
+    // fences) already expressed in y-down page space, as guaranteed by
+    // `PaintScene::draw_glyphs`. Mirroring it through the x axis here was
+    // correct for Blitz beta.4, which passed a font-space shear, but beta.6
+    // flipped the sign upstream. Mirroring again makes a synthesized italic
+    // lean left (and run into the preceding word).
+    let glyph_transform = transform * glyph_transform.unwrap_or(Affine::IDENTITY);
 
     let scale = glyph_transform.as_coeffs();
     let scale_x = (scale[0] * scale[0] + scale[1] * scale[1]).sqrt() as f32;
@@ -2709,7 +2709,7 @@ fn prepare_vello_scene(
         bg,
         None,
         &kurbo::Rect::new(0.0, 0.0, width as f64, height as f64),
-        AntiAliasing::Enabled,
+        anyrender::AntiAliasing::Enabled,
     );
     let page_transform = Affine::translate((0.0, -page_top as f64));
     let local_top = (clip_top - page_top).clamp(0.0, height as f32);
@@ -2830,6 +2830,71 @@ mod tests {
             top: 0.0,
             data: vec![0u8; len],
         }))
+    }
+
+    /// The `H` glyph in DejaVu Sans Mono has two full-height stems joined by a
+    /// crossbar, so the ink centroids of its top and bottom halves measure the
+    /// shear direction independently of hinting and anti-aliasing.
+    #[test]
+    fn synthesized_italic_shears_right_in_page_space() {
+        let font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
+        if !Path::new(font_path).exists() {
+            eprintln!("skipping: missing test font {font_path}");
+            return;
+        }
+        let font =
+            peniko::FontData::new(std::fs::read(font_path).expect("read test font").into(), 0);
+        let (width, height) = (60u32, 48u32);
+        let mut pixmap = Pixmap::new(width, height).expect("pixmap");
+        pixmap.fill(tiny_skia::Color::WHITE);
+        let mut faces = HashMap::new();
+        let mut cache = PaintCache::new();
+        let lut = glyph_coverage_lut(1.0);
+        let shear = Affine::skew(-14f64.to_radians().tan(), 0.0);
+        draw_glyphs(
+            &mut pixmap,
+            &font,
+            32.0,
+            &[anyrender::Glyph {
+                id: 43,
+                x: 12.0,
+                y: 40.0,
+            }],
+            Affine::IDENTITY,
+            Some(shear),
+            Color::from_rgba8(0, 0, 0, 255),
+            1.0,
+            0.0,
+            height as f32,
+            None,
+            &lut,
+            &mut faces,
+            &mut cache,
+        );
+        let data = pixmap.data();
+        let (top_x, top_n, bottom_x, bottom_n) =
+            (14..44).fold((0.0, 0u32, 0.0, 0u32), |(tx, tn, bx, bn), y| {
+                let row = |y: u32| {
+                    (8..52).fold((0.0, 0u32), |(sum, n), x| {
+                        let alpha = 255 - data[((y * width + x) * 4) as usize];
+                        (sum + f64::from(x) * f64::from(alpha), n + u32::from(alpha))
+                    })
+                };
+                if y < 24 {
+                    let (sx, sn) = row(y);
+                    (tx + sx, tn + sn, bx, bn)
+                } else {
+                    let (sx, sn) = row(y);
+                    (tx, tn, bx + sx, bn + sn)
+                }
+            });
+        assert!(top_n > 100 && bottom_n > 100, "glyph must be visible");
+        let top = top_x / top_n as f64;
+        let bottom = bottom_x / bottom_n as f64;
+        assert!(
+            top > bottom + 1.0,
+            "glyph must lean right: top centroid {top:.1}, bottom {bottom:.1}"
+        );
     }
 
     #[test]
