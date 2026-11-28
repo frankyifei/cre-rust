@@ -334,12 +334,13 @@ Status: open.
 that enforces the MSRV claim or move `rust-version` up to the toolchain.
 Status: open.
 
-**R42 — Upstream pins and workaround inventory.** Blitz/anyrender are pinned
-to git revisions (with `Cargo.lock`), and there are 16 `TODO(upstream)`
-comments. `cre-lib/Cargo.toml` references `docs/blitz-upstream-workarounds.md`,
-which is not in `docs/`. Keep one list of upstream blockers and check it when
-bumping the pin.
-Status: open.
+**R42 — Upstream pins and workaround inventory.** Blitz/anyrender moved off
+git revisions to the crates.io releases (`blitz-*` 0.3.0-beta.6, `anyrender`
+0.15.1) on 2026-11-28; all upstream deps now resolve to one version each.
+There are still `TODO(upstream)` comments and `cre-lib/Cargo.toml` references
+`docs/blitz-upstream-workarounds.md`, which is not in `docs/`. Keep one list of
+upstream blockers and check it when bumping the pin.
+Status: partially addressed (pins unified; inventory still missing).
 
 **R43 — Format crates lack hostile-input regression tests.** The 304 tests
 live mostly in `cre-lib/tests`; truncated zips, oversized image headers and

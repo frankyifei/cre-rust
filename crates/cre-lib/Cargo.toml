@@ -14,18 +14,18 @@ vello-cpu = ["cre-paint/vello-cpu"]
 lz4_flex = "0.11"
 base64 = "0.23"
 anyhow = "1"
-anyrender = "0.14"
+anyrender = "0.15"
 parley = { version = "0.13", default-features = false, features = ["complex-scripts"] }
-blitz-dom = { version = "=0.3.0-beta.4", default-features = false, features = [
+blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = [
     "floats",
     "complex-scripts",
     "text-transform-icu",
     "woff",
     "svg",
 ] }
-blitz-html = "=0.3.0-beta.4"
-blitz-paint = { version = "=0.3.0-beta.4", default-features = false, features = ["svg"] }
-blitz-traits = "=0.3.0-beta.4"
+blitz-html = "=0.3.0-beta.6"
+blitz-paint = { version = "=0.3.0-beta.6", default-features = false, features = ["svg"] }
+blitz-traits = "=0.3.0-beta.6"
 cre-book = { path = "../cre-book" }
 cre-epub = { path = "../cre-epub" }
 cre-fb2 = { path = "../cre-fb2" }
@@ -56,7 +56,7 @@ read-fonts = "0.46.0"
 # around an embedded JPEG, and without it they render blank. Measured on the
 # armv7 library before the 0.50 bump: 424 KiB in total, 252 KiB of it the
 # decoders; the duplicate `usvg 0.48` that pinning 0.48 cost was 1.33 MiB.
-# Removing resvg entirely is planned in docs/blitz-upstream-workarounds.md I2.
+# Removing resvg entirely is tracked in docs/REVIEW.md R42 (the workaround document it used to reference does not exist).
 resvg = { version = "0.50.0", default-features = false, features = [
     "text",
     "system-fonts",

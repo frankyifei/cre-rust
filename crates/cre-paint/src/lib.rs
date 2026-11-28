@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyrender::recording::RenderCommand;
-use anyrender::{Paint, Scene};
+use anyrender::{AntiAliasing, Paint, Scene};
 use kurbo::{Affine, BezPath, PathEl, Point, Shape, Stroke};
 use peniko::{Color, Extend as PenikoExtend, Fill as AnyFill, Gradient, GradientKind, ImageFormat};
 use tiny_skia::{
@@ -2607,6 +2607,7 @@ fn vello_paint_ref(paint: &Paint) -> anyrender::PaintRef<'_> {
         Paint::Image(image) => anyrender::Paint::Image(image.as_ref()),
         Paint::Resource(id) => anyrender::Paint::Resource(*id),
         Paint::Custom(custom) => anyrender::Paint::Custom(custom.as_ref()),
+        Paint::Pattern(pattern) => anyrender::Paint::Pattern(pattern),
     }
 }
 
@@ -2631,6 +2632,12 @@ fn replay_scene(
             RenderCommand::PushClipLayer(cmd) => {
                 painter.push_clip_layer(cmd.fill, scene_transform * cmd.transform, &cmd.clip);
             }
+            RenderCommand::PushMaskLayer(cmd) => painter.push_mask_layer(
+                cmd.fill,
+                cmd.mode,
+                scene_transform * cmd.transform,
+                &cmd.clip,
+            ),
             RenderCommand::PopLayer => painter.pop_layer(),
             RenderCommand::Stroke(cmd) => painter.stroke(
                 &cmd.style,
@@ -2638,6 +2645,7 @@ fn replay_scene(
                 vello_paint_ref(&cmd.brush),
                 cmd.brush_transform,
                 &cmd.shape,
+                cmd.anti_aliasing,
             ),
             RenderCommand::Fill(cmd) => painter.fill(
                 cmd.fill,
@@ -2645,6 +2653,7 @@ fn replay_scene(
                 vello_paint_ref(&cmd.brush),
                 cmd.brush_transform,
                 &cmd.shape,
+                cmd.anti_aliasing,
             ),
             RenderCommand::GlyphRun(cmd) => painter.draw_glyphs(
                 &cmd.font_data,
@@ -2658,13 +2667,16 @@ fn replay_scene(
                 scene_transform * cmd.transform,
                 cmd.glyph_transform,
                 cmd.glyphs.iter().copied(),
+                cmd.anti_aliasing,
             ),
             RenderCommand::BoxShadow(cmd) => painter.draw_box_shadow(
                 scene_transform * cmd.transform,
-                cmd.rect,
-                cmd.brush,
-                cmd.radius,
+                &cmd.box_shape,
+                cmd.offset,
+                cmd.spread,
                 cmd.std_dev,
+                cmd.color,
+                cmd.kind,
             ),
         }
     }
@@ -2697,6 +2709,7 @@ fn prepare_vello_scene(
         bg,
         None,
         &kurbo::Rect::new(0.0, 0.0, width as f64, height as f64),
+        AntiAliasing::Enabled,
     );
     let page_transform = Affine::translate((0.0, -page_top as f64));
     let local_top = (clip_top - page_top).clamp(0.0, height as f32);
@@ -2807,7 +2820,7 @@ fn render_page_rgba_vello(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyrender::{AntiAliasing, BoxShadowKind, NonUniformRoundedRect, PaintScene};
+    use anyrender::{BoxShadowKind, NonUniformRoundedRect, PaintScene};
 
     fn glyph_mask(len: usize) -> GlyphBitmap {
         Arc::new(Some(GlyphRaster {
