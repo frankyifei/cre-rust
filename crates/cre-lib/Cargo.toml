@@ -56,7 +56,7 @@ read-fonts = "0.46.0"
 # around an embedded JPEG, and without it they render blank. Measured on the
 # armv7 library before the 0.50 bump: 424 KiB in total, 252 KiB of it the
 # decoders; the duplicate `usvg 0.48` that pinning 0.48 cost was 1.33 MiB.
-# Removing resvg entirely is tracked in docs/REVIEW.md R42 (the workaround document it used to reference does not exist).
+# Removing resvg entirely is tracked in docs/REVIEW.md R42; see docs/blitz-beta6-workaround-review.md for the upstream blocker inventory.
 resvg = { version = "0.50.0", default-features = false, features = [
     "text",
     "system-fonts",
