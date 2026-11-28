@@ -63,6 +63,21 @@
 - WPT 新增 tiny-skia 与 Skia CPU 后端（`e7cca1d3`、`ea07ee71`）：可作为我们光栅器兼容性测试的参照。
 - `73ff15c0` DevtoolsProvider、`242eb067` js-framework-benchmark：与阅读器无关。
 
+## 四、W1-W6 逐项复核（2026-11-28 二次验证）
+
+二次验证不只看 commit subject，还核对了 beta.6 实际发布的源码、我们后端的实现状态和现有 fixture：
+
+- **W1 - 不可直接删（语义差异成立）。** beta.6 的 stylo/presentational_hints.rs:357 确实把 font size 映射到 FontSize::from_html_size，但 stylo-0.24.0 的 values/specified/font.rs:887 把它变成关键字，再按固定 16px medium 换算；我们的 font_size_attributes_become_styles 按阅读器字号换算（size=7：上游 54px，我们按 18px base 得 48px；单测 font_tags_get_pixel_sizes_from_the_reader_size 已固化）。此外 face 属性确实已被上游覆盖，这一半可删。结论：保留 size 改写、可删 face 半边；删除前需要用户决定字号语义。
+- **W2 - 现在不可删。** anyrender 0.15.1 的 pattern.rs 提供 Pattern::scene/tile、pattern_raster_size、fill_pattern_tiles_with；anyrender_svg 0.16 已用 PatternCache 生成 pattern 画笔。但我们 cre-paint/src/raster.rs:196-206 的 fill 仍把 Paint::Pattern 落到 _ 分支，stroke/glyph_run 也没有 pattern 分支；绿色 fixture（render_fixes.rs::inline_svg_uses_document_css_and_pattern_fills）依赖 resvg 预栅格化。要用上游方案必须先在 tiny-skia 后端实现 tile 栅格/缓存（有 helper 可复用，不是一行改动），再跑 fixture A/B。结论：保留预栅格化，W2 从上游没修改判为我们后端欠账。
+- **W3 - 可清理，且已清理。** beta.6 的 anyrender draw_box_shadow(box_shape, offset, spread, color, kind) 与 NonUniformRoundedRect::spread 提供了正确的 spread/圆角/裁剪；我们 483f929 已改为直接调用。87d3f85 的区域模糊是当前后端的性能优化，与上游无关，保留。没有可删代码。
+- **W4 - 不可删。** beta.6 的 blitz-paint/src/text_decorations.rs:647-671 明确仍按 line 批处理（draw_line_text_shadows），raster.rs:1189 的 tile 化/OffPage 跳过仍然必要；59f97ab 的提交记录把阴影页从 74s 降到 1.2s。上游没有批量到 element/paragraph 级，保留。
+- **W5 - 需要拆开看。** PushMaskLayer 的转发在 483f929 已落地；beta.6 的 blitz-paint/src/render/mask.rs 会用 push_mask_layer(MaskMode::Alpha/Luminance)，而我们的 raster.rs:269-280 把它当 clip 处理：alpha mask 尚可近似，luminance mask 语义不对。本地 fixture/EPUB 中没有 CSS mask 用例，所以不会立刻出错，但这是我们的后端欠账，上游 API 已到位。注释已改为指向本报告 W2/W5；代码保留。
+- **W6 - 不可删。** b31a114 补的是我们 tiny-skia 后端缺失的 clip/filter/image/box-shadow 等实现；anyrender 0.15 只提供 recording/command/helper，不替我们回放。beta.6 发布的 WPT runner 甚至新增了 tiny-skia 后端（e7cca1d3），说明这些后端能力仍需各自实现。保留。
+
+复核实证：只读检查 beta.6 crates.io 源码、anyrender 0.15.1/anyrender_svg 0.16 API、本地 cargo test -p cre-lib --lib font_size_tests / inline_svg_tests、cargo test -p cre-lib --test svg_text、cargo check -p cre-paint -p cre-lib --all-features、绿色 fixture render_fixes.rs::inline_svg_uses_document_css_and_pattern_fills 的依赖路径，以及 cargo git 两个 checkout 的 old pin..HEAD 均为 0 commit（beta.6 发布版与我们旧 pin 的上游代码一致）。未临时删除任何 workaround、未改渲染代码。
+
+净结论：W3 已清理；W1 只有 face 半边可清理（需先过语义决策）；W2/W5/W6/W4 都是我们自己的实现欠账或性能补丁，不能因为上游升级而删。
+
 ## 四、建议的后续动作（本次未改动代码）
 
 1. `docs/REVIEW.md` R42 已关闭，本报告即那份清单；`cre-lib/Cargo.toml` 的失效引用已改指本报告。
