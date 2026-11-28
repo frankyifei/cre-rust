@@ -8,3 +8,6 @@
 # KOReader keeps reading position, bookmarks and per-book settings in a
 # `<book>.sdr/` directory next to the book; opening a fixture creates one.
 *.sdr/
+
+# graphify knowledge-graph outputs (large generated artifacts)
+/graphify-out/
