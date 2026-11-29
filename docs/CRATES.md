@@ -9,7 +9,7 @@ cre-resource                               the two resource traits, nothing else
    ↑                    ↑
 cre-book            cre-pdb                format-independent layer / PalmDB
    ↑                    ↑
-cre-epub  cre-kf8  cre-mobi  cre-fb2  cre-text      container → HTML + metadata
+cre-epub  cre-kf8  cre-mobi  cre-fb2  cre-text  cre-markdown   container → HTML + metadata
    ↑
 cre-lib                                    layout, pagination, XPointers, paint
    ↑
@@ -72,7 +72,7 @@ no per-format branch anywhere: the layout inliner, the painter, long-press and
 | MOBI / AZW | PalmDB record ranges | `ResourceIndex` | the records are already in the mapping; **borrowing** keeps the open pass from faulting every picture in |
 | KF8 / AZW3 | PalmDB record ranges | `ResourceIndex` | same container as MOBI |
 | FB2 | the `<binary>` map decoded from the XML | `ResourceIndex` (in-memory) | the base64 is already decoded into memory, so there is nothing to map and nothing to copy |
-| TXT / standalone HTML | a directory next to the document | `ResourceSource::files` | there is no container to implement: the "container" is a path, and `cre-book` reads it with the same key namespace |
+| TXT / Markdown / standalone HTML | a directory next to the document | `ResourceSource::files` | there is no container to implement: the "container" is a path, and `cre-book` reads it with the same key namespace |
 
 Two things deliberately stay per-format, and are not merged:
 

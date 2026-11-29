@@ -502,6 +502,64 @@ impl Document {
                 document.embedded_fonts = embedded_fonts;
                 Ok(document)
             }
+            DocumentFormat::Markdown => {
+                let book = MarkdownBook::open(path)?;
+                let metadata = DocumentMetadata {
+                    format,
+                    title: book.title.clone(),
+                    creator: None,
+                    language: None,
+                    series: None,
+                    description: None,
+                    keywords: None,
+                    identifiers: None,
+                    item_count: 1,
+                };
+                let html_options = MarkdownHtmlOptions::default();
+                let head = book.html_head(&html_options);
+                let (body, md_toc) = book.to_body_html_with_toc(&html_options);
+                let raw_toc = md_toc
+                    .into_iter()
+                    .map(|item| RawTocItem {
+                        title: item.title,
+                        href: item.href,
+                        depth: item.depth as usize,
+                    })
+                    .collect();
+                let mut sink = ChunkSink::new();
+                cre_book::chunk::stream_single_document_chunks(
+                    &head,
+                    &body,
+                    &ResourceSource::empty(),
+                    |chunk| sink.push(chunk),
+                )?;
+                Self::build_from_sources(
+                    sink.sources,
+                    sink.fixed_layouts,
+                    sink.content_images,
+                    "cre://book/",
+                    Arc::new(EmptyNet),
+                    ResourceSource::empty(),
+                    Arc::new(ImageRaster::with_fonts(
+                        options.width,
+                        options.height,
+                        font_datas,
+                        cre_book::memory::MemoryPolicy::detect().image_raster_cache_bytes(),
+                    )),
+                    None,
+                    false,
+                    metadata,
+                    raw_toc,
+                    String::new(),
+                    Vec::new(),
+                    options,
+                    font_datas,
+                    defer_layout,
+                    lazy,
+                    source_bytes,
+                    0,
+                )
+            }
             DocumentFormat::Txt => {
                 let book = TextBook::open(path)?;
                 let metadata = DocumentMetadata {

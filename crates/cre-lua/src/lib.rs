@@ -1107,6 +1107,7 @@ unsafe fn format_name(format: DocumentFormat) -> &'static str {
         DocumentFormat::Fb2 => "FB2",
         DocumentFormat::Txt => "TXT",
         DocumentFormat::Html => "HTML",
+        DocumentFormat::Markdown => "MD",
         // crengine reports every Palm Database book as "PDB"
         // (`getDocFormatName(doc_format_pdb)`), and KOReader compares against
         // that string when migrating XPointers.

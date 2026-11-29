@@ -1359,3 +1359,18 @@ fn font_change_relayouts_every_format() {
         );
     }
 }
+
+#[test]
+fn document_opens_markdown_with_toc_and_gfm() {
+    require_resources();
+    let path = fixture("sample.md");
+    assert!(path.exists(), "missing markdown fixture");
+    let mut doc = Document::open(&path).expect("open markdown");
+    assert_eq!(doc.metadata().format, DocumentFormat::Markdown);
+    assert_eq!(doc.metadata().title.as_deref(), Some("sample"));
+    assert!(doc.page_count() > 0);
+    assert!(!doc.toc().is_empty(), "headings should produce a TOC");
+    assert!(doc.toc()[0].title.contains("第一章"));
+    let page = doc.render_page(1).expect("render page");
+    assert!(has_ink(&page));
+}

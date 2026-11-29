@@ -32,6 +32,7 @@ use cre_book::{GeneratedResources, MapResources, ResourceSource, generated_resou
 use cre_epub::{EpubBook, HtmlOptions, PageMapItem as RawPageMapItem, TocItem as RawTocItem};
 use cre_fb2::{Fb2Book, Fb2HtmlOptions};
 use cre_kf8::{Kf8Book, Kf8HtmlOptions};
+use cre_markdown::{MarkdownBook, MarkdownHtmlOptions};
 use cre_mobi::{MobiBook, MobiHtmlOptions};
 use cre_paint::render_page as paint_page;
 use cre_paint::render_page_cached as paint_page_cached;
@@ -84,6 +85,8 @@ pub enum DocumentFormat {
     Fb2,
     Txt,
     Html,
+    /// Markdown (`.md`, `.markdown`), rendered through comrak to HTML.
+    Markdown,
     /// MOBI 6 (`.mobi`, `.prc`, and `.azw` files with a MOBI 6 payload).
     Mobi,
     /// KF8 (`.azw3`, and `.azw` files with a KF8 payload).
@@ -1500,6 +1503,7 @@ fn detect_format(path: &Path) -> DocumentFormat {
     {
         "fb2" => DocumentFormat::Fb2,
         "txt" => DocumentFormat::Txt,
+        "md" | "markdown" => DocumentFormat::Markdown,
         "html" | "htm" | "xhtml" | "xml" => DocumentFormat::Html,
         "mobi" | "prc" | "azw" | "pdb" => DocumentFormat::Mobi,
         "azw3" => DocumentFormat::Azw3,

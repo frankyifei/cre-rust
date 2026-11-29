@@ -31,6 +31,7 @@ cre-book = { path = "../cre-book" }
 cre-epub = { path = "../cre-epub" }
 cre-fb2 = { path = "../cre-fb2" }
 cre-kf8 = { path = "../cre-kf8" }
+cre-markdown = { path = "../cre-markdown" }
 cre-mathml = { path = "../cre-mathml" }
 cre-mobi = { path = "../cre-mobi" }
 cre-paint = { path = "../cre-paint" }
