@@ -1795,6 +1795,20 @@ impl StageTimer {
     }
 }
 
+/// Vertical extent of the full-height selection box for a line: the painted
+/// ink grown to at least the metric line height. Shared by pagination and
+/// `snapshot_page_boxes` so the break decision uses exactly the box the
+/// reader sees.
+fn selection_box_span(line: &LineBox) -> (f32, f32) {
+    let ink_top = line.ink_top.max(line.top);
+    let ink_bottom = line.ink_bottom.max(ink_top);
+    if ink_bottom > ink_top {
+        (ink_top, ink_bottom.max(ink_top + (line.bottom - line.top)))
+    } else {
+        (line.top, line.bottom)
+    }
+}
+
 /// Paginates a chunk: maps the line boxes and image boxes into the pure
 /// spans `pagination` works on.
 fn paginate(
@@ -1811,6 +1825,10 @@ fn paginate(
             top: line.top,
             visual_top: line.visual_top,
             bottom: line.bottom,
+            // Same full-height box snapshot_page_boxes uses for selections:
+            // painted ink grown to the metric line height. This keeps page
+            // breaks consistent with the boxes the reader sees.
+            full_box_bottom: selection_box_span(line).1,
             has_text: line.text_end > line.text_start,
         })
         .collect();
@@ -3989,41 +4007,16 @@ fn snapshot_page_boxes(
         if bottom <= top {
             continue;
         }
-        // Prose selections cover the line's painted glyphs: parley's quantized
-        // line box can sit several pixels away from the ink for fonts whose
-        // metrics differ from their outlines. MathML tokens keep their own
-        // glyph box so a formula's token selection does not span the formula.
-        // Keep the ink inside the line's (clipped) extent so a glyph on a
-        // neighbouring line never gets included, then fall back to the metric
-        // box if that leaves nothing.
-        let ink_top = if line.math {
-            line.box_top
+        // Prose selections use the same full-height box as pagination. MathML
+        // tokens keep their own glyph box so a formula's token selection does
+        // not span the formula. Clip the shared box to this page's window.
+        let (raw_top, raw_bottom) = if line.math {
+            (line.box_top, line.box_bottom)
         } else {
-            line.ink_top.max(top)
-        }
-        .max(lower)
-        .min(bottom);
-        let ink_bottom = if line.math {
-            line.box_bottom
-        } else {
-            line.ink_bottom.max(ink_top)
-        }
-        .min(bottom)
-        .min(upper);
-        // Grow the measured ink to at least the line box's height so a tight
-        // ink range never collapses a selection to a sliver (KOReader and the
-        // existing layout tests expect a full-height line box). The growth is
-        // centred on the ink, leaving its top aligned with the painted glyphs.
-        let (box_top, box_bottom) = if ink_bottom > ink_top {
-            let min_height = bottom - top;
-            let box_bottom = ink_bottom.max(ink_top + min_height);
-            (ink_top, box_bottom.min(upper))
-        } else {
-            (
-                line.box_top.max(top).max(lower),
-                line.box_bottom.min(bottom).min(upper),
-            )
+            selection_box_span(line)
         };
+        let box_top = raw_top.max(top).max(lower);
+        let box_bottom = raw_bottom.min(bottom).min(upper);
         let (box_top, box_bottom) = if box_bottom > box_top {
             (box_top, box_bottom)
         } else {

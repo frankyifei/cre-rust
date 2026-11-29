@@ -29,6 +29,11 @@ pub(crate) struct LineSpan {
     /// a decoration or a float; the page break keys off this.
     pub(crate) visual_top: f32,
     pub(crate) bottom: f32,
+    /// Bottom of the same full-height box the selection UI uses: the line's
+    /// painted ink extended to the metric line height. Pagination compares
+    /// this with the page bottom so a line's descender cannot be split off
+    /// onto the next page.
+    pub(crate) full_box_bottom: f32,
     pub(crate) has_text: bool,
 }
 
@@ -211,7 +216,7 @@ pub(crate) fn paginate(
 
         let current = starts.last().unwrap();
         let clip_bottom = current.top + page_height - margin_bottom;
-        if line.has_text && line.bottom > clip_bottom && line.top > current.clip_top {
+        if line.has_text && line.full_box_bottom > clip_bottom && line.top > current.clip_top {
             starts.push(page_start_for_line(line, margin_top));
         }
         if line.has_text {
@@ -277,6 +282,7 @@ mod tests {
                                     top,
                                     visual_top: top,
                                     bottom: top + height,
+                                    full_box_bottom: top + height,
                                     has_text: true,
                                 });
                                 top += height + gap;
@@ -350,6 +356,7 @@ mod tests {
             top,
             visual_top: top,
             bottom: top + height,
+            full_box_bottom: top + height,
             has_text: true,
         }
     }
