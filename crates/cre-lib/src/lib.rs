@@ -4002,21 +4002,20 @@ fn snapshot_page_boxes(
             continue;
         }
 
-        let top = line.top.max(lower);
-        let bottom = line.bottom.min(upper);
-        if bottom <= top {
-            continue;
-        }
         // Prose selections use the same full-height box as pagination. MathML
         // tokens keep their own glyph box so a formula's token selection does
-        // not span the formula. Clip the shared box to this page's window.
+        // not span the formula. Clip the shared box directly to the page
+        // window: truncating it to the metric line box first would drop the
+        // descenders that the box was widened to cover.
         let (raw_top, raw_bottom) = if line.math {
             (line.box_top, line.box_bottom)
         } else {
             selection_box_span(line)
         };
-        let box_top = raw_top.max(top).max(lower);
-        let box_bottom = raw_bottom.min(bottom).min(upper);
+        let box_top = raw_top.max(lower);
+        let box_bottom = raw_bottom.min(upper);
+        let top = line.top.max(lower);
+        let bottom = line.bottom.min(upper);
         let (box_top, box_bottom) = if box_bottom > box_top {
             (box_top, box_bottom)
         } else {
