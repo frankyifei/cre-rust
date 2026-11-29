@@ -7,5 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow = "1"
+# Only the CLI/syntax-highlighting feature bundle is disabled; all
+# reader-facing Markdown extensions are enabled in md_options().
 comrak = { version = "1", default-features = false }
 cre-book = { path = "../cre-book" }

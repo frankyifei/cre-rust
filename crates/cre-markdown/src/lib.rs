@@ -119,13 +119,36 @@ impl MarkdownBook {
 fn md_options() -> Options<'static> {
     let mut options = Options::default();
     let ext = &mut options.extension;
+    // GFM and extensions a reader is likely to meet in real Markdown files.
     ext.strikethrough = true;
     ext.table = true;
     ext.autolink = true;
     ext.tasklist = true;
     ext.footnotes = true;
     ext.cjk_friendly_emphasis = true;
+    ext.description_lists = true;
+    ext.multiline_block_quotes = true;
+    ext.alerts = true;
+    ext.math_dollars = true;
+    ext.math_dollars_block = true;
+    ext.math_latex = true;
+    ext.math_code = true;
+    ext.underline = true;
+    ext.subscript = true;
+    ext.superscript = true;
+    ext.spoiler = true;
+    ext.highlight = true;
+    ext.insert = true;
+    ext.wikilinks_title_after_pipe = true;
+    ext.wikilinks_title_before_pipe = false; // ambiguous with the "after" form
     ext.header_id_prefix = Some(String::new());
+    // Parse/render settings that suit reading rather than HTML publishing.
+    options.parse.smart = true;
+    options.parse.relaxed_tasklist_matching = true;
+    options.parse.tasklist_in_table = true;
+    options.parse.relaxed_autolinks = true;
+    options.render.tasklist_classes = true;
+    options.render.r#unsafe = true; // local books may embed raw HTML
     options
 }
 
@@ -150,16 +173,14 @@ mod tests {
     }
 
     #[test]
-    fn cjk_emphasis_and_raw_html_is_safe() {
+    fn cjk_emphasis_and_raw_html_are_preserved() {
         let book = MarkdownBook::from_bytes(
-            "**中文粗体**后续\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1))\n"
-                .as_bytes(),
+            "**中文粗体**后续\n\n<aside class=\"note\">raw HTML</aside>\n".as_bytes(),
             None,
         );
         let (html, _) = book.to_body_html_with_toc(&MarkdownHtmlOptions::default());
         assert!(html.contains("<strong>中文粗体</strong>后续"));
-        assert!(!html.contains("<script>"));
-        assert!(!html.contains("javascript:"));
+        assert!(html.contains("<aside class=\"note\">raw HTML</aside>"));
     }
 
     #[test]
@@ -179,5 +200,19 @@ mod tests {
         assert!(head.contains(cre_book::css::FONT_SIZE));
         assert!(head.contains(cre_book::css::PAGE_MARGIN));
         assert!(head.contains("<title>Book</title>"));
+    }
+    #[test]
+    fn renders_reader_extensions() {
+        let book = MarkdownBook::from_bytes(
+            "Term\n: Definition\n\n> [!note]\n> Take care.\n\n$x^2$ and ==marked==\n\n- [x] done\n"
+                .as_bytes(),
+            None,
+        );
+        let (html, _) = book.to_body_html_with_toc(&MarkdownHtmlOptions::default());
+        assert!(html.contains("<dl>"), "description lists");
+        assert!(html.contains("markdown-alert-note"), "GFM alerts");
+        assert!(html.contains("data-math-style=\"inline\""), "inline math");
+        assert!(html.contains("<mark>marked</mark>"), "highlight");
+        assert!(html.contains("task-list-item"), "task list classes");
     }
 }
