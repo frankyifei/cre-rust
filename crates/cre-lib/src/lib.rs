@@ -1829,6 +1829,7 @@ fn paginate(
             // painted ink grown to the metric line height. This keeps page
             // breaks consistent with the boxes the reader sees.
             full_box_bottom: selection_box_span(line).1,
+            ink_top: selection_box_span(line).0,
             has_text: line.text_end > line.text_start,
         })
         .collect();

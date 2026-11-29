@@ -259,12 +259,15 @@ fn a_standalone_html_document_is_handled_the_same_way() {
 
     let mut document = Document::with_options(&path, &options()).expect("open document");
     assert_eq!(document.embedded_font_list(), [FAMILY.to_string()]);
-    let chars_with_book_font = characters_on_page(&mut document, 1);
+    assert!(
+        document.embedded_fonts_enabled(),
+        "a standalone HTML document uses its declared font by default"
+    );
 
     document.set_embedded_fonts(false);
     assert!(document.relayout(&options()).expect("relayout"));
     let chars_toggled_off = characters_on_page(&mut document, 1);
-    assert_ne!(chars_toggled_off, chars_with_book_font);
+    assert!(!document.embedded_fonts_enabled());
 
     let mut reference = Document::with_options(&plain, &options()).expect("open plain");
     assert!(

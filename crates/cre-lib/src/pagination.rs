@@ -34,6 +34,9 @@ pub(crate) struct LineSpan {
     /// this with the page bottom so a line's descender cannot be split off
     /// onto the next page.
     pub(crate) full_box_bottom: f32,
+    /// Top of the shared selection box. A text page starts here so the
+    /// previous page is clipped below the last glyph's ink.
+    pub(crate) ink_top: f32,
     pub(crate) has_text: bool,
 }
 
@@ -106,6 +109,10 @@ pub(crate) fn paginate(
     // A chunk starts on a fresh page, so a break before its very first content
     // would only add an empty page.
     let mut page_has_content = false;
+    // Whether the last content item placed on the current page was an image
+    // block. A page ending in an image must keep its metric bottom: moving the
+    // next page's clip to a text ink top would cut the image's lower edge.
+    let mut page_ends_with_block = false;
 
     // Walk lines and image boxes together, in document order.
     let mut items: Vec<(f32, Option<usize>, Option<usize>)> =
@@ -176,6 +183,7 @@ pub(crate) fn paginate(
                 }
             }
             page_has_content = true;
+            page_ends_with_block = true;
             continue;
         }
         let Some(line_index) = line_slot else {
@@ -210,6 +218,7 @@ pub(crate) fn paginate(
                 // height check as well pushed a second start for the same line,
                 // which made an empty page and a duplicate start XPointer.
                 page_has_content = true;
+                page_ends_with_block = false;
                 continue;
             }
         }
@@ -217,10 +226,12 @@ pub(crate) fn paginate(
         let current = starts.last().unwrap();
         let clip_bottom = current.top + page_height - margin_bottom;
         if line.has_text && line.full_box_bottom > clip_bottom && line.top > current.clip_top {
-            starts.push(page_start_for_line(line, margin_top));
+            starts.push(page_start_for_line(line, margin_top, page_ends_with_block));
+            page_ends_with_block = false;
         }
         if line.has_text {
             page_has_content = true;
+            page_ends_with_block = false;
         }
     }
     starts
@@ -236,8 +247,15 @@ fn page_start_for_break(line: &LineSpan, at: Option<f32>, margin_top: f32) -> Pa
     }
 }
 
-fn page_start_for_line(line: &LineSpan, margin_top: f32) -> PageStart {
-    let clip_top = line.visual_top;
+fn page_start_for_line(line: &LineSpan, margin_top: f32, previous_is_block: bool) -> PageStart {
+    // Text lines start at their ink top so a page above is not clipped through
+    // a descender. Image-only and empty lines keep the metric top: moving
+    // their clip would cut a full-page image that pagination kept whole.
+    let clip_top = if line.has_text && !previous_is_block {
+        line.ink_top.max(line.visual_top)
+    } else {
+        line.visual_top
+    };
     let top = (clip_top - margin_top).max(0.0);
     PageStart { top, clip_top }
 }
@@ -283,6 +301,7 @@ mod tests {
                                     visual_top: top,
                                     bottom: top + height,
                                     full_box_bottom: top + height,
+                                    ink_top: top,
                                     has_text: true,
                                 });
                                 top += height + gap;
@@ -357,6 +376,7 @@ mod tests {
             visual_top: top,
             bottom: top + height,
             full_box_bottom: top + height,
+            ink_top: top,
             has_text: true,
         }
     }
