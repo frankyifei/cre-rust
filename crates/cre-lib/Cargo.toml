@@ -16,6 +16,7 @@ base64 = "0.23"
 anyhow = "1"
 anyrender = "0.15"
 parley = { version = "0.13", default-features = false, features = ["complex-scripts"] }
+ttf-parser = "0.25"
 blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = [
     "floats",
     "complex-scripts",

@@ -318,6 +318,13 @@ pub(crate) struct LineBox {
     pub(crate) top: f32,
     pub(crate) visual_top: f32,
     pub(crate) bottom: f32,
+    /// Top of the line's actual glyph ink, in document coordinates. Parley's
+    /// quantized line box can sit several pixels above the painted glyphs for
+    /// fonts whose metrics differ from their outlines. Selection boxes use
+    /// this instead of `top` so they line up with what the reader sees.
+    pub(crate) ink_top: f32,
+    /// Bottom of the line's actual glyph ink, in document coordinates.
+    pub(crate) ink_bottom: f32,
     /// Vertical extent of the element's own box when it is smaller than the
     /// line. A MathML token is an inline-block glyph inside the formula's line,
     /// so its selection box is the glyph, not the whole formula.
@@ -1623,6 +1630,43 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
             let bottom = node
                 .absolute_position(inset.left, origin_y + metrics.block_max_coord)
                 .y;
+            // Parley's line box is quantized from font metrics, while the
+            // painter draws at the glyphs' real positions. For some fonts the
+            // difference is several pixels, which made selection boxes sit
+            // above the visible text and page breaks cut glyphs. Measure the
+            // real ink range from the same positioned glyphs the painter uses.
+            let mut ink_top = f32::INFINITY;
+            let mut ink_bottom = f32::NEG_INFINITY;
+            for item in line.items() {
+                let parley::layout::PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                let run_style = run.run();
+                let font = run_style.font();
+                let Ok(face) = ttf_parser::Face::parse(font.data.as_ref(), font.index) else {
+                    continue;
+                };
+                let scale = run_style.font_size() / f32::from(face.units_per_em());
+                for glyph in run.positioned_glyphs() {
+                    let Some(bounds) =
+                        face.glyph_bounding_box(ttf_parser::GlyphId(glyph.id as u16))
+                    else {
+                        continue;
+                    };
+                    // parley_engine stores glyph.y relative to the baseline
+                    // (its positioned_glyphs adds run.baseline), while
+                    // cre-paint places the outline there too. The outline's
+                    // y-down displacement is -font-space y, so a CFF/TrueType
+                    // bound above the baseline becomes a negative y-offset.
+                    let baseline = node.absolute_position(inset.left, origin_y + glyph.y).y;
+                    ink_top = ink_top.min(baseline - f32::from(bounds.y_max) * scale);
+                    ink_bottom = ink_bottom.max(baseline - f32::from(bounds.y_min) * scale);
+                }
+            }
+            if !ink_top.is_finite() {
+                ink_top = top;
+                ink_bottom = bottom;
+            }
             let left = node
                 .absolute_position(inset.left + line_x, origin_y + metrics.block_min_coord)
                 .x;
@@ -1696,6 +1740,8 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
                 top,
                 visual_top,
                 bottom,
+                ink_top,
+                ink_bottom,
                 box_top,
                 box_bottom,
                 math,
@@ -3943,9 +3989,41 @@ fn snapshot_page_boxes(
         if bottom <= top {
             continue;
         }
-        // Prose selections cover the line; a formula token only its glyph.
-        let box_top = line.box_top.max(top).max(lower);
-        let box_bottom = line.box_bottom.min(bottom).min(upper);
+        // Prose selections cover the line's painted glyphs: parley's quantized
+        // line box can sit several pixels away from the ink for fonts whose
+        // metrics differ from their outlines. MathML tokens keep their own
+        // glyph box so a formula's token selection does not span the formula.
+        // Keep the ink inside the line's (clipped) extent so a glyph on a
+        // neighbouring line never gets included, then fall back to the metric
+        // box if that leaves nothing.
+        let ink_top = if line.math {
+            line.box_top
+        } else {
+            line.ink_top.max(top)
+        }
+        .max(lower)
+        .min(bottom);
+        let ink_bottom = if line.math {
+            line.box_bottom
+        } else {
+            line.ink_bottom.max(ink_top)
+        }
+        .min(bottom)
+        .min(upper);
+        // Grow the measured ink to at least the line box's height so a tight
+        // ink range never collapses a selection to a sliver (KOReader and the
+        // existing layout tests expect a full-height line box). The growth is
+        // centred on the ink, leaving its top aligned with the painted glyphs.
+        let (box_top, box_bottom) = if ink_bottom > ink_top {
+            let min_height = bottom - top;
+            let box_bottom = ink_bottom.max(ink_top + min_height);
+            (ink_top, box_bottom.min(upper))
+        } else {
+            (
+                line.box_top.max(top).max(lower),
+                line.box_bottom.min(bottom).min(upper),
+            )
+        };
         let (box_top, box_bottom) = if box_bottom > box_top {
             (box_top, box_bottom)
         } else {

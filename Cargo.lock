@@ -493,6 +493,7 @@ dependencies = [
  "read-fonts",
  "regex",
  "resvg",
+ "ttf-parser",
  "url",
  "zip",
 ]
