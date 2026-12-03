@@ -160,185 +160,363 @@ impl StartDraft {
     }
 }
 
-pub(crate) fn paginate(
-    lines: &[LineSpan],
-    blocks: &[BlockSpan],
-    forced_breaks: &[f32],
-    geometry: PageGeometry,
-) -> Vec<PageWindow> {
-    let PageGeometry {
-        page_height,
-        margin_top,
-        margin_bottom,
-    } = geometry;
+/// One item of the merged walk: a line or an image box, in document order.
+enum Next {
+    Line(usize),
+    Block(usize),
+}
 
-    // The first page starts at the top margin, but never below the first
-    // line: documents whose content begins above the configured top margin
-    // (e.g. a bare HTML file without the generator's body padding) must not
-    // lose their opening line.
-    let first_top = lines
-        .first()
-        .map(|line| line.visual_top)
-        .into_iter()
-        .chain(blocks.first().map(|block| block.top))
-        .fold(f32::INFINITY, f32::min);
-    let first_clip_top = if first_top.is_finite() {
-        first_top.min(margin_top)
-    } else {
-        margin_top
-    };
-    let page_content_height = (page_height - margin_top - margin_bottom).max(1.0);
-    let mut drafts = vec![StartDraft {
-        origin: 0.0,
-        own_top: first_clip_top,
-        paint_top: first_clip_top,
-    }];
-    let mut forced_index = 0usize;
-    let mut pending_break = false;
-    // Where the pending forced break starts the page. It is the element's own
-    // top, not the first line's: a section that opens with a top margin (a
-    // chapter title pushed 40% down, say) keeps that margin on the new page
-    // instead of having it trimmed away.
-    let mut pending_break_at: Option<f32> = None;
-    // Visible content on the current page: a line with text or an image box.
-    // A chunk starts on a fresh page, so a break before its very first content
-    // would only add an empty page.
-    let mut page_has_content = false;
-    // Whether the last content item placed on the current page was an image
-    // block. A page ending in an image must keep its metric bottom: moving the
-    // next page's clip to a text ink top would cut the image's lower edge.
-    let mut page_ends_with_block = false;
+/// Merges the two already-sorted item lists without building a third.
+///
+/// Lines arrive in document order (`sort_top`); `visual_top` matches it except
+/// for MathML tokens, which are ordered by their formula's line. When that
+/// leaves a line out of visual order - only possible inside a formula - an
+/// index list sorted by `visual_top` is built instead.
+struct Merger<'a> {
+    lines: &'a [LineSpan],
+    line_order: Option<Vec<u32>>,
+    line_index: usize,
+    blocks: &'a [BlockSpan],
+    block_order: Option<Vec<u32>>,
+    block_index: usize,
+}
 
-    // Walk lines and image boxes together, in document order.
-    let mut items: Vec<(f32, Option<usize>, Option<usize>)> =
-        Vec::with_capacity(lines.len() + blocks.len());
-    for (index, line) in lines.iter().enumerate() {
-        items.push((line.visual_top, Some(index), None));
-    }
-    for (index, block) in blocks.iter().enumerate() {
-        items.push((block.top, None, Some(index)));
-    }
-    items.sort_by(|left, right| left.0.total_cmp(&right.0));
-
-    for (_, line_slot, block_slot) in items {
-        if let Some(block_index) = block_slot {
-            let block = &blocks[block_index];
-            // A spine item can start with an image instead of text (image-only
-            // chapters, pre-paginated manga pages). Consume forced breaks
-            // before deciding whether the image fits.
-            while forced_index < forced_breaks.len()
-                && forced_breaks[forced_index] <= block.top + PAGE_EPS
-            {
-                if forced_breaks[forced_index] > drafts.last().unwrap().own_top + PAGE_EPS
-                    && block.top > drafts.last().unwrap().own_top + PAGE_EPS
-                    && page_has_content
-                {
-                    let clip_top = forced_breaks[forced_index].min(block.top);
-                    drafts.push(draft_at(clip_top, margin_top));
-                    page_has_content = false;
-                }
-                forced_index += 1;
-            }
-            let current_own_top = drafts.last().unwrap().own_top;
-            if pending_break && page_has_content && block.top > current_own_top + PAGE_EPS {
-                drafts.push(draft_at(block.top, margin_top));
-            }
-            pending_break = false;
-            let current_own_top = drafts.last().unwrap().own_top;
-            let clip_bottom = drafts.last().unwrap().origin + page_height - margin_bottom;
-            let height = block.bottom - block.top;
-            // Keep an image whole: start a new page when it does not fit in
-            // the space left, unless it is taller than a page even on its own
-            // (then it has to be clipped, which the CSS max-height prevents).
-            if block.bottom > clip_bottom
-                && block.top > current_own_top
-                && height <= page_content_height
-            {
-                if page_has_content {
-                    drafts.push(draft_at(block.top, margin_top));
-                } else {
-                    // Only blank space (a leading margin or padding) is above
-                    // the picture, so moving it down would leave an empty page:
-                    // start this page at the picture instead, which is what a
-                    // browser does when a page begins with a full-page image.
-                    let draft = drafts.last_mut().unwrap();
-                    draft.paint_top = block.top;
-                    draft.own_top = block.top;
-                    draft.origin = (block.top - margin_top).max(0.0);
-                }
-            }
-            page_has_content = true;
-            page_ends_with_block = true;
-            continue;
+impl<'a> Merger<'a> {
+    fn new(lines: &'a [LineSpan], blocks: &'a [BlockSpan]) -> Self {
+        // The callers hand over sorted lists (lines in document order, boxes
+        // by top). A list that came in unsorted still merges correctly; it
+        // only costs an index vector, which the old sort of a combined item
+        // list cost on every call.
+        let line_order = sorted_order(lines, |line| line.visual_top);
+        let block_order = sorted_order(blocks, |block| block.top);
+        Self {
+            lines,
+            line_order,
+            line_index: 0,
+            blocks,
+            block_order,
+            block_index: 0,
         }
-        let Some(line_index) = line_slot else {
-            continue;
+    }
+
+    fn order_of(order: &Option<Vec<u32>>, index: usize) -> usize {
+        match order {
+            Some(order) => order[index] as usize,
+            None => index,
+        }
+    }
+
+    fn peek_line(&self) -> Option<f32> {
+        if self.line_index >= self.lines.len() {
+            return None;
+        }
+        let index = Self::order_of(&self.line_order, self.line_index);
+        Some(self.lines[index].visual_top)
+    }
+
+    fn peek_block(&self) -> Option<f32> {
+        if self.block_index >= self.blocks.len() {
+            return None;
+        }
+        let index = Self::order_of(&self.block_order, self.block_index);
+        Some(self.blocks[index].top)
+    }
+
+    fn next(&mut self) -> Option<Next> {
+        // The old stable sort put lines before blocks at equal keys; `<=`
+        // keeps that order.
+        let take_line = match (self.peek_line(), self.peek_block()) {
+            (Some(visual_top), Some(block_top)) => visual_top <= block_top,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => return None,
         };
-        let line = &lines[line_index];
-        let current = drafts.last().unwrap();
-        while forced_index < forced_breaks.len()
-            && forced_breaks[forced_index] <= line.visual_top + PAGE_EPS
-        {
-            if forced_breaks[forced_index] > current.own_top + PAGE_EPS
-                && line.top > current.own_top + PAGE_EPS
-            {
-                pending_break = true;
-                pending_break_at = Some(forced_breaks[forced_index]);
+        if take_line {
+            let index = Self::order_of(&self.line_order, self.line_index);
+            self.line_index += 1;
+            Some(Next::Line(index))
+        } else {
+            let index = Self::order_of(&self.block_order, self.block_index);
+            self.block_index += 1;
+            Some(Next::Block(index))
+        }
+    }
+}
+
+/// `None` when `items` is already sorted by `key`, else the stable order of
+/// its indices.
+fn sorted_order<T>(items: &[T], key: impl Fn(&T) -> f32) -> Option<Vec<u32>> {
+    if items.windows(2).all(|pair| key(&pair[0]) <= key(&pair[1])) {
+        return None;
+    }
+    let mut order: Vec<u32> = (0..items.len() as u32).collect();
+    order.sort_by(|&a, &b| key(&items[a as usize]).total_cmp(&key(&items[b as usize])));
+    Some(order)
+}
+
+/// The kind of start that opens a page. `draft_for` is the single place that
+/// turns a start rule into an origin/own/paint triple.
+enum StartKind<'a> {
+    /// The chunk's first page.
+    First { first_top: f32 },
+    /// A forced break consumed at a text line, opening at the break's own
+    /// position when it is above the line (so a leading margin stays visible).
+    Forced { at: Option<f32>, line: &'a LineSpan },
+    /// A text line that does not fit starts a new page.
+    LineOverflow {
+        line: &'a LineSpan,
+        previous_is_block: bool,
+    },
+    /// An image box that does not fit starts a new page.
+    BlockOverflow { block: &'a BlockSpan },
+    /// A forced break consumed at an image box: the page opens at the earlier
+    /// of the break and the image.
+    BlockForced { at: f32, block: &'a BlockSpan },
+    /// The page so far holds only blank space above a picture; re-anchor it at
+    /// the picture instead of adding an empty page.
+    Reanchor { block: &'a BlockSpan },
+}
+
+fn draft_for(kind: StartKind, margin_top: f32) -> StartDraft {
+    match kind {
+        StartKind::First { first_top } => {
+            // The first page starts at the top margin, but never below the
+            // first line: documents whose content begins above the configured
+            // top margin (e.g. a bare HTML file without the generator's body
+            // padding) must not lose their opening line.
+            let clip_top = if first_top.is_finite() {
+                first_top.min(margin_top)
+            } else {
+                margin_top
+            };
+            StartDraft {
+                origin: 0.0,
+                own_top: clip_top,
+                paint_top: clip_top,
             }
-            forced_index += 1;
+        }
+        StartKind::Forced { at, line } => {
+            let clip_top = at.unwrap_or(line.visual_top).min(line.visual_top);
+            draft_at(clip_top, margin_top)
+        }
+        StartKind::LineOverflow {
+            line,
+            previous_is_block,
+        } => page_start_for_line(line, margin_top, previous_is_block),
+        StartKind::BlockOverflow { block } => draft_at(block.top, margin_top),
+        StartKind::BlockForced { at, block } => draft_at(at.min(block.top), margin_top),
+        StartKind::Reanchor { block } => StartDraft {
+            origin: (block.top - margin_top).max(0.0),
+            own_top: block.top,
+            paint_top: block.top,
+        },
+    }
+}
+
+/// The walk that turns items into page starts.
+///
+/// The implicit state the rules need (page content, whether the page ends
+/// with an image, and the forced break waiting for the first text line) lives
+/// here instead of in raw locals, and every page start goes through `push`,
+/// the only caller of `draft_for`.
+struct Paginator<'a> {
+    geometry: PageGeometry,
+    page_content_height: f32,
+    forced_breaks: &'a [f32],
+    drafts: Vec<StartDraft>,
+    forced_index: usize,
+    /// A forced break seen before an empty line is deferred to the first line
+    /// that carries text.
+    pending_break: bool,
+    pending_break_at: Option<f32>,
+    /// Visible content on the current page: a line with text or an image box.
+    /// A chunk starts on a fresh page, so a break before its very first
+    /// content would only add an empty page.
+    page_has_content: bool,
+    /// The page's last content item was an image box, so the next page's clip
+    /// stays at a metric top instead of a text ink top.
+    page_ends_with_block: bool,
+}
+
+impl<'a> Paginator<'a> {
+    fn new(geometry: PageGeometry, forced_breaks: &'a [f32], first_top: f32) -> Self {
+        let page_content_height =
+            (geometry.page_height - geometry.margin_top - geometry.margin_bottom).max(1.0);
+        Self {
+            geometry,
+            page_content_height,
+            forced_breaks,
+            drafts: vec![draft_for(
+                StartKind::First { first_top },
+                geometry.margin_top,
+            )],
+            forced_index: 0,
+            pending_break: false,
+            pending_break_at: None,
+            page_has_content: false,
+            page_ends_with_block: false,
+        }
+    }
+
+    fn push(&mut self, kind: StartKind<'_>) {
+        let draft = draft_for(kind, self.geometry.margin_top);
+        self.drafts.push(draft);
+    }
+
+    /// The page bottom the overflow rules compare against: the current page's
+    /// own height, not the next page's window.
+    fn current_clip_bottom(&self) -> f32 {
+        let last = self.drafts.last().expect("a page is always open");
+        last.origin + self.geometry.page_height - self.geometry.margin_bottom
+    }
+
+    fn current_own_top(&self) -> f32 {
+        self.drafts.last().expect("a page is always open").own_top
+    }
+
+    fn on_block(&mut self, block: &BlockSpan) {
+        // A spine item can start with an image instead of text (image-only
+        // chapters, pre-paginated manga pages). Consume forced breaks before
+        // deciding whether the image fits.
+        while self.forced_index < self.forced_breaks.len()
+            && self.forced_breaks[self.forced_index] <= block.top + PAGE_EPS
+        {
+            let forced = self.forced_breaks[self.forced_index];
+            if forced > self.current_own_top() + PAGE_EPS
+                && block.top > self.current_own_top() + PAGE_EPS
+                && self.page_has_content
+            {
+                self.push(StartKind::BlockForced { at: forced, block });
+                self.page_has_content = false;
+            }
+            self.forced_index += 1;
+        }
+        let current_own_top = self.current_own_top();
+        if self.pending_break && self.page_has_content && block.top > current_own_top + PAGE_EPS {
+            self.push(StartKind::BlockOverflow { block });
+        }
+        self.pending_break = false;
+        let current_own_top = self.current_own_top();
+        let clip_bottom = self.current_clip_bottom();
+        let height = block.bottom - block.top;
+        // Keep an image whole: start a new page when it does not fit in the
+        // space left, unless it is taller than a page even on its own (then it
+        // has to be clipped, which the CSS max-height prevents).
+        if block.bottom > clip_bottom
+            && block.top > current_own_top
+            && height <= self.page_content_height
+        {
+            if self.page_has_content {
+                self.push(StartKind::BlockOverflow { block });
+            } else {
+                // Only blank space (a leading margin or padding) is above the
+                // picture, so moving it down would leave an empty page: start
+                // this page at the picture instead, which is what a browser
+                // does when a page begins with a full-page image.
+                let draft = draft_for(StartKind::Reanchor { block }, self.geometry.margin_top);
+                *self.drafts.last_mut().expect("a page is always open") = draft;
+            }
+        }
+        self.page_has_content = true;
+        self.page_ends_with_block = true;
+    }
+
+    fn on_line(&mut self, line: &LineSpan) {
+        let current = self.current_own_top();
+        while self.forced_index < self.forced_breaks.len()
+            && self.forced_breaks[self.forced_index] <= line.visual_top + PAGE_EPS
+        {
+            let forced = self.forced_breaks[self.forced_index];
+            if forced > current + PAGE_EPS && line.top > current + PAGE_EPS {
+                self.pending_break = true;
+                self.pending_break_at = Some(forced);
+            }
+            self.forced_index += 1;
         }
 
         // A page that only holds an empty line box is a blank page between two
         // chapters, and it cannot produce an XPointer. Wait for the first line
         // that carries text instead.
-        if pending_break && line.has_text {
-            pending_break = false;
-            if page_has_content {
-                drafts.push(page_start_for_break(
-                    line,
-                    pending_break_at.take(),
-                    margin_top,
-                ));
+        if self.pending_break && line.has_text {
+            self.pending_break = false;
+            if self.page_has_content {
+                let at = self.pending_break_at.take();
+                self.push(StartKind::Forced { at, line });
                 // The break already starts a page at this line; running the
-                // height check as well pushed a second start for the same line,
-                // which made an empty page and a duplicate start XPointer.
-                page_has_content = true;
-                page_ends_with_block = false;
-                continue;
+                // height check as well pushed a second start for the same
+                // line, which made an empty page and a duplicate start
+                // XPointer.
+                self.page_has_content = true;
+                self.page_ends_with_block = false;
+                return;
             }
         }
 
-        let current = drafts.last().unwrap();
-        let clip_bottom = current.origin + page_height - margin_bottom;
+        let current = self.current_own_top();
+        let clip_bottom = self.current_clip_bottom();
         // A decorated line's visual top can sit above its metric top, so
         // `line.top` alone is not enough to tell whether a new page would
         // begin later than this one; a start at the same position would leave
         // an empty page (and a duplicate start XPointer).
         if line.has_text
             && line.full_box_bottom > clip_bottom
-            && line.visual_top > current.own_top + PAGE_EPS
+            && line.visual_top > current + PAGE_EPS
         {
-            drafts.push(page_start_for_line(line, margin_top, page_ends_with_block));
-            page_ends_with_block = false;
+            let previous_is_block = self.page_ends_with_block;
+            self.push(StartKind::LineOverflow {
+                line,
+                previous_is_block,
+            });
+            self.page_ends_with_block = false;
         }
         if line.has_text {
-            page_has_content = true;
-            page_ends_with_block = false;
+            self.page_has_content = true;
+            self.page_ends_with_block = false;
         }
     }
 
-    // Fill in the ends: a page's windows end where the next page's begin; the
-    // last page ends at its own bottom.
-    let mut windows = Vec::with_capacity(drafts.len());
-    for (index, draft) in drafts.iter().enumerate() {
-        let page_bottom = draft.origin + page_height - margin_bottom;
-        let (own_bottom, paint_bottom) = match drafts.get(index + 1) {
-            Some(next) => (next.own_top, next.paint_top),
-            None => (page_bottom, page_bottom),
-        };
-        windows.push(draft.window(own_bottom, paint_bottom));
+    fn finish(self) -> Vec<PageWindow> {
+        let PageGeometry {
+            page_height,
+            margin_bottom,
+            ..
+        } = self.geometry;
+        // Fill in the ends: a page's windows end where the next page's begin;
+        // the last page ends at its own bottom.
+        let mut windows = Vec::with_capacity(self.drafts.len());
+        for (index, draft) in self.drafts.iter().enumerate() {
+            let page_bottom = draft.origin + page_height - margin_bottom;
+            let (own_bottom, paint_bottom) = match self.drafts.get(index + 1) {
+                Some(next) => (next.own_top, next.paint_top),
+                None => (page_bottom, page_bottom),
+            };
+            windows.push(draft.window(own_bottom, paint_bottom));
+        }
+        windows
     }
-    windows
+}
+
+pub(crate) fn paginate(
+    lines: &[LineSpan],
+    blocks: &[BlockSpan],
+    forced_breaks: &[f32],
+    geometry: PageGeometry,
+) -> Vec<PageWindow> {
+    let first_top = lines
+        .first()
+        .map(|line| line.visual_top)
+        .into_iter()
+        .chain(blocks.iter().map(|block| block.top))
+        .fold(f32::INFINITY, f32::min);
+    let mut paginator = Paginator::new(geometry, forced_breaks, first_top);
+    let mut merger = Merger::new(lines, blocks);
+    while let Some(next) = merger.next() {
+        match next {
+            Next::Line(index) => paginator.on_line(&lines[index]),
+            Next::Block(index) => paginator.on_block(&blocks[index]),
+        }
+    }
+    paginator.finish()
 }
 
 /// A page start at a clip top that is also its own top (forced breaks, image
@@ -349,13 +527,6 @@ fn draft_at(clip_top: f32, margin_top: f32) -> StartDraft {
         own_top: clip_top,
         paint_top: clip_top,
     }
-}
-
-/// Page start for a forced break: the break's own position when it is above
-/// the line (so a leading margin stays visible), never below the line.
-fn page_start_for_break(line: &LineSpan, at: Option<f32>, margin_top: f32) -> StartDraft {
-    let clip_top = at.unwrap_or(line.visual_top).min(line.visual_top);
-    draft_at(clip_top, margin_top)
 }
 
 fn page_start_for_line(line: &LineSpan, margin_top: f32, previous_is_block: bool) -> StartDraft {

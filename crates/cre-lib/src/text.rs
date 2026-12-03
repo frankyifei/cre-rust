@@ -39,18 +39,22 @@ impl Document {
                 position.x >= text_box.x
                     && position.x <= text_box.x + text_box.width
                     && position.y >= text_box.y
-                    && position.y <= text_box.y + text_box.height
+                    && position.y < text_box.y + text_box.height
             })
             .map(|text_box| text_box.text))
     }
 
     pub fn hit_test(&self, position: PagePosition) -> Result<Option<HitResult>> {
         let page_lines = self.page_text_boxes_with_lines(position.page)?;
+        // Rows are half-open in y: line boxes meet exactly (one line's bottom
+        // is the next line's top), so a point on the shared edge belongs to
+        // the line below it. Including the bottom edge made the box above
+        // answer for taps that belong to the next line.
         let Some((line_index, rect)) = page_lines.into_iter().find(|(_, text_box)| {
             position.x >= text_box.x
                 && position.x <= text_box.x + text_box.width
                 && position.y >= text_box.y
-                && position.y <= text_box.y + text_box.height
+                && position.y < text_box.y + text_box.height
         }) else {
             return Ok(None);
         };
