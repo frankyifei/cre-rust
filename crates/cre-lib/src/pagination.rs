@@ -352,18 +352,20 @@ fn page_start_for_break(line: &LineSpan, at: Option<f32>, margin_top: f32) -> St
 }
 
 fn page_start_for_line(line: &LineSpan, margin_top: f32, previous_is_block: bool) -> StartDraft {
-    // Text pages are painted and clipped from their first line's ink top, so
-    // the page above is not clipped through a descender. Image-only and empty
-    // lines keep the metric top: moving their clip would cut a full-page image
-    // that pagination kept whole. The line still belongs to the page from its
-    // metric top (`own_top`), which is what keeps it selectable.
+    // A page that starts at a text line is aligned by the line's *metric* top,
+    // not by its ink: the ink gap depends on the glyphs of that one line
+    // (capitals, ascenders, CJK), so anchoring the origin to it made the page
+    // capacity and the first-line baseline move from page to page (7px across
+    // jk.epub). The paint window still starts at the ink top on a text page,
+    // so the page above is not clipped through a descender; image-only and
+    // empty lines keep the metric top for their paint window too.
     let paint_top = if line.has_text && !previous_is_block {
         line.ink_top.max(line.visual_top)
     } else {
         line.visual_top
     };
     StartDraft {
-        origin: (paint_top - margin_top).max(0.0),
+        origin: (line.visual_top - margin_top).max(0.0),
         own_top: line.visual_top,
         paint_top,
     }

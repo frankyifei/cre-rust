@@ -377,7 +377,7 @@ fn golden_page_counts() {
         return;
     }
     // (font size, page count at 600x800)
-    for (font_size, expected) in [(14.0f32, 232usize), (22.0, 519)] {
+    for (font_size, expected) in [(14.0f32, 234usize), (22.0, 519)] {
         let doc = Document::with_options_exact(&path, &options(font_size)).unwrap();
         eprintln!(
             "{} at font {font_size}: {} pages",
@@ -390,5 +390,69 @@ fn golden_page_counts() {
             "page count changed at font {font_size} ({})",
             path.display()
         );
+    }
+}
+
+#[test]
+fn t4_first_line_local_y_spread() {
+    let Some(paths) = std::env::var_os("CRE_T4_EPUB") else {
+        return;
+    };
+    if !font_available() {
+        return;
+    }
+    for path in std::env::split_paths(&paths) {
+        if !path.exists() {
+            continue;
+        }
+        let doc = Document::with_options_exact(&path, &options(22.0)).unwrap();
+        let mut values: Vec<(usize, f32)> = Vec::new();
+        for page in 2..=doc.page_count().min(50) {
+            let meta = doc.page_table.pages()[page - 1];
+            let window = meta.window;
+            let mut value = None;
+            doc.with_active_chunk(meta.chunk, |active| {
+                let first = active
+                    .lines
+                    .iter()
+                    .filter(|line| line.text_end > line.text_start && window.owns_top(line.top))
+                    .min_by(|a, b| a.top.total_cmp(&b.top));
+                if let Some(line) = first
+                    && (line.visual_top - window.own_top).abs() < 0.5
+                {
+                    value = Some(line.top - window.origin);
+                }
+                Ok(())
+            })
+            .unwrap();
+            if let Some(value) = value {
+                values.push((page, value));
+            }
+        }
+        if let Some((min, max)) =
+            values
+                .iter()
+                .map(|(_, value)| *value)
+                .fold(None, |acc: Option<(f32, f32)>, v| {
+                    Some(match acc {
+                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
+                        None => (v, v),
+                    })
+                })
+        {
+            eprintln!(
+                "T4 {}: {} ordinary pages 2..50, local metric top {min:.3}..{max:.3} spread {:.3}",
+                path.display(),
+                values.len(),
+                max - min
+            );
+            assert!(
+                max - min <= 0.5,
+                "{}: the first line's baseline moves by {:.3}px between pages; \
+             the page origin must not depend on the line's glyphs",
+                path.display(),
+                max - min
+            );
+        }
     }
 }
