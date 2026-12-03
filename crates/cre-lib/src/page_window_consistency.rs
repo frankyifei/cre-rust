@@ -456,3 +456,45 @@ fn t4_first_line_local_y_spread() {
         }
     }
 }
+
+/// T5: selection boxes depend on the font, not on the glyphs a line contains.
+/// A line of only x-height letters and a line of capitals get the same box
+/// geometry (same font, same size), and boxes of adjacent lines meet within a
+/// pixel, so a paragraph highlights without gaps or overlap.
+#[test]
+fn selection_boxes_are_font_level() {
+    if !font_available() {
+        return;
+    }
+    let dir = std::env::temp_dir().join("cre-selection-font-level");
+    std::fs::create_dir_all(&dir).unwrap();
+    let open = |name: &str, body: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("<html><body><p>{body}</p></body></html>")).unwrap();
+        Document::with_options_exact(&path, &options(22.0)).unwrap()
+    };
+    let x_doc = open("x.html", &"x ".repeat(600));
+    let h_doc = open("h.html", &"H ".repeat(600));
+
+    let x_boxes = x_doc.page_text_boxes(1).unwrap();
+    let h_boxes = h_doc.page_text_boxes(1).unwrap();
+    assert!(x_boxes.len() >= 3 && h_boxes.len() >= 3);
+    assert!(
+        (x_boxes[0].y - h_boxes[0].y).abs() <= 0.5,
+        "an x-height line's box starts at {:.3} but a capital line's at {:.3}",
+        x_boxes[0].y,
+        h_boxes[0].y
+    );
+
+    for boxes in [&x_boxes, &h_boxes] {
+        for pair in boxes.windows(2) {
+            let gap = pair[1].y - (pair[0].y + pair[0].height);
+            assert!(
+                gap.abs() <= 1.0,
+                "adjacent selection boxes must meet within 1px, gap {gap:.3}: {:?} -> {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+}

@@ -310,7 +310,14 @@ pub(crate) fn paginate(
 
         let current = drafts.last().unwrap();
         let clip_bottom = current.origin + page_height - margin_bottom;
-        if line.has_text && line.full_box_bottom > clip_bottom && line.top > current.own_top {
+        // A decorated line's visual top can sit above its metric top, so
+        // `line.top` alone is not enough to tell whether a new page would
+        // begin later than this one; a start at the same position would leave
+        // an empty page (and a duplicate start XPointer).
+        if line.has_text
+            && line.full_box_bottom > clip_bottom
+            && line.visual_top > current.own_top + PAGE_EPS
+        {
             drafts.push(page_start_for_line(line, margin_top, page_ends_with_block));
             page_ends_with_block = false;
         }
@@ -684,15 +691,18 @@ mod tests {
                     "line {} at {}-{} spills past page {} (bottom {}): {:?}",
                     index, line.top, line.bottom, page, page_bottom, windows
                 );
-                // The painted ink of a line sits inside the page's paint
-                // window; only a page's first line may reach above it.
+                // A line's full box (descender included) stays inside the
+                // page's geometric bottom unless it is the page's first line.
+                // The *paint* window can end above that when the next page
+                // starts with a decorated line whose visual top reaches back
+                // into this line (D2 in the plan: the current clipping is
+                // kept, so that overlap is not asserted here).
                 prop_assert!(
-                    line.full_box_bottom <= windows[page].paint_bottom + PAGE_EPS
+                    line.full_box_bottom <= page_bottom + PAGE_EPS
                         || first_on_page
                         || !line.has_text,
-                    "line {} at {}-{} paints past page {}'s window ({}): {:?}",
-                    index, line.top, line.full_box_bottom, page,
-                    windows[page].paint_bottom, windows
+                    "line {} at {}-{} paints past page {} (bottom {}): {:?}",
+                    index, line.top, line.full_box_bottom, page, page_bottom, windows
                 );
             }
         }

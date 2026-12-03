@@ -55,6 +55,7 @@ use parley::layout::Cluster;
 use percent_encoding::percent_decode_str;
 
 pub mod fonts;
+mod ink;
 
 mod memory_report;
 mod page_breaks;
@@ -325,11 +326,18 @@ pub(crate) struct LineBox {
     pub(crate) bottom: f32,
     /// Top of the line's actual glyph ink, in document coordinates. Parley's
     /// quantized line box can sit several pixels above the painted glyphs for
-    /// fonts whose metrics differ from their outlines. Selection boxes use
-    /// this instead of `top` so they line up with what the reader sees.
+    /// fonts whose metrics differ from their outlines. A text page's paint
+    /// window starts here so the page above is not clipped through a
+    /// descender.
     pub(crate) ink_top: f32,
-    /// Bottom of the line's actual glyph ink, in document coordinates.
-    pub(crate) ink_bottom: f32,
+    /// Top of the selection box: the line's font-level ink reference (see
+    /// `ink`), in document coordinates. It depends on the font, not on the
+    /// glyphs this line happens to contain, so a paragraph's boxes meet
+    /// exactly.
+    pub(crate) select_top: f32,
+    /// Bottom of the selection box: `select_top` grown to the metric line
+    /// height.
+    pub(crate) select_bottom: f32,
     /// Vertical extent of the element's own box when it is smaller than the
     /// line. A MathML token is an inline-block glyph inside the formula's line,
     /// so its selection box is the glyph, not the whole formula.
@@ -1634,27 +1642,36 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
             let bottom = node
                 .absolute_position(inset.left, origin_y + metrics.block_max_coord)
                 .y;
-            // Parley's line box is quantized from font metrics, while the
-            // painter draws at the glyphs' real positions. For some fonts the
-            // difference is several pixels, which made selection boxes sit
-            // above the visible text and page breaks cut glyphs. Measure the
-            // real ink range from the same positioned glyphs the painter uses.
+            // Parley's line box is quantized from the font's declared
+            // metrics, while the painter draws at the glyphs' real positions.
+            // The selection box uses one reference per font (`ink`), so it
+            // does not move with the glyphs a line happens to contain. The
+            // per-line glyph extent is still measured for the paint window: a
+            // text page starts at its first line's actual ink so the page
+            // above is not clipped through a descender.
             let mut ink_top = f32::INFINITY;
-            let mut ink_bottom = f32::NEG_INFINITY;
+            let mut select_top = f32::INFINITY;
+            let mut select_bottom = f32::NEG_INFINITY;
             for item in line.items() {
                 let parley::layout::PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
                 let run_style = run.run();
                 let font = run_style.font();
-                let Ok(face) = ttf_parser::Face::parse(font.data.as_ref(), font.index) else {
+                let Some(font_ink) = ink::font_ink(font) else {
                     continue;
                 };
-                let scale = run_style.font_size() / f32::from(face.units_per_em());
+                let scale = run_style.font_size() / font_ink.units_per_em;
+                // The box is as tall as the line box and starts at the font's
+                // ink reference: adjacent boxes of one font meet exactly.
+                let baseline = node
+                    .absolute_position(inset.left, origin_y + run.baseline())
+                    .y;
+                let run_top = baseline - font_ink.top * scale;
+                select_top = select_top.min(run_top);
+                select_bottom = select_bottom.max(run_top + (bottom - top));
                 for glyph in run.positioned_glyphs() {
-                    let Some(bounds) =
-                        face.glyph_bounding_box(ttf_parser::GlyphId(glyph.id as u16))
-                    else {
+                    let Some((_, y_max)) = ink::glyph_bounds(font, glyph.id as u16) else {
                         continue;
                     };
                     // parley_engine stores glyph.y relative to the baseline
@@ -1663,13 +1680,15 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
                     // y-down displacement is -font-space y, so a CFF/TrueType
                     // bound above the baseline becomes a negative y-offset.
                     let baseline = node.absolute_position(inset.left, origin_y + glyph.y).y;
-                    ink_top = ink_top.min(baseline - f32::from(bounds.y_max) * scale);
-                    ink_bottom = ink_bottom.max(baseline - f32::from(bounds.y_min) * scale);
+                    ink_top = ink_top.min(baseline - f32::from(y_max) * scale);
                 }
             }
             if !ink_top.is_finite() {
                 ink_top = top;
-                ink_bottom = bottom;
+            }
+            if !select_top.is_finite() {
+                select_top = top;
+                select_bottom = bottom;
             }
             let left = node
                 .absolute_position(inset.left + line_x, origin_y + metrics.block_min_coord)
@@ -1745,7 +1764,8 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
                 visual_top,
                 bottom,
                 ink_top,
-                ink_bottom,
+                select_top,
+                select_bottom,
                 box_top,
                 box_bottom,
                 math,
@@ -1799,18 +1819,12 @@ impl StageTimer {
     }
 }
 
-/// Vertical extent of the full-height selection box for a line: the painted
-/// ink grown to at least the metric line height. Shared by pagination and
-/// `snapshot_page_boxes` so the break decision uses exactly the box the
-/// reader sees.
+/// Vertical extent of the selection box for a line: its font-level ink
+/// reference grown to the metric line height (computed once in `collect_lines`).
+/// Shared by pagination and `snapshot_page_boxes` so the break decision uses
+/// exactly the box the reader sees.
 fn selection_box_span(line: &LineBox) -> (f32, f32) {
-    let ink_top = line.ink_top.max(line.top);
-    let ink_bottom = line.ink_bottom.max(ink_top);
-    if ink_bottom > ink_top {
-        (ink_top, ink_bottom.max(ink_top + (line.bottom - line.top)))
-    } else {
-        (line.top, line.bottom)
-    }
+    (line.select_top, line.select_bottom)
 }
 
 /// Paginates a chunk: maps the line boxes and image boxes into the pure
@@ -1833,7 +1847,7 @@ fn paginate(
             // painted ink grown to the metric line height. This keeps page
             // breaks consistent with the boxes the reader sees.
             full_box_bottom: selection_box_span(line).1,
-            ink_top: selection_box_span(line).0,
+            ink_top: line.ink_top,
             has_text: line.text_end > line.text_start,
         })
         .collect();
