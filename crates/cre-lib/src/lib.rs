@@ -9,6 +9,8 @@ mod layout;
 mod navigate;
 mod net;
 mod page_table;
+#[cfg(test)]
+mod page_window_consistency;
 mod render;
 mod search;
 mod text;

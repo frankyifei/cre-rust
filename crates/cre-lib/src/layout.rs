@@ -557,6 +557,17 @@ fn layout_chunk_html(
         // page cannot disagree. Only one XPointer per page is built.
         let mut local_xpointer_pages: HashMap<String, usize> = HashMap::new();
         let mut page_positions: Vec<Option<String>> = vec![None; page_starts.len()];
+        // A page can start on a zero-length line box (the gap between two
+        // paragraphs). Such a line has no text position: asking for one landed
+        // on the start of the paragraph's text node, so the page's XPointer
+        // resolved to the *previous* page. Anchor page starts on the page's
+        // first line that carries text instead; pages with none (a picture
+        // page) keep the element fallback below.
+        let text_line_starts: std::collections::HashSet<(NodeId, usize)> = lines
+            .iter()
+            .filter(|line| line.text_end > line.text_start)
+            .map(|line| (line.node_id, line.text_start))
+            .collect();
         // One map per block instead of one per entry: the entries are sorted
         // by block, so each block's map is built once and reused.
         let text_maps = xpointer::TextMapCache::default();
@@ -564,7 +575,7 @@ fn layout_chunk_html(
             let Some(slot) = page_positions.get_mut(entry.page) else {
                 continue;
             };
-            if slot.is_some() {
+            if slot.is_some() || !text_line_starts.contains(&(entry.block, entry.offset as usize)) {
                 continue;
             }
             *slot = xpointer::position_for_layout_offset(

@@ -32,6 +32,8 @@ pub(crate) fn xpointer_from_page(
 
 pub(crate) fn page_from_xpointer(
     doc: &HtmlDocument,
+    lines: &[LineBox],
+    layout_maps: &TextMapCache,
     page_starts: &[PageStart],
     xpointer: &str,
 ) -> Result<usize> {
@@ -41,8 +43,7 @@ pub(crate) fn page_from_xpointer(
         let element_id = resolve_element_position(root, &position)?;
         return page_for_element(doc, root, element_id, page_starts);
     }
-    let text_id = resolve_text_position(root, &position)?;
-    page_for_text_node(doc, root, text_id, page_starts)
+    page_for_text_position(doc, root, lines, layout_maps, &position, page_starts)
 }
 
 fn position_for_page(
@@ -60,7 +61,7 @@ fn position_for_page(
     position_for_line_offset(root, &cache, line, 0)
         .or_else(|_| fallback_position_for_line(root, line))
 }
-fn line_for_page<'a>(
+pub(crate) fn line_for_page<'a>(
     lines: &'a [LineBox],
     page_starts: &[PageStart],
     page: usize,
@@ -585,7 +586,7 @@ fn element_position_for_page(
     let upper = page_starts
         .get(index + 1)
         .map_or(start.top + height as f32 - page_margin, |next| {
-            next.clip_top
+            next.content_top
         });
 
     // The deepest element whose box starts on this page (an `<img>` rather than
@@ -593,10 +594,10 @@ fn element_position_for_page(
     let mut on_page: Option<(f32, NodeId)> = None;
     let mut overlapping: Option<NodeId> = None;
     collect_element_boxes(doc, root, &mut |id, top, bottom| {
-        if bottom <= start.clip_top || top >= upper {
+        if bottom <= start.content_top || top >= upper {
             return;
         }
-        if top + 1.0 >= start.clip_top {
+        if top + 1.0 >= start.content_top {
             // Later elements win ties: document order puts a child after its
             // parent, so the innermost box that starts here is kept.
             match on_page {
@@ -917,27 +918,42 @@ fn first_rect_after(doc: &HtmlDocument, root: &Node, target: NodeId) -> Option<f
     walk(doc, root, target, &mut seen)
 }
 
-fn page_for_text_node(
+fn page_for_text_position(
     doc: &HtmlDocument,
     root: &Node,
-    text_id: NodeId,
+    lines: &[LineBox],
+    layout_maps: &TextMapCache,
+    position: &TextPosition,
     page_starts: &[PageStart],
 ) -> Result<usize> {
+    // The position's own line is the only honest anchor. The element that
+    // holds a paragraph spanning several pages starts on an earlier page, so
+    // its box cannot say where inside the paragraph the position is - using
+    // it sent every XPointer inside such a paragraph to the page the
+    // paragraph started on.
+    if let Some((block, offset)) = block_and_layout_offset(root, layout_maps, position)
+        && let Some(line) = line_for_layout_offset(lines, block, offset)
+    {
+        return Ok(page_containing_top(line.top, page_starts));
+    }
+    // The text never entered a line layout (hidden text, or a node outside
+    // the laid-out chunk): fall back to its nearest element's box.
+    let text_id = resolve_text_position(root, position)?;
     let element_id =
         element_ancestor_id(root, text_id).context("XPointer target is not inside an element")?;
     let rect = doc
         .get_client_bounding_rect(element_id)
         .context("XPointer target has no layout rect")?;
-    let top = rect.y as f32;
-    let mut page = 1usize;
-    for (index, start) in page_starts.iter().enumerate() {
-        if top + 1.0 >= start.clip_top {
-            page = index + 1;
-        } else {
-            break;
-        }
-    }
-    Ok(page)
+    Ok(page_containing_top(rect.y as f32, page_starts))
+}
+
+/// The line that holds layout byte `offset` of `block`: the last line of the
+/// block that starts at or before it (a line runs to the next line's start).
+fn line_for_layout_offset(lines: &[LineBox], block: NodeId, offset: usize) -> Option<&LineBox> {
+    lines
+        .iter()
+        .rev()
+        .find(|line| line.node_id == block && line.text_start <= offset)
 }
 
 #[cfg(test)]

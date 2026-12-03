@@ -162,7 +162,13 @@ impl Document {
         }
 
         let local_page = self.with_active_chunk(chunk_index, |active| {
-            xpointer::page_from_xpointer(&active.doc, &active.page_starts, trimmed)
+            xpointer::page_from_xpointer(
+                &active.doc,
+                &active.lines,
+                &active.layout_maps,
+                &active.page_starts,
+                trimmed,
+            )
         })?;
         Ok(self.page_table.chunks()[chunk_index].first_page + local_page - 1)
     }
