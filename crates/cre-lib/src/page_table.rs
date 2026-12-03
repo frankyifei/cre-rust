@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use crate::{ChunkLayout, ChunkSource, PageStart};
+use crate::{ChunkLayout, ChunkSource, PageWindow};
 
 /// Where a chunk starts in the page list.
 pub(crate) struct ChunkMeta {
@@ -32,8 +32,10 @@ pub(crate) struct ChunkMeta {
 #[derive(Clone, Copy)]
 pub(crate) struct PageMeta {
     pub(crate) chunk: usize,
-    pub(crate) local_start: PageStart,
-    pub(crate) local_clip_bottom: f32,
+    /// The page's geometry: origin, own window and paint window. Everything
+    /// that asks "which page holds this y" or "what does this page paint"
+    /// goes through it.
+    pub(crate) window: PageWindow,
     pub(crate) doc_top: f32,
     pub(crate) render_height: f32,
     pub(crate) page_flow: i64,
@@ -275,8 +277,7 @@ impl PageTable {
                     }
                     pages.push(PageMeta {
                         chunk: chunk_index,
-                        local_start: page.start,
-                        local_clip_bottom: page.clip_bottom,
+                        window: page.window,
                         doc_top,
                         render_height: page.render_height,
                         page_flow: page.page_flow,
@@ -297,12 +298,7 @@ impl PageTable {
                 for _ in 0..state.page_count().max(1) {
                     pages.push(PageMeta {
                         chunk: chunk_index,
-                        local_start: PageStart {
-                            top: 0.0,
-                            clip_top: 0.0,
-                            content_top: 0.0,
-                        },
-                        local_clip_bottom: 0.0,
+                        window: PageWindow::stand_in(),
                         doc_top: running_doc_top,
                         render_height: 0.0,
                         page_flow: 0,
@@ -357,15 +353,19 @@ mod tests {
     fn layout_with_pages(count: usize) -> ChunkLayout {
         ChunkLayout {
             pages: (0..count)
-                .map(|index| LocalPage {
-                    start: PageStart {
-                        top: index as f32 * 10.0,
-                        clip_top: index as f32 * 10.0,
-                        content_top: index as f32 * 10.0,
-                    },
-                    clip_bottom: index as f32 * 10.0 + 10.0,
-                    render_height: 10.0,
-                    page_flow: 0,
+                .map(|index| {
+                    let top = index as f32 * 10.0;
+                    LocalPage {
+                        window: PageWindow {
+                            origin: top,
+                            own_top: top,
+                            own_bottom: top + 10.0,
+                            paint_top: top,
+                            paint_bottom: top + 10.0,
+                        },
+                        render_height: 10.0,
+                        page_flow: 0,
+                    }
                 })
                 .collect(),
             lines: Vec::new(),

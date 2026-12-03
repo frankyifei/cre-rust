@@ -113,10 +113,6 @@ fn check_page(doc: &Document, page: usize) {
         .map(|line| line.global_line - line_base)
         .collect();
 
-    // The pagination ran in CSS pixels; these tests use viewport_scale 1.
-    let css_height = doc.height;
-    let css_margin = doc.page_margin;
-
     let mapped = doc
         .with_active_chunk(chunk, |active| {
             let root = active.doc.root_element();
@@ -147,14 +143,8 @@ fn check_page(doc: &Document, page: usize) {
 
             // (b) `line_for_page` names a line that is on the page.
             if !snapshot_set.is_empty() {
-                let picked = xpointer::line_for_page(
-                    &active.lines,
-                    &active.page_starts,
-                    local_page + 1,
-                    css_height,
-                    css_margin,
-                )
-                .unwrap_or_else(|error| panic!("page {page}: line_for_page failed: {error}"));
+                let picked = xpointer::line_for_page(&active.lines, &active.page_starts, local_page + 1)
+                    .unwrap_or_else(|error| panic!("page {page}: line_for_page failed: {error}"));
                 if picked.text_end > picked.text_start {
                     let picked_index = active
                         .lines

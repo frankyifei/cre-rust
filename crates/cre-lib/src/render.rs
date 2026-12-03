@@ -34,9 +34,7 @@ impl Document {
             bail!("page {page} is outside 1..={}", self.page_count());
         };
         let chunk_index = snapshot.chunk;
-        let start = snapshot.local_start;
-        let clip_top = start.clip_top - start.top;
-        let clip_bottom = snapshot.local_clip_bottom - start.top;
+        let (paint_top, paint_bottom) = snapshot.window.local_paint();
 
         if let Some(cached) = self.cached_page_image(page) {
             self.ensure_chunk(chunk_index)?;
@@ -84,16 +82,17 @@ impl Document {
                         &mut placed,
                     );
                 }
-                let (clip_left, clip_top, clip_right, clip_bottom) = self.fixed_page_rect(fixed);
+                let (paint_left, paint_top, paint_right, paint_bottom) =
+                    self.fixed_page_rect(fixed);
                 let (image_arc, paint_count, paint_surface) = paint_page(
                     &scene,
                     self.width,
                     self.height,
                     0.0,
-                    clip_left,
-                    clip_right,
-                    clip_top,
-                    clip_bottom,
+                    paint_left,
+                    paint_right,
+                    paint_top,
+                    paint_bottom,
                     self.background_color,
                     self.font_gamma,
                     &placed,
@@ -107,7 +106,7 @@ impl Document {
                 let record_started = std::time::Instant::now();
                 active.doc.set_viewport_scroll(Point {
                     x: 0.0,
-                    y: f64::from(start.top),
+                    y: f64::from(snapshot.window.origin),
                 });
                 // Images the page only carries as a size placeholder are not in
                 // the scene; decode their originals for this paint.
@@ -115,7 +114,7 @@ impl Document {
                     collect_placed_images(
                         &active.doc,
                         &active.image_nodes,
-                        clip_bottom,
+                        paint_bottom,
                         viewport_scale,
                         0.0,
                         0.0,
@@ -141,8 +140,8 @@ impl Document {
                         scene.commands.len()
                     );
                 }
-                let local_top = clip_top * viewport_scale;
-                let local_bottom = clip_bottom * viewport_scale;
+                let local_top = paint_top * viewport_scale;
+                let local_bottom = paint_bottom * viewport_scale;
                 let paint_started = std::time::Instant::now();
                 let (image_arc, paint_count, paint_surface) = paint_page_cached(
                     &scene,
@@ -199,9 +198,7 @@ impl Document {
             bail!("page {page} is outside 1..={}", self.page_count());
         };
         let chunk_index = snapshot.chunk;
-        let start = snapshot.local_start;
-        let clip_top = start.clip_top - start.top;
-        let clip_bottom = snapshot.local_clip_bottom - start.top;
+        let (paint_top, paint_bottom) = snapshot.window.local_paint();
 
         self.ensure_chunk(chunk_index)?;
         let mut active = self.active.borrow_mut();
@@ -212,7 +209,7 @@ impl Document {
         let fixed_layout = self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed);
         let mut scene = Scene::default();
         let mut placed: Vec<cre_paint::PlacedImage> = Vec::new();
-        let (clip_left, clip_right, local_top, local_bottom) = if let Some(fixed) = fixed_layout {
+        let (paint_left, paint_right, local_top, local_bottom) = if let Some(fixed) = fixed_layout {
             active.doc.set_viewport_scroll(Point { x: 0.0, y: 0.0 });
             let (fit, offset_x, offset_y) = self.fixed_page_transform(fixed);
             let scale = viewport_scale * fit;
@@ -244,13 +241,13 @@ impl Document {
         } else {
             active.doc.set_viewport_scroll(Point {
                 x: 0.0,
-                y: f64::from(start.top),
+                y: f64::from(snapshot.window.origin),
             });
             {
                 collect_placed_images(
                     &active.doc,
                     &active.image_nodes,
-                    clip_bottom,
+                    paint_bottom,
                     viewport_scale,
                     0.0,
                     0.0,
@@ -272,8 +269,8 @@ impl Document {
             (
                 0.0,
                 self.width as f32,
-                clip_top * viewport_scale,
-                clip_bottom * viewport_scale,
+                paint_top * viewport_scale,
+                paint_bottom * viewport_scale,
             )
         };
         let (bitmap, image_count, image_surface) = paint_page_rgba(
@@ -281,8 +278,8 @@ impl Document {
             self.width,
             self.height,
             0.0,
-            clip_left,
-            clip_right,
+            paint_left,
+            paint_right,
             local_top,
             local_bottom,
             self.background_color,
@@ -367,7 +364,7 @@ impl Document {
         index: usize,
         doc: HtmlDocument,
         lines: Vec<LineBox>,
-        page_starts: Vec<PageStart>,
+        page_starts: Vec<PageWindow>,
     ) {
         let rendered_text_nodes = rendered_text_nodes(&doc, &lines);
         let mut image_nodes = Vec::new();
@@ -442,11 +439,7 @@ impl Document {
                 )
             };
         let page_starts = if fixed_layout.is_some() {
-            vec![PageStart {
-                top: 0.0,
-                clip_top: 0.0,
-                content_top: 0.0,
-            }]
+            vec![PageWindow::single_page(page_height_css)]
         } else {
             paginate(
                 &lines,

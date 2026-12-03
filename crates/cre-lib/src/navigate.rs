@@ -100,16 +100,12 @@ impl Document {
 
         let chunk_index = snapshot.chunk;
         let local_page = page - self.page_table.chunks()[chunk_index].first_page + 1;
-        let height = self.height;
-        let page_margin = self.page_margin;
         self.with_active_chunk(chunk_index, |active| {
             xpointer::xpointer_from_page(
                 &active.doc,
                 &active.lines,
                 &active.page_starts,
                 local_page,
-                height,
-                page_margin,
             )
         })
     }

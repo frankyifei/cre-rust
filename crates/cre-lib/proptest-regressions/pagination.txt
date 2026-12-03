@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9582470493d89534b89098311f51558ea9c5f1b0e340ac0c4e99922aed34d658 # shrinks to doc = Document { lines: [LineSpan { top: 0.0, visual_top: -2.5899749, bottom: 54.0, full_box_bottom: 57.387714, ink_top: 3.387713, has_text: false }], blocks: [], breaks: [-2.5899749], geometry: PageGeometry { page_height: 60.0, margin_top: 0.0, margin_bottom: 6.0 } }
+cc 384bd772709668da18b28031f3d9ec109907ee268e85ee7fd9900e67046856a2 # shrinks to doc = Document { lines: [LineSpan { top: 0.0, visual_top: -1.0425817, bottom: 23.0, full_box_bottom: 25.05948, ink_top: 2.0594814, has_text: true }, LineSpan { top: 25.05948, visual_top: 24.9278, bottom: 48.05948, full_box_bottom: 48.94701, ink_top: 25.947014, has_text: false }, LineSpan { top: 49.96355, visual_top: 47.71704, bottom: 72.96355, full_box_bottom: 74.867615, ink_top: 51.867622, has_text: false }], blocks: [], breaks: [-1.0425817, 24.9278, 47.71704], geometry: PageGeometry { page_height: 61.0, margin_top: 7.0, margin_bottom: 7.0 } }

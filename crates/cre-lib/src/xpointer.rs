@@ -6,26 +6,22 @@ use blitz_dom::{Node, NodeId};
 use blitz_html::HtmlDocument;
 
 use crate::position::{PathSegment, TextPosition, parse_text_position};
-use crate::{LineBox, PageStart, page_containing_top};
+use crate::{LineBox, PageWindow, page_containing};
 
 pub(crate) fn xpointer_from_page(
     doc: &HtmlDocument,
     lines: &[LineBox],
-    page_starts: &[PageStart],
+    windows: &[PageWindow],
     page: usize,
-    height: u32,
-    page_margin: f32,
 ) -> Result<String> {
     let root = doc.root_element();
     // A page whose only content is a picture has no line to anchor to; point at
     // the element instead, which is what crengine does for those pages and what
     // makes bookmarks and the last-read position work on a comic.
-    let position = match position_for_page(root, lines, page_starts, page, height, page_margin) {
+    let position = match position_for_page(root, lines, windows, page) {
         Ok(position) => position,
-        Err(text_error) => {
-            element_position_for_page(doc, root, page_starts, page, height, page_margin)
-                .map_err(|element_error| element_error.context(text_error.to_string()))?
-        }
+        Err(text_error) => element_position_for_page(doc, root, windows, page)
+            .map_err(|element_error| element_error.context(text_error.to_string()))?,
     };
     Ok(position.to_xpointer())
 }
@@ -34,27 +30,25 @@ pub(crate) fn page_from_xpointer(
     doc: &HtmlDocument,
     lines: &[LineBox],
     layout_maps: &TextMapCache,
-    page_starts: &[PageStart],
+    windows: &[PageWindow],
     xpointer: &str,
 ) -> Result<usize> {
     let position = parse_text_position(xpointer)?;
     let root = doc.root_element();
     if position.element {
         let element_id = resolve_element_position(root, &position)?;
-        return page_for_element(doc, root, element_id, page_starts);
+        return page_for_element(doc, root, element_id, windows);
     }
-    page_for_text_position(doc, root, lines, layout_maps, &position, page_starts)
+    page_for_text_position(doc, root, lines, layout_maps, &position, windows)
 }
 
 fn position_for_page(
     root: &Node,
     lines: &[LineBox],
-    page_starts: &[PageStart],
+    windows: &[PageWindow],
     page: usize,
-    height: u32,
-    page_margin: f32,
 ) -> Result<TextPosition> {
-    let line = line_for_page(lines, page_starts, page, height, page_margin)?;
+    let line = line_for_page(lines, windows, page)?;
     // The same mapping the word positions use: a page start and the words on
     // that page cannot disagree.
     let cache = TextMapCache::default();
@@ -63,32 +57,22 @@ fn position_for_page(
 }
 pub(crate) fn line_for_page<'a>(
     lines: &'a [LineBox],
-    page_starts: &[PageStart],
+    windows: &[PageWindow],
     page: usize,
-    height: u32,
-    page_margin: f32,
 ) -> Result<&'a LineBox> {
     let Some(index) = page.checked_sub(1) else {
         bail!("page numbers are 1-based");
     };
-    if index >= page_starts.len() {
-        bail!("page {page} is outside 1..={}", page_starts.len());
-    }
-
-    let start = page_starts[index];
-    let lower = start.content_top;
-    let upper = page_starts
-        .get(index + 1)
-        .map_or(start.top + height as f32 - page_margin, |next| {
-            next.content_top
-        });
+    let Some(window) = windows.get(index) else {
+        bail!("page {page} is outside 1..={}", windows.len());
+    };
 
     // Prefer a line that actually carries text: the first box of a page can be
     // an empty line (e.g. the box of a wrapper element), which has no source
     // position and would leave the page without an XPointer at all.
     let mut fallback = None;
     for line in lines {
-        if line.top + 0.5 < lower || line.top + 0.5 >= upper {
+        if !window.owns_top(line.top) {
             continue;
         }
         if line.text_end > line.text_start {
@@ -574,30 +558,23 @@ fn path_to_node(root: &Node, target_id: NodeId, spine_root_id: NodeId) -> Result
 fn element_position_for_page(
     doc: &HtmlDocument,
     root: &Node,
-    page_starts: &[PageStart],
+    windows: &[PageWindow],
     page: usize,
-    height: u32,
-    page_margin: f32,
 ) -> Result<TextPosition> {
     let index = page.checked_sub(1).context("page numbers are 1-based")?;
-    let start = *page_starts
+    let window = *windows
         .get(index)
-        .with_context(|| format!("page {page} is outside 1..={}", page_starts.len()))?;
-    let upper = page_starts
-        .get(index + 1)
-        .map_or(start.top + height as f32 - page_margin, |next| {
-            next.content_top
-        });
+        .with_context(|| format!("page {page} is outside 1..={}", windows.len()))?;
 
     // The deepest element whose box starts on this page (an `<img>` rather than
     // the `<html>` that also starts there), else the last one overlapping it.
     let mut on_page: Option<(f32, NodeId)> = None;
     let mut overlapping: Option<NodeId> = None;
     collect_element_boxes(doc, root, &mut |id, top, bottom| {
-        if bottom <= start.content_top || top >= upper {
+        if bottom <= window.own_top || top >= window.own_bottom {
             return;
         }
-        if top + 1.0 >= start.content_top {
+        if window.starts_at(top) {
             // Later elements win ties: document order puts a child after its
             // parent, so the innermost box that starts here is kept.
             match on_page {
@@ -883,7 +860,7 @@ fn page_for_element(
     doc: &HtmlDocument,
     root: &Node,
     element_id: NodeId,
-    page_starts: &[PageStart],
+    windows: &[PageWindow],
 ) -> Result<usize> {
     // An empty anchor (`<a id="…"></a>`) has no box; the page it means is the
     // one that holds the content following it.
@@ -893,7 +870,7 @@ fn page_for_element(
             first_rect_after(doc, root, element_id).context("XPointer target has no layout rect")?
         }
     };
-    Ok(page_containing_top(top, page_starts))
+    Ok(page_containing(windows, top))
 }
 
 /// Y of the first laid-out element after `target` in document order.
@@ -924,7 +901,7 @@ fn page_for_text_position(
     lines: &[LineBox],
     layout_maps: &TextMapCache,
     position: &TextPosition,
-    page_starts: &[PageStart],
+    windows: &[PageWindow],
 ) -> Result<usize> {
     // The position's own line is the only honest anchor. The element that
     // holds a paragraph spanning several pages starts on an earlier page, so
@@ -934,7 +911,7 @@ fn page_for_text_position(
     if let Some((block, offset)) = block_and_layout_offset(root, layout_maps, position)
         && let Some(line) = line_for_layout_offset(lines, block, offset)
     {
-        return Ok(page_containing_top(line.top, page_starts));
+        return Ok(page_containing(windows, line.top));
     }
     // The text never entered a line layout (hidden text, or a node outside
     // the laid-out chunk): fall back to its nearest element's box.
@@ -944,7 +921,7 @@ fn page_for_text_position(
     let rect = doc
         .get_client_bounding_rect(element_id)
         .context("XPointer target has no layout rect")?;
-    Ok(page_containing_top(rect.y as f32, page_starts))
+    Ok(page_containing(windows, rect.y as f32))
 }
 
 /// The line that holds layout byte `offset` of `block`: the last line of the

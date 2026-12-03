@@ -61,7 +61,7 @@ impl Document {
             .get(position.page - 1)
             .context("page snapshot is missing")?;
         let chunk_index = snapshot.chunk;
-        let page_top = snapshot.local_start.top;
+        let page_top = snapshot.window.origin;
         let local_line = line_index - self.page_table.chunks()[chunk_index].line_base;
 
         self.with_active_chunk(chunk_index, |active| {
@@ -970,28 +970,11 @@ impl Document {
             return Ok(cached.clone());
         }
         let meta = self.page_meta(page)?;
-        let (chunk_index, local_start, clip_bottom) =
-            (meta.chunk, meta.local_start, meta.local_clip_bottom);
+        let (chunk_index, window) = (meta.chunk, meta.window);
         let line_base = self.page_table.chunks()[chunk_index].line_base;
         let boxes = self.with_active_chunk(chunk_index, |active| {
             let root = active.doc.root_element();
-            // End of the window this page owns: the next page's first line
-            // top. Its clip bottom is the next line's ink, which is lower -
-            // using that would count the next page's first line here too.
-            let first_page = self.page_table.chunks()[chunk_index].first_page;
-            let local_index = page.saturating_sub(first_page);
-            let content_bottom = active
-                .page_starts
-                .get(local_index + 1)
-                .map_or(clip_bottom, |next| next.content_top);
-            Ok(snapshot_page_boxes(
-                root,
-                &active.lines,
-                local_start,
-                clip_bottom,
-                content_bottom,
-                line_base,
-            ))
+            Ok(snapshot_page_boxes(root, &active.lines, &window, line_base))
         })?;
         *self.page_boxes_cache.borrow_mut() = Some((page, boxes.clone()));
         Ok(boxes)

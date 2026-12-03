@@ -25,13 +25,12 @@ use crate::page_breaks;
 use crate::xpointer;
 use crate::{
     ActiveChunk, BackgroundLayout, ChunkLayout, ChunkSource, ContentBox, Document, DocumentOptions,
-    FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, PageMargins, PageStart, StageTimer,
+    FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, PageMargins, PageWindow, StageTimer,
     collect_anchor_maps, collect_content_boxes, collect_image_nodes, collect_line_flows,
     collect_lines, collect_math_boxes, contains_ignore_ascii_case, create_document,
     css_page_geometry, document_css_for_svg, extend_lines_for_math, first_non_blank_line_flow,
-    line_has_text, page_chunk_clip_bottom, page_chunk_content_bottom, page_for_node,
-    page_for_spine_node, paginate, parse_text_position, prepare_inline_svgs, rendered_text_nodes,
-    resident_bytes, trim_memory,
+    line_has_text, page_for_node, page_for_spine_node, paginate, parse_text_position,
+    prepare_inline_svgs, rendered_text_nodes, resident_bytes, trim_memory,
 };
 
 /// Trims freed heap pages back to the OS, but only once the resident set has
@@ -138,7 +137,7 @@ impl ChunkLayoutPass {
     fn layout(
         &self,
         index: usize,
-    ) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageStart>)> {
+    ) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageWindow>)> {
         layout_chunk_html(
             &self.sources[index].text()?,
             index,
@@ -334,7 +333,7 @@ impl Document {
     fn layout_chunk(
         &self,
         chunk_index: usize,
-    ) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageStart>)> {
+    ) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageWindow>)> {
         let decompress_started = std::time::Instant::now();
         let html = self
             .sources
@@ -388,7 +387,7 @@ fn layout_chunk_html(
     fixed_height: Option<f32>,
     resources: &ResourceSource,
     embedded_fonts: bool,
-) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageStart>)> {
+) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageWindow>)> {
     // A book's own `@font-face` fonts are fetched by Blitz while it parses the
     // chunk; dropping the rules is therefore the way to ignore them, and a
     // `font-family` that no longer resolves falls back to the next one in the
@@ -486,7 +485,7 @@ fn layout_chunk_html(
             }
         }
         boxes.sort_by(|left, right| left.top.total_cmp(&right.top));
-        let (page_height_css_u32, page_height_css, page_margin_css) =
+        let (_page_height_css_u32, page_height_css, page_margin_css) =
             if let Some(height) = fixed_height {
                 let height = height.max(1.0);
                 (height as u32, height, 0.0)
@@ -505,11 +504,7 @@ fn layout_chunk_html(
             margins.bottom,
         );
         let page_starts = if fixed_layout.is_some() {
-            vec![PageStart {
-                top: 0.0,
-                clip_top: 0.0,
-                content_top: 0.0,
-            }]
+            vec![PageWindow::single_page(page_height_css)]
         } else {
             paginate(
                 &lines,
@@ -529,9 +524,7 @@ fn layout_chunk_html(
         let mut line_positions: Vec<LineEntry> = Vec::with_capacity(lines.len());
         let mut page = 0usize;
         for line in lines.iter() {
-            while page + 1 < page_starts.len()
-                && line.top + 0.5 >= page_starts[page + 1].content_top
-            {
+            while page + 1 < page_starts.len() && !page_starts[page].owns_top(line.top) {
                 page += 1;
             }
             // The key is the line's block and its own byte offset in that
@@ -591,14 +584,8 @@ fn layout_chunk_html(
         // page table, so `xpointer_from_page` and `page_from_xpointer` agree.
         for (index, slot) in page_positions.iter_mut().enumerate() {
             if slot.is_none()
-                && let Ok(xpointer) = xpointer::xpointer_from_page(
-                    &doc,
-                    &lines,
-                    &page_starts,
-                    index + 1,
-                    page_height_css_u32,
-                    page_margin_css,
-                )
+                && let Ok(xpointer) =
+                    xpointer::xpointer_from_page(&doc, &lines, &page_starts, index + 1)
             {
                 *slot = Some(xpointer);
             }
@@ -628,33 +615,18 @@ fn layout_chunk_html(
         timer.mark("hrefs");
         let mut pages = Vec::with_capacity(page_starts.len());
         let mut previous_page_flow = 0;
-        for (local_index, start) in page_starts.iter().enumerate() {
-            let clip_bottom = page_chunk_clip_bottom(
-                &page_starts,
-                local_index,
-                page_height_css,
-                page_margin_css_bottom,
-            );
-            let content_bottom = page_chunk_content_bottom(
-                &page_starts,
-                local_index,
-                page_height_css,
-                page_margin_css_bottom,
-            );
+        for window in page_starts.iter() {
             let page_flow = first_non_blank_line_flow(
                 &lines,
                 &line_has_text,
-                *start,
-                content_bottom,
+                window,
                 line_flows.as_slice(),
                 previous_page_flow,
             );
             previous_page_flow = page_flow;
-            let render_height =
-                ((clip_bottom - start.top).max(0.0) * options.viewport_scale).max(0.0);
+            let render_height = (window.local_paint().1.max(0.0) * options.viewport_scale).max(0.0);
             pages.push(LocalPage {
-                start: *start,
-                clip_bottom,
+                window: *window,
                 render_height,
                 page_flow,
             });

@@ -346,7 +346,7 @@ pub(crate) struct LineBox {
 }
 
 /// Where a page starts; defined by the pagination module, which owns the rules.
-pub(crate) use pagination::PageStart;
+pub(crate) use pagination::{PageWindow, page_containing};
 
 struct TocAnchorId {
     resource: String,
@@ -488,7 +488,7 @@ struct ActiveChunk {
     /// the whole DOM to rediscover it for every page.
     image_nodes: Vec<NodeId>,
     lines: Vec<LineBox>,
-    page_starts: Vec<PageStart>,
+    page_starts: Vec<PageWindow>,
     /// Layout maps of recently queried blocks; see `xpointer::TextMapCache`.
     layout_maps: xpointer::TextMapCache,
     /// Text nodes that took part in a block's inline layout. Hidden nodes
@@ -697,8 +697,7 @@ struct ChunkLayout {
 }
 
 struct LocalPage {
-    start: PageStart,
-    clip_bottom: f32,
+    window: PageWindow,
     render_height: f32,
     page_flow: i64,
 }
@@ -721,8 +720,7 @@ impl ChunkLayout {
             let source = index * current / target;
             let page = &self.pages[source];
             pages.push(LocalPage {
-                start: page.start,
-                clip_bottom: page.clip_bottom,
+                window: page.window,
                 render_height: page.render_height,
                 page_flow: page.page_flow,
             });
@@ -1323,12 +1321,12 @@ impl Document {
             .get(index)
             .context("page snapshot is missing")?;
         let chunk_index = snapshot.chunk;
-        let page_top = snapshot.local_start.top;
+        let page_top = snapshot.window.origin;
         // The image's document rectangle can extend past this page. Only the
         // part that is actually painted here may answer a tap; otherwise a
         // blank strip at the bottom of page N opens the image that starts on
         // page N+1 (KOReader asks for images before words).
-        let page_bottom = (snapshot.local_clip_bottom - page_top).max(0.0);
+        let page_bottom = (snapshot.window.paint_bottom - page_top).max(0.0);
 
         self.with_active_chunk(chunk_index, |active| {
             let fixed_layout = self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed);
@@ -1824,7 +1822,7 @@ fn paginate(
     page_height: f32,
     margin_top: f32,
     margin_bottom: f32,
-) -> Vec<PageStart> {
+) -> Vec<PageWindow> {
     let spans: Vec<pagination::LineSpan> = lines
         .iter()
         .map(|line| pagination::LineSpan {
@@ -3719,39 +3717,6 @@ fn remove_link_stylesheets(bytes: Vec<u8>) -> Vec<u8> {
     current
 }
 
-fn page_chunk_clip_bottom(
-    page_starts: &[PageStart],
-    index: usize,
-    page_height_css: f32,
-    page_margin_css: f32,
-) -> f32 {
-    let start = page_starts[index];
-    page_starts
-        .get(index + 1)
-        .map_or(start.top + page_height_css - page_margin_css, |next| {
-            next.clip_top
-        })
-}
-
-/// End of the window a page *owns*: the next page's `content_top`, or the
-/// page's own bottom for the last page. Membership tests use this instead of
-/// [`page_chunk_clip_bottom`]: the clip bottom is the next page's first ink,
-/// which sits below the next page's first line top, so the line would
-/// otherwise be counted on both pages.
-fn page_chunk_content_bottom(
-    page_starts: &[PageStart],
-    index: usize,
-    page_height_css: f32,
-    page_margin_css: f32,
-) -> f32 {
-    let start = page_starts[index];
-    page_starts
-        .get(index + 1)
-        .map_or(start.top + page_height_css - page_margin_css, |next| {
-            next.content_top
-        })
-}
-
 /// Whether a line carries non-whitespace text.
 ///
 /// `first_non_blank_line_flow` runs once per page over the chunk's whole line
@@ -3775,15 +3740,12 @@ fn line_has_text(root: &Node, line: &LineBox) -> bool {
 fn first_non_blank_line_flow(
     lines: &[LineBox],
     line_has_text: &[bool],
-    start: PageStart,
-    content_bottom: f32,
+    window: &PageWindow,
     line_flows: &[i64],
     previous_page_flow: i64,
 ) -> i64 {
-    let lower = start.content_top;
-    let upper = content_bottom;
     for (local_line, (line, has_text)) in lines.iter().zip(line_has_text).enumerate() {
-        if line.top + 0.5 < lower || line.top + 0.5 >= upper {
+        if !window.owns_top(line.top) {
             continue;
         }
         if *has_text {
@@ -4010,23 +3972,17 @@ fn collect_content_boxes_into(doc: &HtmlDocument, node: &Node, out: &mut Vec<Con
 fn snapshot_page_boxes(
     root: &Node,
     lines: &[LineBox],
-    start: PageStart,
-    clip_bottom: f32,
-    content_bottom: f32,
+    window: &PageWindow,
     line_base: usize,
 ) -> Vec<SnapshotLine> {
-    // Which lines belong to the page is decided by the content window: its
-    // first line's metric top is at `start.content_top`, above the ink top the
-    // page is clipped from.
-    let lower = start.content_top;
-    let upper = content_bottom;
-    // The paint window the boxes are clipped to: the page shows from its first
-    // ink down to the next page's first ink.
-    let window_top = start.clip_top;
-    let window_bottom = clip_bottom;
+    // Which lines belong to the page is the page's own window; the boxes are
+    // clipped to its paint window: the page shows from its first ink down to
+    // the next page's first ink.
+    let window_top = window.paint_top;
+    let window_bottom = window.paint_bottom;
     let mut boxes = Vec::new();
     for (local_line, line) in lines.iter().enumerate() {
-        if line.top + 0.5 < lower || line.top + 0.5 >= upper {
+        if !window.owns_top(line.top) {
             continue;
         }
         let Some(text) = line_text_from_root(root, line) else {
@@ -4059,7 +4015,7 @@ fn snapshot_page_boxes(
         boxes.push(SnapshotLine {
             text,
             x: line.left,
-            y: box_top - start.top,
+            y: box_top - window.origin,
             width: (line.right - line.left).max(0.0),
             height: box_bottom - box_top,
             global_line: line_base + local_line,
@@ -4172,7 +4128,7 @@ fn page_for_spine_node(
     node_id: NodeId,
     lines: &[LineBox],
     boxes: &[ContentBox],
-    page_starts: &[PageStart],
+    windows: &[PageWindow],
 ) -> Option<usize> {
     let rect = doc.get_client_bounding_rect(node_id)?;
     let top = rect.y as f32;
@@ -4197,22 +4153,10 @@ fn page_for_spine_node(
         (None, Some(box_)) => box_,
         (None, None) => top,
     };
-    Some(page_containing_top(target, page_starts))
+    Some(page_containing(windows, target))
 }
 
-pub(crate) fn page_containing_top(top: f32, page_starts: &[PageStart]) -> usize {
-    let mut page = 1usize;
-    for (index, start) in page_starts.iter().enumerate() {
-        if top + 1.0 >= start.content_top {
-            page = index + 1;
-        } else {
-            break;
-        }
-    }
-    page
-}
-
-fn page_for_node(doc: &HtmlDocument, node_id: NodeId, page_starts: &[PageStart]) -> Result<usize> {
+fn page_for_node(doc: &HtmlDocument, node_id: NodeId, windows: &[PageWindow]) -> Result<usize> {
     let top = match doc.get_client_bounding_rect(node_id) {
         Some(rect) => rect.y as f32,
         // Empty inline anchors (`<a id="fileposN"></a>`, which is what a MOBI
@@ -4221,7 +4165,7 @@ fn page_for_node(doc: &HtmlDocument, node_id: NodeId, page_starts: &[PageStart])
         // the first node after it that does have a box.
         None => first_rect_after(doc, node_id).context("navigation target has no layout rect")?,
     };
-    Ok(page_containing_top(top, page_starts))
+    Ok(page_containing(windows, top))
 }
 
 /// CSS properties that only describe how an SVG drawing is painted.
