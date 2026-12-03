@@ -75,11 +75,11 @@ fn line_for_page<'a>(
     }
 
     let start = page_starts[index];
-    let lower = start.clip_top;
+    let lower = start.content_top;
     let upper = page_starts
         .get(index + 1)
         .map_or(start.top + height as f32 - page_margin, |next| {
-            next.clip_top
+            next.content_top
         });
 
     // Prefer a line that actually carries text: the first box of a page can be

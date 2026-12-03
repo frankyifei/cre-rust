@@ -445,6 +445,7 @@ impl Document {
             vec![PageStart {
                 top: 0.0,
                 clip_top: 0.0,
+                content_top: 0.0,
             }]
         } else {
             paginate(

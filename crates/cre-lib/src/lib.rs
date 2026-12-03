@@ -3731,6 +3731,25 @@ fn page_chunk_clip_bottom(
         })
 }
 
+/// End of the window a page *owns*: the next page's `content_top`, or the
+/// page's own bottom for the last page. Membership tests use this instead of
+/// [`page_chunk_clip_bottom`]: the clip bottom is the next page's first ink,
+/// which sits below the next page's first line top, so the line would
+/// otherwise be counted on both pages.
+fn page_chunk_content_bottom(
+    page_starts: &[PageStart],
+    index: usize,
+    page_height_css: f32,
+    page_margin_css: f32,
+) -> f32 {
+    let start = page_starts[index];
+    page_starts
+        .get(index + 1)
+        .map_or(start.top + page_height_css - page_margin_css, |next| {
+            next.content_top
+        })
+}
+
 /// Whether a line carries non-whitespace text.
 ///
 /// `first_non_blank_line_flow` runs once per page over the chunk's whole line
@@ -3755,12 +3774,12 @@ fn first_non_blank_line_flow(
     lines: &[LineBox],
     line_has_text: &[bool],
     start: PageStart,
-    clip_bottom: f32,
+    content_bottom: f32,
     line_flows: &[i64],
     previous_page_flow: i64,
 ) -> i64 {
-    let lower = start.clip_top;
-    let upper = clip_bottom;
+    let lower = start.content_top;
+    let upper = content_bottom;
     for (local_line, (line, has_text)) in lines.iter().zip(line_has_text).enumerate() {
         if line.top + 0.5 < lower || line.top + 0.5 >= upper {
             continue;
@@ -3991,10 +4010,18 @@ fn snapshot_page_boxes(
     lines: &[LineBox],
     start: PageStart,
     clip_bottom: f32,
+    content_bottom: f32,
     line_base: usize,
 ) -> Vec<SnapshotLine> {
-    let lower = start.clip_top;
-    let upper = clip_bottom;
+    // Which lines belong to the page is decided by the content window: its
+    // first line's metric top is at `start.content_top`, above the ink top the
+    // page is clipped from.
+    let lower = start.content_top;
+    let upper = content_bottom;
+    // The paint window the boxes are clipped to: the page shows from its first
+    // ink down to the next page's first ink.
+    let window_top = start.clip_top;
+    let window_bottom = clip_bottom;
     let mut boxes = Vec::new();
     for (local_line, line) in lines.iter().enumerate() {
         if line.top + 0.5 < lower || line.top + 0.5 >= upper {
@@ -4017,10 +4044,10 @@ fn snapshot_page_boxes(
         } else {
             selection_box_span(line)
         };
-        let box_top = raw_top.max(lower);
-        let box_bottom = raw_bottom.min(upper);
-        let top = line.top.max(lower);
-        let bottom = line.bottom.min(upper);
+        let box_top = raw_top.max(window_top);
+        let box_bottom = raw_bottom.min(window_bottom);
+        let top = line.top.max(window_top);
+        let bottom = line.bottom.min(window_bottom);
         let (box_top, box_bottom) = if box_bottom > box_top {
             (box_top, box_bottom)
         } else {
@@ -4174,7 +4201,7 @@ fn page_for_spine_node(
 pub(crate) fn page_containing_top(top: f32, page_starts: &[PageStart]) -> usize {
     let mut page = 1usize;
     for (index, start) in page_starts.iter().enumerate() {
-        if top + 1.0 >= start.clip_top {
+        if top + 1.0 >= start.content_top {
             page = index + 1;
         } else {
             break;

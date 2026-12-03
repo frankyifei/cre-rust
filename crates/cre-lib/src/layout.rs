@@ -29,8 +29,9 @@ use crate::{
     collect_anchor_maps, collect_content_boxes, collect_image_nodes, collect_line_flows,
     collect_lines, collect_math_boxes, contains_ignore_ascii_case, create_document,
     css_page_geometry, document_css_for_svg, extend_lines_for_math, first_non_blank_line_flow,
-    line_has_text, page_chunk_clip_bottom, page_for_node, page_for_spine_node, paginate,
-    parse_text_position, prepare_inline_svgs, rendered_text_nodes, resident_bytes, trim_memory,
+    line_has_text, page_chunk_clip_bottom, page_chunk_content_bottom, page_for_node,
+    page_for_spine_node, paginate, parse_text_position, prepare_inline_svgs, rendered_text_nodes,
+    resident_bytes, trim_memory,
 };
 
 /// Trims freed heap pages back to the OS, but only once the resident set has
@@ -507,6 +508,7 @@ fn layout_chunk_html(
             vec![PageStart {
                 top: 0.0,
                 clip_top: 0.0,
+                content_top: 0.0,
             }]
         } else {
             paginate(
@@ -527,7 +529,9 @@ fn layout_chunk_html(
         let mut line_positions: Vec<LineEntry> = Vec::with_capacity(lines.len());
         let mut page = 0usize;
         for line in lines.iter() {
-            while page + 1 < page_starts.len() && line.top + 0.5 >= page_starts[page + 1].clip_top {
+            while page + 1 < page_starts.len()
+                && line.top + 0.5 >= page_starts[page + 1].content_top
+            {
                 page += 1;
             }
             // The key is the line's block and its own byte offset in that
@@ -620,11 +624,17 @@ fn layout_chunk_html(
                 page_height_css,
                 page_margin_css_bottom,
             );
+            let content_bottom = page_chunk_content_bottom(
+                &page_starts,
+                local_index,
+                page_height_css,
+                page_margin_css_bottom,
+            );
             let page_flow = first_non_blank_line_flow(
                 &lines,
                 &line_has_text,
                 *start,
-                clip_bottom,
+                content_bottom,
                 line_flows.as_slice(),
                 previous_page_flow,
             );

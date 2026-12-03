@@ -56,10 +56,18 @@ pub(crate) struct PageGeometry {
 
 /// Where a page starts: `top` is what is subtracted from a y coordinate to get
 /// a page-local one, `clip_top` is where the page's content window begins.
+///
+/// `clip_top` can sit below `content_top`: a text page is painted and clipped
+/// from the first line's ink top (`clip_top`), while the line still belongs to
+/// that page from its metric top (`content_top`). Page membership tests (which
+/// line lands on which page, which box a hit test finds) must use
+/// `content_top`: a line's ink starts below its own top, so testing `line.top`
+/// against `clip_top` dropped every page's first line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PageStart {
     pub(crate) top: f32,
     pub(crate) clip_top: f32,
+    pub(crate) content_top: f32,
 }
 
 /// Slop for float comparisons when deciding whether a break is at the current
@@ -97,6 +105,7 @@ pub(crate) fn paginate(
     let mut starts = vec![PageStart {
         top: 0.0,
         clip_top: first_clip_top,
+        content_top: first_clip_top,
     }];
     let mut forced_index = 0usize;
     let mut pending_break = false;
@@ -136,41 +145,45 @@ pub(crate) fn paginate(
             while forced_index < forced_breaks.len()
                 && forced_breaks[forced_index] <= block.top + BREAK_EPSILON
             {
-                if forced_breaks[forced_index] > starts.last().unwrap().clip_top + BREAK_EPSILON
-                    && block.top > starts.last().unwrap().clip_top + BREAK_EPSILON
+                if forced_breaks[forced_index] > starts.last().unwrap().content_top + BREAK_EPSILON
+                    && block.top > starts.last().unwrap().content_top + BREAK_EPSILON
                     && page_has_content
                 {
                     let clip_top = forced_breaks[forced_index].min(block.top);
                     starts.push(PageStart {
                         top: (clip_top - margin_top).max(0.0),
                         clip_top,
+                        content_top: clip_top,
                     });
                     page_has_content = false;
                 }
                 forced_index += 1;
             }
-            let current_clip_top = starts.last().unwrap().clip_top;
-            if pending_break && page_has_content && block.top > current_clip_top + BREAK_EPSILON {
+            let current_content_top = starts.last().unwrap().content_top;
+            if pending_break && page_has_content && block.top > current_content_top + BREAK_EPSILON
+            {
                 starts.push(PageStart {
                     top: (block.top - margin_top).max(0.0),
                     clip_top: block.top,
+                    content_top: block.top,
                 });
             }
             pending_break = false;
-            let current_clip_top = starts.last().unwrap().clip_top;
+            let current_content_top = starts.last().unwrap().content_top;
             let clip_bottom = starts.last().unwrap().top + page_height - margin_bottom;
             let height = block.bottom - block.top;
             // Keep an image whole: start a new page when it does not fit in
             // the space left, unless it is taller than a page even on its own
             // (then it has to be clipped, which the CSS max-height prevents).
             if block.bottom > clip_bottom
-                && block.top > current_clip_top
+                && block.top > current_content_top
                 && height <= page_content_height
             {
                 if page_has_content {
                     starts.push(PageStart {
                         top: (block.top - margin_top).max(0.0),
                         clip_top: block.top,
+                        content_top: block.top,
                     });
                 } else {
                     // Only blank space (a leading margin or padding) is above
@@ -179,6 +192,7 @@ pub(crate) fn paginate(
                     // browser does when a page begins with a full-page image.
                     let start = starts.last_mut().unwrap();
                     start.clip_top = block.top;
+                    start.content_top = block.top;
                     start.top = (block.top - margin_top).max(0.0);
                 }
             }
@@ -194,8 +208,8 @@ pub(crate) fn paginate(
         while forced_index < forced_breaks.len()
             && forced_breaks[forced_index] <= line.visual_top + BREAK_EPSILON
         {
-            if forced_breaks[forced_index] > current.clip_top + BREAK_EPSILON
-                && line.top > current.clip_top + BREAK_EPSILON
+            if forced_breaks[forced_index] > current.content_top + BREAK_EPSILON
+                && line.top > current.content_top + BREAK_EPSILON
             {
                 pending_break = true;
                 pending_break_at = Some(forced_breaks[forced_index]);
@@ -225,7 +239,7 @@ pub(crate) fn paginate(
 
         let current = starts.last().unwrap();
         let clip_bottom = current.top + page_height - margin_bottom;
-        if line.has_text && line.full_box_bottom > clip_bottom && line.top > current.clip_top {
+        if line.has_text && line.full_box_bottom > clip_bottom && line.top > current.content_top {
             starts.push(page_start_for_line(line, margin_top, page_ends_with_block));
             page_ends_with_block = false;
         }
@@ -244,6 +258,7 @@ fn page_start_for_break(line: &LineSpan, at: Option<f32>, margin_top: f32) -> Pa
     PageStart {
         top: (clip_top - margin_top).max(0.0),
         clip_top,
+        content_top: clip_top,
     }
 }
 
@@ -257,7 +272,11 @@ fn page_start_for_line(line: &LineSpan, margin_top: f32, previous_is_block: bool
         line.visual_top
     };
     let top = (clip_top - margin_top).max(0.0);
-    PageStart { top, clip_top }
+    PageStart {
+        top,
+        clip_top,
+        content_top: line.visual_top,
+    }
 }
 
 #[cfg(test)]
@@ -267,6 +286,11 @@ mod tests {
 
     /// A generated chunk: sorted, non-overlapping lines, image boxes between
     /// them, and forced breaks at some line tops.
+    /// How far a generated line's ink starts below its metric top, as real
+    /// fonts do. Keeps the property tests honest about the clip/membership
+    /// split.
+    const INK_GAP: f32 = 2.0;
+
     #[derive(Clone, Debug)]
     struct Document {
         lines: Vec<LineSpan>,
@@ -300,8 +324,8 @@ mod tests {
                                     top,
                                     visual_top: top,
                                     bottom: top + height,
-                                    full_box_bottom: top + height,
-                                    ink_top: top,
+                                    full_box_bottom: top + height + INK_GAP,
+                                    ink_top: top + INK_GAP,
                                     has_text: true,
                                 });
                                 top += height + gap;
@@ -346,7 +370,7 @@ mod tests {
         )
     }
 
-    /// The window a page renders: from its `clip_top` to the next page's, with
+    /// The window a page owns: from its `content_top` to the next page's, with
     /// the last page open-ended. Within a page, content is clipped at the
     /// page's own bottom.
     fn windows(starts: &[PageStart], page_height: f32, margin_bottom: f32) -> Vec<(f32, f32, f32)> {
@@ -354,10 +378,10 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, start)| {
-                let lower = start.clip_top;
+                let lower = start.content_top;
                 let upper = starts
                     .get(index + 1)
-                    .map_or(f32::INFINITY, |next| next.clip_top);
+                    .map_or(f32::INFINITY, |next| next.content_top);
                 let content_bottom = start.top + page_height - margin_bottom;
                 (lower, upper, content_bottom)
             })
@@ -382,7 +406,11 @@ mod tests {
     }
 
     fn start(top: f32, clip_top: f32) -> PageStart {
-        PageStart { top, clip_top }
+        PageStart {
+            top,
+            clip_top,
+            content_top: clip_top,
+        }
     }
 
     /// The page starts these inputs produced before the module split. A change
@@ -458,6 +486,8 @@ mod tests {
             for pair in starts.windows(2) {
                 prop_assert!(pair[1].clip_top > pair[0].clip_top + 0.4,
                     "pages must start strictly later: {:?}", starts);
+                prop_assert!(pair[1].content_top > pair[0].content_top + 0.4,
+                    "page content windows must start strictly later: {:?}", starts);
             }
             let page_height = doc.geometry.page_height;
             let windows = windows(&starts, page_height, doc.geometry.margin_bottom);

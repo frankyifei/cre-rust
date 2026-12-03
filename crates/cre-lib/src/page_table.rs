@@ -300,6 +300,7 @@ impl PageTable {
                         local_start: PageStart {
                             top: 0.0,
                             clip_top: 0.0,
+                            content_top: 0.0,
                         },
                         local_clip_bottom: 0.0,
                         doc_top: running_doc_top,
@@ -360,6 +361,7 @@ mod tests {
                     start: PageStart {
                         top: index as f32 * 10.0,
                         clip_top: index as f32 * 10.0,
+                        content_top: index as f32 * 10.0,
                     },
                     clip_bottom: index as f32 * 10.0 + 10.0,
                     render_height: 10.0,

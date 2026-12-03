@@ -975,11 +975,21 @@ impl Document {
         let line_base = self.page_table.chunks()[chunk_index].line_base;
         let boxes = self.with_active_chunk(chunk_index, |active| {
             let root = active.doc.root_element();
+            // End of the window this page owns: the next page's first line
+            // top. Its clip bottom is the next line's ink, which is lower -
+            // using that would count the next page's first line here too.
+            let first_page = self.page_table.chunks()[chunk_index].first_page;
+            let local_index = page.saturating_sub(first_page);
+            let content_bottom = active
+                .page_starts
+                .get(local_index + 1)
+                .map_or(clip_bottom, |next| next.content_top);
             Ok(snapshot_page_boxes(
                 root,
                 &active.lines,
                 local_start,
                 clip_bottom,
+                content_bottom,
                 line_base,
             ))
         })?;
