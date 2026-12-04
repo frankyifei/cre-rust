@@ -438,8 +438,21 @@ impl Document {
                     self.page_margin,
                 )
             };
+        // The single fixed-layout page ends where the old per-chunk clip
+        // bottom did: the page height minus the chunk's bottom margin (zero
+        // for a pre-paginated page, but stated rather than assumed).
+        let page_margin_css_bottom = css_page_geometry(
+            self.width,
+            self.height,
+            self.viewport_scale,
+            self.chunk_margins(index).bottom,
+        )
+        .2;
         let page_starts = if fixed_layout.is_some() {
-            vec![PageWindow::single_page(page_height_css)]
+            vec![PageWindow::single_page(
+                page_height_css,
+                page_margin_css_bottom,
+            )]
         } else {
             paginate(
                 &lines,

@@ -114,20 +114,23 @@ impl PageWindow {
         )
     }
 
-    /// The single page of a fixed-layout chunk, which is never paginated.
-    pub(crate) fn single_page(height: f32) -> Self {
+    /// The single page of a fixed-layout chunk, which is never paginated:
+    /// everything from the top of the page down to `height - margin_bottom`,
+    /// matching the bottom `page_chunk_clip_bottom` used to compute for it.
+    pub(crate) fn single_page(height: f32, margin_bottom: f32) -> Self {
+        let bottom = height - margin_bottom;
         Self {
             origin: 0.0,
             own_top: 0.0,
-            own_bottom: height,
+            own_bottom: bottom,
             paint_top: 0.0,
-            paint_bottom: height,
+            paint_bottom: bottom,
         }
     }
 
     /// A zero stand-in for a page of a chunk that has not been laid out yet.
     pub(crate) fn stand_in() -> Self {
-        Self::single_page(0.0)
+        Self::single_page(0.0, 0.0)
     }
 }
 

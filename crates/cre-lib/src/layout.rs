@@ -504,7 +504,10 @@ fn layout_chunk_html(
             margins.bottom,
         );
         let page_starts = if fixed_layout.is_some() {
-            vec![PageWindow::single_page(page_height_css)]
+            vec![PageWindow::single_page(
+                page_height_css,
+                page_margin_css_bottom,
+            )]
         } else {
             paginate(
                 &lines,
