@@ -169,6 +169,16 @@ pub struct TextBox {
     pub height: f32,
 }
 
+impl TextBox {
+    /// Whether the point lies on this box. Horizontally both edges count; the
+    /// bottom edge does not, so a point on the line between two stacked boxes
+    /// belongs to the lower one only and the answer never depends on which box
+    /// is tested first.
+    pub(crate) fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && x <= self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
 /// A byte range on one rendered line, used to build its box with parley's
 /// selection geometry.
 struct WordSpan<'a> {
@@ -1310,11 +1320,7 @@ impl Document {
             .ok()
             .is_some_and(|boxes| {
                 boxes.iter().any(|line| {
-                    !line.text.trim().is_empty()
-                        && position.x >= line.x
-                        && position.x <= line.x + line.width
-                        && position.y >= line.y
-                        && position.y <= line.y + line.height
+                    !line.text.trim().is_empty() && line.contains(position.x, position.y)
                 })
             })
         {
