@@ -9,6 +9,8 @@ use super::*;
 use crate::layout::{ChunkLayoutContext, LayoutParams, ViewGeometry};
 use cre_book::images::fit_cover_images;
 
+mod query;
+
 impl Document {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         Self::with_options(path, &DocumentOptions::default())
