@@ -26,7 +26,7 @@ pub struct MemoryProbe {
 impl MemoryProbe {
     pub fn detect() -> Self {
         Self {
-            available: super::chunk::memory_available_detail().map(|(bytes, _)| bytes as usize),
+            available: memory_available_detail().map(|(bytes, _)| bytes as usize),
             total: memory_total_bytes(),
             pointer_bytes: size_of::<usize>(),
             cores: std::thread::available_parallelism()
@@ -297,6 +297,42 @@ pub fn memory_total_bytes() -> Option<u64> {
     {
         None
     }
+}
+
+/// Free memory and where the figure came from, for the diagnostics page.
+pub fn memory_available_detail() -> Option<(u64, &'static str)> {
+    // Testing knob: pretend the device only has this much memory, so the
+    // chunk planner can be exercised on a desktop.
+    if let Ok(value) = std::env::var("CRE_AVAILABLE_MB")
+        && let Ok(mb) = value.trim().parse::<u64>()
+        && mb > 0
+    {
+        return Some((mb.saturating_mul(1024 * 1024), "CRE_AVAILABLE_MB"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let info = std::fs::read_to_string("/proc/meminfo").ok()?;
+        let field = |key: &str| -> Option<u64> {
+            info.lines()
+                .find(|line| line.starts_with(key))
+                .and_then(|line| line.split_whitespace().nth(1))
+                .and_then(|value| value.parse::<u64>().ok())
+        };
+        // MemAvailable exists since Linux 3.14; the Kindle PW2 runs 3.0, so
+        // fall back to the classic free+buffers+cached estimate there.
+        if let Some(available) = field("MemAvailable:") {
+            return Some((available.saturating_mul(1024), "MemAvailable"));
+        }
+        let free = field("MemFree:")?;
+        let buffers = field("Buffers:").unwrap_or(0);
+        let cached = field("Cached:").unwrap_or(0);
+        return Some((
+            (free + buffers + cached).saturating_mul(1024),
+            "MemFree+Buffers+Cached",
+        ));
+    }
+    #[allow(unreachable_code)]
+    None
 }
 
 #[cfg(test)]

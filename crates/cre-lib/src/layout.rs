@@ -156,7 +156,7 @@ impl ViewGeometry {
 /// `Document` facade.
 #[derive(Clone)]
 pub(crate) struct LayoutParams {
-    pub(crate) geometry: ViewGeometry,
+    geometry: ViewGeometry,
     font_css_size: f32,
     font_family: Option<String>,
     stylesheet: Option<String>,
@@ -178,6 +178,11 @@ impl LayoutParams {
             stylesheet,
             embedded_styles_enabled,
         }
+    }
+
+    /// The pixel height of a pre-paginated page, for the page-list pass.
+    pub(crate) fn fixed_height(&self, fixed: FixedLayout) -> f32 {
+        self.geometry.fixed_size(fixed).1
     }
 
     fn base_options(&self) -> DocumentOptions {
@@ -267,7 +272,7 @@ impl ChunkLayoutPass {
                 .map(|index| params.margins_for_chunk(fixed_layout(index)))
                 .collect(),
             fixed_heights: (0..count)
-                .map(|index| fixed_layout(index).map(|fixed| params.geometry.fixed_size(fixed).1))
+                .map(|index| fixed_layout(index).map(|fixed| params.fixed_height(fixed)))
                 .collect(),
             gate: LayoutMemoryGate::new(document.memory.layout_gate_limit()),
             trim: std::sync::Mutex::new(TrimGuard::new()),

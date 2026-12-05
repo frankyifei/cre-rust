@@ -9,7 +9,8 @@
 
 use std::fmt;
 
-use cre_book::chunk::{LAYOUT_MEMORY_RESERVE, memory_available_detail};
+use cre_book::chunk::LAYOUT_MEMORY_RESERVE;
+use cre_book::memory::memory_available_detail;
 use cre_book::memory::memory_total_bytes;
 
 use crate::{CHUNK_DOM_BYTES_PER_HTML_BYTE, ChunkSource, layout_reserve, resident_bytes};

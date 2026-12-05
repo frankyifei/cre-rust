@@ -1,6 +1,5 @@
 # Existing architectural debt suppressed by `deslop-please --allow`.
 # Fixing an entry here never fails CI; new issues not listed here fail.
-module-cycle cre_book::chunk,cre_book::memory
 module-cycle cre_book::images,cre_book::resources
 module-cycle cre_lib::document,cre_lib::layout,cre_lib::render
 tangle cre_lib::Document,cre_lib::layout::ChunkLayoutPass,cre_lib::layout::ChunkLayoutWork
