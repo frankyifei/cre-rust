@@ -1761,8 +1761,10 @@ unsafe extern "C-unwind" fn doc_props(l: *mut lua_State) -> c_int {
             ("keywords", ""),
             ("identifiers", ""),
         ];
-        if let Some(inner) = doc_lazy_ref(l).and_then(|doc| doc.inner.as_ref()) {
-            let meta = inner.metadata();
+        let meta = doc_lazy_ref(l)
+            .and_then(|doc| doc.inner.as_ref())
+            .map(|inner| inner.metadata());
+        if let Some(meta) = meta.as_ref() {
             props[0].1 = meta.title.as_deref().unwrap_or("");
             props[1].1 = meta.creator.as_deref().unwrap_or("");
             props[2].1 = meta.language.as_deref().unwrap_or("");

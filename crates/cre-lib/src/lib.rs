@@ -808,8 +808,10 @@ impl Document {
         self.current_page = first + local.min(count.saturating_sub(1));
     }
 
-    pub fn metadata(&self) -> &DocumentMetadata {
-        &self.metadata
+    /// Snapshot of the book metadata. Returned by value so callers cannot
+    /// hold a borrow into `Document` across rendering or relayout.
+    pub fn metadata(&self) -> DocumentMetadata {
+        self.metadata.clone()
     }
 
     /// Family names the book declares with `@font-face`, in declaration order.
@@ -929,8 +931,9 @@ impl Document {
         &self.page_map_source
     }
 
-    pub fn document_page_map(&self) -> &[PageMapEntry] {
-        &self.page_map
+    /// Snapshot of the book-provided page map.
+    pub fn document_page_map(&self) -> Vec<PageMapEntry> {
+        self.page_map.clone()
     }
 
     pub fn full_height(&self) -> u64 {
@@ -977,8 +980,9 @@ impl Document {
         self.current_page
     }
 
-    pub fn toc(&self) -> &[TocEntry] {
-        &self.toc
+    /// Snapshot of the table of contents.
+    pub fn toc(&self) -> Vec<TocEntry> {
+        self.toc.clone()
     }
 
     /// The book's cover, read through the resource table on demand.

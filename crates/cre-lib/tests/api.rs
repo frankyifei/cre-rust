@@ -164,8 +164,8 @@ fn document_exposes_fb2_section_toc() {
     assert!(!doc.toc().is_empty());
 
     let (href, entry_page, xpointer) = {
-        let entry = doc
-            .toc()
+        let toc = doc.toc();
+        let entry = toc
             .iter()
             .find(|entry| entry.title == "Chapter One")
             .unwrap();

@@ -329,8 +329,8 @@ fn toc_file_target_uses_the_page_of_the_title() {
     assert!(path.exists(), "missing fixture: {}", path.display());
     let options = small_page_options();
     let doc = Document::with_options(&path, &options).unwrap();
-    let entry = doc
-        .toc()
+    let toc = doc.toc();
+    let entry = toc
         .iter()
         .find(|entry| entry.title == "Chapter One")
         .expect("TOC entry")

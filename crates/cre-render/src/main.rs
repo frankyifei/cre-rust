@@ -36,8 +36,9 @@ fn main() -> Result<()> {
     println!("pages: {}", doc.page_count());
 
     if args.toc {
-        println!("toc entries: {}", doc.toc().len());
-        for entry in doc.toc() {
+        let toc = doc.toc();
+        println!("toc entries: {}", toc.len());
+        for entry in &toc {
             println!(
                 "depth={} page={} target={} title={}",
                 entry.depth,
