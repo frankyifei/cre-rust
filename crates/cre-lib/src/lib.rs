@@ -1608,6 +1608,11 @@ impl StageTimer {
         }
     }
 
+    /// Start the timing window from now, independent of construction time.
+    fn reset(&mut self) {
+        self.last = std::time::Instant::now();
+    }
+
     fn mark(&mut self, stage: &'static str) {
         if !self.enabled {
             return;

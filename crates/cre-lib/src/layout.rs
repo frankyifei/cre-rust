@@ -578,7 +578,7 @@ fn layout_chunk_html(
     };
     {
         let mut timer = StageTimer::new();
-        timer.last = std::time::Instant::now();
+        timer.reset();
         let fixed_layout = fixed_height.map(|_| true);
         // Images inside an inline `<svg>` are addressed relative to the
         // document; usvg only reads `data:` URIs, so inline them for the parse
