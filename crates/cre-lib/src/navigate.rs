@@ -459,3 +459,171 @@ impl Document {
         Ok(position.to_xpointer())
     }
 }
+
+#[allow(clippy::manual_range_contains)]
+fn is_space_char(ch: char) -> bool {
+    ch.is_whitespace()
+}
+
+fn is_punct_opening_char(ch: char) -> bool {
+    if ch.is_ascii_punctuation() {
+        matches!(ch, '\x28' | '\x5B' | '\x7B')
+    } else {
+        matches!(
+            ch,
+            '\u{FF08}'
+                | '\u{FF3B}'
+                | '\u{FF5B}'
+                | '\u{3008}'
+                | '\u{300A}'
+                | '\u{300C}'
+                | '\u{300E}'
+                | '\u{3014}'
+                | '\u{3018}'
+                | '\u{301D}'
+                | '\u{301E}'
+                | '\u{2018}'
+                | '\u{201B}'
+                | '\u{201C}'
+                | '\u{201E}'
+        )
+    }
+}
+
+#[allow(clippy::manual_range_contains)]
+fn is_punctuation_char(ch: char) -> bool {
+    if ch.is_ascii_punctuation() {
+        return true;
+    }
+    let code = ch as u32;
+    (code >= 0x3000 && code <= 0x303F)
+        || (code >= 0x2000 && code <= 0x206F)
+        || (code >= 0x2E00 && code <= 0x2E7F)
+        || (code >= 0xFF01 && code <= 0xFF0B)
+        || (code >= 0xFF1A && code <= 0xFF20)
+}
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Forward,
+    Backward,
+}
+
+#[derive(Clone, Copy)]
+enum NeighborUnit {
+    Char,
+    WordStart,
+    WordEnd,
+}
+
+struct FlatCharacter {
+    node: NodeId,
+    offset: u32,
+    ch: char,
+}
+
+fn flat_text_characters(
+    root: &Node,
+    rendered: &std::collections::HashSet<NodeId>,
+) -> Vec<FlatCharacter> {
+    let mut out = Vec::new();
+    collect_flat_characters(root, rendered, &mut out);
+    out
+}
+
+fn collect_flat_characters(
+    node: &Node,
+    rendered: &std::collections::HashSet<NodeId>,
+    out: &mut Vec<FlatCharacter>,
+) {
+    if let Some(text) = node.text_data()
+        && rendered.contains(&node.id)
+    {
+        for (offset, ch) in text.content.chars().enumerate() {
+            out.push(FlatCharacter {
+                node: node.id,
+                offset: offset as u32,
+                ch,
+            });
+        }
+    }
+    for child in node.children.iter() {
+        collect_flat_characters(node.with(*child), rendered, out);
+    }
+}
+
+fn next_word_start(flat: &[FlatCharacter], start: usize) -> Option<usize> {
+    let mut index = start.min(flat.len());
+    if flat.get(index).is_some_and(|entry| is_word_char(entry.ch)) {
+        while flat.get(index).is_some_and(|entry| is_word_char(entry.ch)) {
+            index += 1;
+        }
+    }
+    while index < flat.len() {
+        if is_word_char(flat[index].ch) && (index == 0 || !is_word_char(flat[index - 1].ch)) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+fn next_word_end(flat: &[FlatCharacter], start: usize) -> Option<usize> {
+    let mut index = start.min(flat.len());
+    while index < flat.len() && !is_word_char(flat[index].ch) {
+        index += 1;
+    }
+    if index >= flat.len() {
+        return None;
+    }
+    while index + 1 < flat.len() && is_word_char(flat[index + 1].ch) {
+        index += 1;
+    }
+    Some(index + 1)
+}
+
+fn prev_word_start(flat: &[FlatCharacter], start: usize) -> Option<usize> {
+    let mut index = start.min(flat.len());
+    if index > 0 && is_word_char(flat[index - 1].ch) {
+        index -= 1;
+        while index > 0 && is_word_char(flat[index - 1].ch) {
+            index -= 1;
+        }
+        return Some(index);
+    }
+    while index > 0 && !is_word_char(flat[index - 1].ch) {
+        index -= 1;
+    }
+    if index == 0 {
+        return None;
+    }
+    index -= 1;
+    while index > 0 && is_word_char(flat[index - 1].ch) {
+        index -= 1;
+    }
+    Some(index)
+}
+
+fn prev_word_end(flat: &[FlatCharacter], start: usize) -> Option<usize> {
+    let mut index = start.min(flat.len());
+    while index > 0 && !is_word_char(flat[index - 1].ch) {
+        index -= 1;
+    }
+    if index == 0 {
+        return None;
+    }
+    if index == start && index < flat.len() && is_word_char(flat[index].ch) {
+        while index < flat.len() && is_word_char(flat[index].ch) {
+            index += 1;
+        }
+        return Some(index);
+    }
+    while index > 0 && is_word_char(flat[index - 1].ch) {
+        index -= 1;
+    }
+    let mut end = index;
+    while end < flat.len() && is_word_char(flat[end].ch) {
+        end += 1;
+    }
+    Some(end)
+}

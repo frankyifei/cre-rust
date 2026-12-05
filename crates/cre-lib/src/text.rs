@@ -1034,3 +1034,147 @@ impl Document {
             .collect())
     }
 }
+
+/// Where a text box sits for text building: the visual line it belongs to and
+/// whether it is part of a formula.
+#[derive(Clone, Copy)]
+struct PageTextLine {
+    line_top: f32,
+    math: bool,
+}
+
+/// Whether `current` continues the visual line `previous` is on. The tokens of
+/// one formula are separate boxes on the same line, so their text is joined
+/// instead of being split into one line per glyph.
+fn continues_same_line(previous: Option<PageTextLine>, current: PageTextLine) -> bool {
+    match previous {
+        Some(previous) => {
+            current.math && previous.math && (current.line_top - previous.line_top).abs() < 1.0
+        }
+        None => false,
+    }
+}
+
+/// Joins page text boxes: a newline per visual line, nothing inside a formula.
+fn join_text_boxes<'a>(items: impl Iterator<Item = (&'a str, PageTextLine)>) -> String {
+    let mut text = String::new();
+    let mut previous: Option<PageTextLine> = None;
+    for (part, line) in items {
+        if part.trim().is_empty() {
+            continue;
+        }
+        if !text.is_empty() && !continues_same_line(previous, line) {
+            text.push('\n');
+        }
+        text.push_str(part);
+        previous = Some(line);
+    }
+    text
+}
+
+fn word_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let mut start: Option<usize> = None;
+    for (offset, ch) in text.char_indices() {
+        if is_word_char(ch) {
+            start.get_or_insert(offset);
+        } else if let Some(start) = start.take()
+            && start < offset
+        {
+            ranges.push((start, offset));
+        }
+    }
+    if let Some(start) = start
+        && start < text.len()
+    {
+        ranges.push((start, text.len()));
+    }
+    ranges
+}
+
+fn direction_matches(point: PagePosition, rect: &TextBox, direction: u32) -> bool {
+    let center_x = rect.x + rect.width * 0.5;
+    let center_y = rect.y + rect.height * 0.5;
+    match direction {
+        0 => true,
+        1 => center_x < point.x,
+        2 => center_x > point.x,
+        3 => center_y < point.y,
+        4 => center_y > point.y,
+        _ => true,
+    }
+}
+
+fn word_sort_key(
+    word: &WordHit,
+    point: PagePosition,
+    direction: u32,
+) -> (f32, f32, f32, f32, String) {
+    let Some(rect) = word.rects.first() else {
+        return (f32::INFINITY, f32::INFINITY, 0.0, 0.0, String::new());
+    };
+    let center_x = rect.x + rect.width * 0.5;
+    let center_y = rect.y + rect.height * 0.5;
+    let dx = (center_x - point.x).abs();
+    let dy = (center_y - point.y).abs();
+    let primary = match direction {
+        3 | 4 => dx + dy * 100.0,
+        _ => dx + dy,
+    };
+    (primary, 0.0, center_x, center_y, word.text.clone())
+}
+
+fn source_element_at_line_offset(
+    root: &Node,
+    line: &LineBox,
+    byte_offset: usize,
+) -> Option<NodeId> {
+    let inline_root = root.with(line.node_id);
+    let inline_layout = inline_root.element_data()?.inline_layout_data.as_ref()?;
+    let line_end = line.text_end.min(inline_layout.text.len());
+    let target = (line.text_start + byte_offset)
+        .min(line_end.saturating_sub(1))
+        .max(line.text_start);
+
+    for layout_line in inline_layout.layout.lines() {
+        let text_range = layout_line.text_range();
+        if target < text_range.start || target >= text_range.end {
+            continue;
+        }
+        for run in layout_line.runs() {
+            for cluster in run.clusters() {
+                let cluster_range = cluster.text_range();
+                if target >= cluster_range.start && target < cluster_range.end {
+                    return Some(cluster.style().brush.id);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn sorted_spine_chunks(map: &HashMap<u32, usize>) -> Vec<(u32, usize)> {
+    let mut entries = map
+        .iter()
+        .map(|(spine, chunk)| (*spine, *chunk))
+        .collect::<Vec<_>>();
+    entries.sort_unstable_by_key(|(spine, _)| *spine);
+    entries
+}
+
+pub(crate) fn common_ancestor(root: &Node, left: NodeId, right: NodeId) -> Option<NodeId> {
+    let mut ancestors = std::collections::HashSet::new();
+    let mut current = Some(left);
+    while let Some(id) = current {
+        ancestors.insert(id);
+        current = root.with(id).parent;
+    }
+    let mut current = Some(right);
+    while let Some(id) = current {
+        if ancestors.contains(&id) {
+            return Some(id);
+        }
+        current = root.with(id).parent;
+    }
+    None
+}

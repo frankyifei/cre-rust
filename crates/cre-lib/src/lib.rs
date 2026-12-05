@@ -17,6 +17,7 @@ mod layout;
 mod mathml;
 mod navigate;
 mod net;
+mod open;
 #[allow(dead_code)]
 mod page_boxes;
 mod page_table;
@@ -598,43 +599,6 @@ struct SnapshotLine {
     /// The visual line the box belongs to; a formula's tokens share it.
     line_top: f32,
     math: bool,
-}
-
-/// Where a text box sits for text building: the visual line it belongs to and
-/// whether it is part of a formula.
-#[derive(Clone, Copy)]
-struct PageTextLine {
-    line_top: f32,
-    math: bool,
-}
-
-/// Whether `current` continues the visual line `previous` is on. The tokens of
-/// one formula are separate boxes on the same line, so their text is joined
-/// instead of being split into one line per glyph.
-fn continues_same_line(previous: Option<PageTextLine>, current: PageTextLine) -> bool {
-    match previous {
-        Some(previous) => {
-            current.math && previous.math && (current.line_top - previous.line_top).abs() < 1.0
-        }
-        None => false,
-    }
-}
-
-/// Joins page text boxes: a newline per visual line, nothing inside a formula.
-fn join_text_boxes<'a>(items: impl Iterator<Item = (&'a str, PageTextLine)>) -> String {
-    let mut text = String::new();
-    let mut previous: Option<PageTextLine> = None;
-    for (part, line) in items {
-        if part.trim().is_empty() {
-            continue;
-        }
-        if !text.is_empty() && !continues_same_line(previous, line) {
-            text.push('\n');
-        }
-        text.push_str(part);
-        previous = Some(line);
-    }
-    text
 }
 
 pub struct Document {
@@ -1231,7 +1195,7 @@ impl Document {
             let root = active.doc.root_element();
             let start_id = xpointer::resolve_element_position(root, &start_position)?;
             let end_id = xpointer::resolve_element_position(root, &end_position)?;
-            let ancestor = common_ancestor(root, start_id, end_id).unwrap_or(start_id);
+            let ancestor = text::common_ancestor(root, start_id, end_id).unwrap_or(start_id);
             Ok(Some(root.with(ancestor).outer_html()))
         })
     }
@@ -1250,7 +1214,7 @@ impl Document {
             .get(&spine_index)
             .copied()
             .or_else(|| {
-                sorted_spine_chunks(&self.spine_to_chunk)
+                text::sorted_spine_chunks(&self.spine_to_chunk)
                     .into_iter()
                     .filter(|(index, _)| *index <= spine_index)
                     .max_by_key(|(index, _)| *index)
@@ -1258,359 +1222,6 @@ impl Document {
             })
             .context("XPointer spine fragment is outside the rendered document")
     }
-}
-
-#[allow(clippy::manual_range_contains)]
-fn is_space_char(ch: char) -> bool {
-    ch.is_whitespace()
-}
-
-fn is_punct_opening_char(ch: char) -> bool {
-    if ch.is_ascii_punctuation() {
-        matches!(ch, '\x28' | '\x5B' | '\x7B')
-    } else {
-        matches!(
-            ch,
-            '\u{FF08}'
-                | '\u{FF3B}'
-                | '\u{FF5B}'
-                | '\u{3008}'
-                | '\u{300A}'
-                | '\u{300C}'
-                | '\u{300E}'
-                | '\u{3014}'
-                | '\u{3018}'
-                | '\u{301D}'
-                | '\u{301E}'
-                | '\u{2018}'
-                | '\u{201B}'
-                | '\u{201C}'
-                | '\u{201E}'
-        )
-    }
-}
-
-#[allow(clippy::manual_range_contains)]
-fn is_punctuation_char(ch: char) -> bool {
-    if ch.is_ascii_punctuation() {
-        return true;
-    }
-    let code = ch as u32;
-    (code >= 0x3000 && code <= 0x303F)
-        || (code >= 0x2000 && code <= 0x206F)
-        || (code >= 0x2E00 && code <= 0x2E7F)
-        || (code >= 0xFF01 && code <= 0xFF0B)
-        || (code >= 0xFF1A && code <= 0xFF20)
-}
-
-fn validate_options(options: &DocumentOptions) -> Result<()> {
-    if options.width == 0 || options.height == 0 || options.layout_height == 0 {
-        bail!("width, height, and layout_height must be positive");
-    }
-    if !options.font_size.is_finite() || options.font_size <= 0.0 {
-        bail!("font_size must be a positive finite number");
-    }
-    if !options.viewport_scale.is_finite() || options.viewport_scale <= 0.0 {
-        bail!("viewport_scale must be a positive finite number");
-    }
-    Ok(())
-}
-
-fn detect_format(path: &Path) -> DocumentFormat {
-    // Palm Database files are identified by their header, not their extension:
-    // `.azw` holds either a MOBI 6 or a KF8 payload, and DFT files are often
-    // renamed. `sniff_pdb_format` only reads the header.
-    if let Some(format) = sniff_pdb_format(path) {
-        return format;
-    }
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase()
-        .as_str()
-    {
-        "fb2" => DocumentFormat::Fb2,
-        "txt" => DocumentFormat::Txt,
-        "md" | "markdown" => DocumentFormat::Markdown,
-        "html" | "htm" | "xhtml" | "xml" => DocumentFormat::Html,
-        "mobi" | "prc" | "azw" | "pdb" => DocumentFormat::Mobi,
-        "azw3" => DocumentFormat::Azw3,
-        _ => DocumentFormat::Epub,
-    }
-}
-
-/// Reads just enough of a Palm Database file to tell MOBI 6 from KF8.
-///
-/// Both are `BOOKMOBI` containers; the MOBI header's version (8) plus a skeleton
-/// table (no `0xFFFFFFFF`) means the payload is KF8/AZW3.
-fn sniff_pdb_format(path: &Path) -> Option<DocumentFormat> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut header = [0u8; 82];
-    file.read_exact(&mut header).ok()?;
-    if &header[60..68] != b"BOOKMOBI" && &header[60..68] != b"TEXTREAd" {
-        return None;
-    }
-    if &header[60..68] == b"TEXTREAd" {
-        return Some(DocumentFormat::Mobi);
-    }
-    let record0 = u32::from_be_bytes([header[78], header[79], header[80], header[81]]) as u64;
-    file.seek(SeekFrom::Start(record0)).ok()?;
-    let mut mobi = [0u8; 0x110];
-    let read = file.read(&mut mobi).ok()?;
-    let mobi = &mobi[..read];
-    if mobi.len() < 0x104 {
-        return Some(DocumentFormat::Mobi);
-    }
-    let version = u32::from_be_bytes([mobi[36], mobi[37], mobi[38], mobi[39]]);
-    let skeleton = u32::from_be_bytes([mobi[0xFC], mobi[0xFD], mobi[0xFE], mobi[0xFF]]);
-    if version == 8 && skeleton != 0xFFFF_FFFF {
-        return Some(DocumentFormat::Azw3);
-    }
-    Some(DocumentFormat::Mobi)
-}
-
-fn resolve_font_path(options: &DocumentOptions) -> Result<PathBuf> {
-    if let Some(path) = options.font_path.as_ref() {
-        return Ok(path.clone());
-    }
-    Ok(PathBuf::from(
-        std::env::var("CRE_FONT_PATH")
-            .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf".to_string()),
-    ))
-}
-
-fn word_ranges(text: &str) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
-    let mut start: Option<usize> = None;
-    for (offset, ch) in text.char_indices() {
-        if is_word_char(ch) {
-            start.get_or_insert(offset);
-        } else if let Some(start) = start.take()
-            && start < offset
-        {
-            ranges.push((start, offset));
-        }
-    }
-    if let Some(start) = start
-        && start < text.len()
-    {
-        ranges.push((start, text.len()));
-    }
-    ranges
-}
-
-fn direction_matches(point: PagePosition, rect: &TextBox, direction: u32) -> bool {
-    let center_x = rect.x + rect.width * 0.5;
-    let center_y = rect.y + rect.height * 0.5;
-    match direction {
-        0 => true,
-        1 => center_x < point.x,
-        2 => center_x > point.x,
-        3 => center_y < point.y,
-        4 => center_y > point.y,
-        _ => true,
-    }
-}
-
-fn word_sort_key(
-    word: &WordHit,
-    point: PagePosition,
-    direction: u32,
-) -> (f32, f32, f32, f32, String) {
-    let Some(rect) = word.rects.first() else {
-        return (f32::INFINITY, f32::INFINITY, 0.0, 0.0, String::new());
-    };
-    let center_x = rect.x + rect.width * 0.5;
-    let center_y = rect.y + rect.height * 0.5;
-    let dx = (center_x - point.x).abs();
-    let dy = (center_y - point.y).abs();
-    let primary = match direction {
-        3 | 4 => dx + dy * 100.0,
-        _ => dx + dy,
-    };
-    (primary, 0.0, center_x, center_y, word.text.clone())
-}
-
-fn source_element_at_line_offset(
-    root: &Node,
-    line: &LineBox,
-    byte_offset: usize,
-) -> Option<NodeId> {
-    let inline_root = root.with(line.node_id);
-    let inline_layout = inline_root.element_data()?.inline_layout_data.as_ref()?;
-    let line_end = line.text_end.min(inline_layout.text.len());
-    let target = (line.text_start + byte_offset)
-        .min(line_end.saturating_sub(1))
-        .max(line.text_start);
-
-    for layout_line in inline_layout.layout.lines() {
-        let text_range = layout_line.text_range();
-        if target < text_range.start || target >= text_range.end {
-            continue;
-        }
-        for run in layout_line.runs() {
-            for cluster in run.clusters() {
-                let cluster_range = cluster.text_range();
-                if target >= cluster_range.start && target < cluster_range.end {
-                    return Some(cluster.style().brush.id);
-                }
-            }
-        }
-    }
-    None
-}
-
-#[derive(Clone, Copy)]
-enum Direction {
-    Forward,
-    Backward,
-}
-
-#[derive(Clone, Copy)]
-enum NeighborUnit {
-    Char,
-    WordStart,
-    WordEnd,
-}
-
-struct FlatCharacter {
-    node: NodeId,
-    offset: u32,
-    ch: char,
-}
-
-fn flat_text_characters(
-    root: &Node,
-    rendered: &std::collections::HashSet<NodeId>,
-) -> Vec<FlatCharacter> {
-    let mut out = Vec::new();
-    collect_flat_characters(root, rendered, &mut out);
-    out
-}
-
-fn collect_flat_characters(
-    node: &Node,
-    rendered: &std::collections::HashSet<NodeId>,
-    out: &mut Vec<FlatCharacter>,
-) {
-    if let Some(text) = node.text_data()
-        && rendered.contains(&node.id)
-    {
-        for (offset, ch) in text.content.chars().enumerate() {
-            out.push(FlatCharacter {
-                node: node.id,
-                offset: offset as u32,
-                ch,
-            });
-        }
-    }
-    for child in node.children.iter() {
-        collect_flat_characters(node.with(*child), rendered, out);
-    }
-}
-
-fn next_word_start(flat: &[FlatCharacter], start: usize) -> Option<usize> {
-    let mut index = start.min(flat.len());
-    if flat.get(index).is_some_and(|entry| is_word_char(entry.ch)) {
-        while flat.get(index).is_some_and(|entry| is_word_char(entry.ch)) {
-            index += 1;
-        }
-    }
-    while index < flat.len() {
-        if is_word_char(flat[index].ch) && (index == 0 || !is_word_char(flat[index - 1].ch)) {
-            return Some(index);
-        }
-        index += 1;
-    }
-    None
-}
-
-fn next_word_end(flat: &[FlatCharacter], start: usize) -> Option<usize> {
-    let mut index = start.min(flat.len());
-    while index < flat.len() && !is_word_char(flat[index].ch) {
-        index += 1;
-    }
-    if index >= flat.len() {
-        return None;
-    }
-    while index + 1 < flat.len() && is_word_char(flat[index + 1].ch) {
-        index += 1;
-    }
-    Some(index + 1)
-}
-
-fn prev_word_start(flat: &[FlatCharacter], start: usize) -> Option<usize> {
-    let mut index = start.min(flat.len());
-    if index > 0 && is_word_char(flat[index - 1].ch) {
-        index -= 1;
-        while index > 0 && is_word_char(flat[index - 1].ch) {
-            index -= 1;
-        }
-        return Some(index);
-    }
-    while index > 0 && !is_word_char(flat[index - 1].ch) {
-        index -= 1;
-    }
-    if index == 0 {
-        return None;
-    }
-    index -= 1;
-    while index > 0 && is_word_char(flat[index - 1].ch) {
-        index -= 1;
-    }
-    Some(index)
-}
-
-fn prev_word_end(flat: &[FlatCharacter], start: usize) -> Option<usize> {
-    let mut index = start.min(flat.len());
-    while index > 0 && !is_word_char(flat[index - 1].ch) {
-        index -= 1;
-    }
-    if index == 0 {
-        return None;
-    }
-    if index == start && index < flat.len() && is_word_char(flat[index].ch) {
-        while index < flat.len() && is_word_char(flat[index].ch) {
-            index += 1;
-        }
-        return Some(index);
-    }
-    while index > 0 && is_word_char(flat[index - 1].ch) {
-        index -= 1;
-    }
-    let mut end = index;
-    while end < flat.len() && is_word_char(flat[end].ch) {
-        end += 1;
-    }
-    Some(end)
-}
-
-fn sorted_spine_chunks(map: &HashMap<u32, usize>) -> Vec<(u32, usize)> {
-    let mut entries = map
-        .iter()
-        .map(|(spine, chunk)| (*spine, *chunk))
-        .collect::<Vec<_>>();
-    entries.sort_unstable_by_key(|(spine, _)| *spine);
-    entries
-}
-
-fn common_ancestor(root: &Node, left: NodeId, right: NodeId) -> Option<NodeId> {
-    let mut ancestors = std::collections::HashSet::new();
-    let mut current = Some(left);
-    while let Some(id) = current {
-        ancestors.insert(id);
-        current = root.with(id).parent;
-    }
-    let mut current = Some(right);
-    while let Some(id) = current {
-        if ancestors.contains(&id) {
-            return Some(id);
-        }
-        current = root.with(id).parent;
-    }
-    None
 }
 
 /// Collects the images a page carries only as a size placeholder, with the
@@ -1729,37 +1340,8 @@ fn place_image_node(
     }
 }
 
-fn epub_cover_image(book: &EpubBook) -> Option<String> {
-    let item = book
-        .manifest
-        .iter()
-        .find(|item| {
-            item.properties
-                .split_whitespace()
-                .any(|property| property == "cover-image")
-        })
-        .or_else(|| {
-            book.manifest.iter().find(|item| {
-                item.id.eq_ignore_ascii_case("cover")
-                    || item
-                        .href
-                        .rsplit('/')
-                        .next()
-                        .is_some_and(|name| name.to_ascii_lowercase().starts_with("cover"))
-            })
-        })?;
-    Some(normalize_path(&item.href))
-}
-
-fn split_toc_href(href: &str) -> (&str, Option<&str>) {
-    match href.find('#') {
-        Some(index) => (&href[..index], Some(&href[index + 1..])),
-        None => (href, None),
-    }
-}
-
 pub fn resolve_font_paths(options: &DocumentOptions) -> Result<Vec<PathBuf>> {
-    let main_path = resolve_font_path(options)?;
+    let main_path = open::resolve_font_path(options)?;
     let mut paths = vec![main_path];
     for fallback_path in options.fallback_font_paths.iter() {
         if !paths.iter().any(|existing| existing == fallback_path) {
@@ -1878,6 +1460,7 @@ pub(crate) use geometry::{StageTimer, collect_lines, paginate};
 pub(crate) use hyperlinks::*;
 pub(crate) use image_boxes::placed_image_area;
 pub(crate) use mathml::{base_style_block_is_marker, fit_stretched_fences};
+pub(crate) use open::{detect_format, epub_cover_image, validate_options};
 pub(crate) use page_boxes::{
     css_page_geometry, page_for_node, page_for_spine_node, selection_box_span,
 };

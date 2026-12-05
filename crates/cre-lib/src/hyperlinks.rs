@@ -98,7 +98,7 @@ pub(crate) fn word_byte_range(text: &str, byte_offset: usize) -> Option<(usize, 
 
 /// Resource key and fragment of an href, decoded and normalized.
 pub(crate) fn href_key(href: &str) -> (String, Option<String>) {
-    let (path, fragment) = crate::split_toc_href(href);
+    let (path, fragment) = split_toc_href(href);
     let path = if path.contains("://") {
         url::Url::parse(path)
             .map(|url| {
@@ -139,4 +139,11 @@ pub(crate) fn provisional_page_for_href(
 ) -> Option<usize> {
     let (path, _fragment) = href_key(href);
     first_pages.get(&path).copied()
+}
+
+fn split_toc_href(href: &str) -> (&str, Option<&str>) {
+    match href.find('#') {
+        Some(index) => (&href[..index], Some(&href[index + 1..])),
+        None => (href, None),
+    }
 }
