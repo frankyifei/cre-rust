@@ -1,6 +1,6 @@
 # Refactor progress
 
-Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 5 tangle removed).
+Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 5 completed).
 
 Authoritative plan: REFACTOR_PLAN.md. Status below is derived from the code,
 the allowlist and the test suite, not from plan wording.
@@ -34,53 +34,50 @@ the allowlist and the test suite, not from plan wording.
   PaintCache::scratch are behind methods (6423996, c5e53f0, 8561a52,
   428804b). Remaining: cre-pdb shallow-module (33/65) and the cre-epub
   4,227-line file.
-- Phase 5 (mostly complete). render_element is the only MathML dispatcher;
-  dispatch_node now injects itself as a DispatchFn into layout handlers, so
-  the 14-function handler/dispatcher tangle is gone (059a97d). The 2,954-line
-  lib.rs was split into font.rs, metrics.rs, render.rs and tests.rs with a
-  229-line facade (ac278b8). Remaining: render.rs is 2,077 lines, above the
-  2,000-line goal.
+- Phase 5 (completed). dispatch_node is the only MathML dispatcher; it
+  injects itself as a DispatchFn into layout handlers, so the 14-function
+  handler/dispatcher tangle is gone (059a97d). The 2,954-line lib.rs was
+  split into font.rs, metrics.rs, render.rs and tests.rs with a 229-line
+  facade (ac278b8). Pure measurement/token/escape helpers moved to
+  measure.rs (f746841), leaving render.rs at 1,689 lines; both files are
+  below the 2,000-line target and the MathML long-file entry is gone.
 - Phase 7 (completed early with Phase 2). cre-lib/tests has eight entries
   after grouping (3b98b8d).
 
 ## Baseline at the start of this run
 
-- Working tree clean, HEAD e5093f1.
-- .deslop-please.allow: 5 diagnostics (1 MathML tangle, cre-pdb shallow-module,
-  three long files: cre-epub 4,227; cre-mathml 2,954; cre-paint 3,830).
-- deslop-please --allow was green; all previous phase gates were green at HEAD.
+- Working tree clean, HEAD 9861dbb (end of the previous automated run).
+- .deslop-please.allow: 4 diagnostics (cre-pdb shallow-module; three long
+  files: cre-epub 4,227; cre-mathml render.rs 2,077; cre-paint 3,830).
+- deslop-please --allow green; all phase gates were green at HEAD.
 
 ## This run
 
-Four focused commits advanced Phase 5:
+One focused commit completed Phase 5:
 
-- d8442da - refreshed the progress record from code and allowlist.
-- ac278b8 - split the MathML renderer, font discovery, metrics and tests into
-  four modules; lib.rs is now a 229-line public facade.
-- 059a97d - injected the dispatcher as a function pointer into layout handlers,
-  removed the MathML tangle allowlist entry, and retargeted the long-file entry
-  from lib.rs to render.rs. The deslop ratchet is down to 4 diagnostics.
-- 6d04992 - restored MathFont::from_font_datas, dropped accidentally by the
-  split; the full workspace build caught the missing public API.
+- f746841 - moved the estimate/token/escape helpers out of render.rs into a
+  new measure.rs module, imported explicitly by the layout handlers. This is a
+  mechanical move with no behaviour change; the MathML long-file allowlist
+  entry was removed, taking the ratchet from 4 to 3 diagnostics.
 
-End-of-run gates at HEAD 6d04992, all green:
+End-of-run gates at HEAD f746841, all green:
 - `cargo fmt --check`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace`, with `CRE_GOLDEN_EPUB=~/ebooks/3.epub` and
   `CRE_CONSISTENCY_EPUB=~/ebooks/jk.epub`: 32 MathML fixtures, 54 cre-lib unit
-  tests and 106 cre-lib integration tests pass; golden page counts and the
-  cross-consumer agreement check are unchanged.
-- `deslop-please --allow .deslop-please.allow` (4 allowed diagnostics).
+  tests and 106 cre-lib integration tests pass, including golden page counts
+  and the configured-EPUB cross-consumer agreement checks.
+- `deslop-please --allow .deslop-please.allow` (3 allowed diagnostics).
 - Working tree clean.
 
 ## Next step
 
-Split render.rs below 2,000 lines: move the estimates/helpers (roughly
-`estimate_*`, `operator_class`, token/fence utilities) into a `measure.rs`
-module. This is a mechanical move with no logic change. After that Phase 5
-is complete and the next phase is Phase 6 (cre-paint split, including the
-shallow cre-pdb module left from Phase 4).
+Phase 6: split `cre-paint/src/lib.rs` (3,830 lines) into raster, glyphs,
+images and shadows modules behind a facade, keeping pixel behaviour
+bit-identical. In the same phase, deepen `cre-pdb` to clear the remaining
+`shallow-module` diagnostic (33 of 65 functions public) left from Phase 4.
 
 ## Blockers
 
-No code blockers. Undecided questions in plan section 9 do not block Phase 5.
+No code blockers. Undecided questions in plan section 9 (reviewed and
+accepted in ef8e645) do not block Phase 6.
