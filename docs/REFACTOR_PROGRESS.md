@@ -49,30 +49,27 @@ star-shaped rewrite are still outstanding; they are independent of P3.
 
 ## Baseline at the start of this run
 
-- Working tree clean at start; HEAD e1732e6.
+- Working tree clean at start; HEAD 4b67287. Committed 54dc5be this run.
 - .deslop-please.allow: 12 diagnostics (1 tangle, 4 field-leak, 1
   shallow-module, 2 wide-directory, 4 long-file).
-- cre-lua/src/lib.rs: 1,183 lines; cre-lua/src/: 6 entries.
+- cre-lua/src/lib.rs: 1,204 lines; cre-lua/src/: 6 entries.
 
 ## This run
 
-- b3feefd: FFI safety fixes described above (one focused commit, English
-  message). Working tree is clean at HEAD after the commit.
-- Final gates all green at HEAD: cargo fmt --check,
-  cargo clippy --workspace --all-targets -- -D warnings,
-  cargo test --workspace (327 tests, zero failures),
-  deslop-please --allow .deslop-please.allow (12 allowed, no new issues).
-- Release build check: `nm -D target/release/libcre_lua.so` exports only
-  luaopen_cre, identical to the previous phase's symbol list.
+- Moved the two field-writing free functions onto Doc methods; all four cre_lua
+  field leaks disappeared and the allowlist shrank from 12 to 8 entries.
+- Final gates all green at HEAD 54dc5be: cargo fmt --check, cargo clippy
+  --workspace --all-targets -- -D warnings, cargo test --workspace (327
+  tests, zero failures), deslop-please --allow .deslop-please.allow (8
+  allowed, no new issues).
+- Release nm still exports only luaopen_cre; no Lua ABI change.
 
 ## Next step
 
-Add Doc sub-structs (ViewSettings, FontState, SelectionState, PageMapState,
-HistoryState, RenderSettings, DocCore) and move the free functions that still
-read inner/font fields onto Doc methods, clearing the last four field-leak
-entries. Then resume the Phase 2 facade split (document/ subdirectory) and
-plan Phase 5's genuine MathML dispatcher rewrite (renaming render_children
-will not clear the tangle).
+After the field leaks are closed, resume the Phase 2 facade split
+(document/ subdirectory, cre-lib/src/ below 15 entries) and plan Phase 5's
+genuine MathML star-shaped rewrite; renaming render_children will not
+clear the tangle.
 
 A real Lua-level regression test for a forged self argument was not added:
 `cargo test -p cre-lua` cannot link against mlua's LuaJIT symbols in this
