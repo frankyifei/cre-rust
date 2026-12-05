@@ -995,6 +995,34 @@ impl Document {
         self.rebuild_font_context();
     }
 
+    /// Snapshot of the inputs a layout pass needs. The pass owns everything
+    /// here, so it can run on a worker while the reader keeps using this
+    /// document.
+    pub(crate) fn layout_context(&self, count: usize) -> crate::layout::ChunkLayoutContext {
+        let params = self.layout_params();
+        let fixed_layout = |index: usize| self.fixed_layouts.get(index).and_then(|fixed| *fixed);
+        crate::layout::ChunkLayoutContext::new(
+            Arc::clone(&self.sources),
+            self.base_url.clone(),
+            self.net.clone(),
+            Arc::clone(&self.font_context),
+            self.font_blobs.clone(),
+            self.resources.clone(),
+            self.embedded_fonts_flag
+                .load(std::sync::atomic::Ordering::SeqCst),
+            (0..count)
+                .map(|index| params.options_for_chunk(fixed_layout(index)))
+                .collect(),
+            (0..count)
+                .map(|index| params.margins_for_chunk(fixed_layout(index)))
+                .collect(),
+            (0..count)
+                .map(|index| fixed_layout(index).map(|fixed| params.fixed_height(fixed)))
+                .collect(),
+            self.memory,
+        )
+    }
+
     /// Rebuilds the layout font context from the blobs it already holds, for
     /// when the selected family changed but the files did not (a collection
     /// holds several families in one file).

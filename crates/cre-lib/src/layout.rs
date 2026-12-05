@@ -249,9 +249,10 @@ impl LayoutParams {
     }
 }
 
-/// Everything a layout worker needs from the document, without borrowing it.
-/// `Document` owns `RefCell` caches and is not `Send`, so a pass snapshots the
-/// immutable inputs once and the worker owns the snapshot.
+/// Everything a layout worker needs, resolved once by the document
+/// orchestration layer. No `Document` method builds or reads this value: the
+/// worker owns the snapshot, because `Document` holds `RefCell` caches and is
+/// not `Send`.
 #[derive(Clone)]
 pub(crate) struct ChunkLayoutContext {
     sources: Arc<[ChunkSource]>,
@@ -268,31 +269,33 @@ pub(crate) struct ChunkLayoutContext {
 }
 
 impl ChunkLayoutContext {
-    /// Resolves everything a pass needs, once.
-    pub(crate) fn resolve(document: &Document, count: usize) -> Self {
-        let params = document.layout_params();
-        let fixed_layout =
-            |index: usize| document.fixed_layouts.get(index).and_then(|fixed| *fixed);
+    /// Builds the snapshot from already-resolved inputs.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        sources: Arc<[ChunkSource]>,
+        base_url: String,
+        net: Arc<dyn NetProvider>,
+        font_context: Arc<FontContext>,
+        font_blobs: Vec<FontBlob>,
+        resources: ResourceSource,
+        embedded_fonts: bool,
+        options: Vec<DocumentOptions>,
+        margins: Vec<PageMargins>,
+        fixed_heights: Vec<Option<f32>>,
+        memory: MemoryPolicy,
+    ) -> Self {
         Self {
-            sources: Arc::clone(&document.sources),
-            base_url: document.base_url.clone(),
-            net: document.net.clone(),
-            font_context: Arc::clone(&document.font_context),
-            font_blobs: document.font_blobs.clone(),
-            resources: document.resources.clone(),
-            embedded_fonts: document
-                .embedded_fonts_flag
-                .load(std::sync::atomic::Ordering::SeqCst),
-            options: (0..count)
-                .map(|index| params.options_for_chunk(fixed_layout(index)))
-                .collect(),
-            margins: (0..count)
-                .map(|index| params.margins_for_chunk(fixed_layout(index)))
-                .collect(),
-            fixed_heights: (0..count)
-                .map(|index| fixed_layout(index).map(|fixed| params.fixed_height(fixed)))
-                .collect(),
-            memory: document.memory,
+            sources,
+            base_url,
+            net,
+            font_context,
+            font_blobs,
+            resources,
+            embedded_fonts,
+            options,
+            margins,
+            fixed_heights,
+            memory,
         }
     }
 }
@@ -1024,7 +1027,7 @@ impl Document {
         let cancel_source = Arc::clone(&cancel);
         // The pass owns everything the worker needs; `Document` itself is not
         // `Send`, and both memory safeguards travel with the pass.
-        let pass = ChunkLayoutPass::new(ChunkLayoutContext::resolve(self, self.sources.len()));
+        let pass = ChunkLayoutPass::new(self.layout_context(self.sources.len()));
         let total = indices.len();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -1187,7 +1190,7 @@ impl Document {
             return Ok(());
         }
         let anchor = self.current_anchor();
-        let pass = ChunkLayoutPass::new(ChunkLayoutContext::resolve(self, self.sources.len()));
+        let pass = ChunkLayoutPass::new(self.layout_context(self.sources.len()));
         for index in missing {
             // Only the page metadata is needed here; the DOM of the chunk that
             // is on screen stays the active one.
@@ -1250,7 +1253,7 @@ impl Document {
             .unwrap_or(0);
         // Everything the pass needs, resolved once: options, margins, page
         // heights and the two memory safeguards.
-        let pass = ChunkLayoutPass::new(ChunkLayoutContext::resolve(self, count));
+        let pass = ChunkLayoutPass::new(self.layout_context(count));
         let pass_started = std::time::Instant::now();
         let rss_before = resident_bytes();
         let (probe_layout, doc, lines, page_starts) = pass.layout(probe_index)?;
