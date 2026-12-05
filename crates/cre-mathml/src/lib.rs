@@ -403,7 +403,7 @@ fn rewrite_fragment(fragment: &str, metrics: MathMetrics) -> Option<String> {
         .replace("&ensp;", "&#8194;");
     let doc = Document::parse(&normalized).ok()?;
     let node = doc.root_element();
-    Some(render_node(
+    Some(dispatch_node(
         node,
         Ctx {
             display: false,
@@ -568,32 +568,31 @@ fn span_with(
     format_span(node, classes, &style, extra_attrs, content)
 }
 
-impl Ctx {
-    /// The context for content inside a script, which the stylesheet already
-    /// draws one level down.
-    fn script(self) -> Self {
-        Self {
-            script_level: (self.script_level + 1).min(3),
-            ..self
-        }
+/// The context for content inside a script, which the stylesheet already
+/// draws one level down.
+fn script_ctx(ctx: Ctx) -> Ctx {
+    Ctx {
+        script_level: (ctx.script_level + 1).min(3),
+        ..ctx
     }
 }
 
-fn render_node(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn dispatch_node(node: Node<'_, '_>, ctx: Ctx) -> String {
     if node.is_text() {
         return escape_html(node.text().unwrap_or_default());
     }
     if !node.is_element() {
-        return render_children(node, ctx);
+        let mut out = String::new();
+        for child in node.children() {
+            out.push_str(&dispatch_node(child, ctx));
+        }
+        return out;
     }
     let name = node.tag_name().name().to_ascii_lowercase();
     match name.as_str() {
         "math" => {
             let display = node.attribute("display").unwrap_or("inline") == "block";
             let ctx = Ctx { display, ..ctx };
-            // Author CSS (a class, inline style or background) turns the
-            // formula into a box so its border and padding are laid out; an
-            // unstyled formula keeps the plain inline box it always had.
             let styled = node.attribute("class").is_some()
                 || node.attribute("style").is_some()
                 || node.attribute("mathbackground").is_some();
@@ -610,17 +609,17 @@ fn render_node(node: Node<'_, '_>, ctx: Ctx) -> String {
                     "data-display=\"{}\"",
                     if display { "block" } else { "inline" }
                 ),
-                &render_row(node, ctx),
+                &render_sequence(node, ctx),
             )
         }
         "semantics" => node
             .children()
             .find(|child| child.is_element())
-            .map(|child| render_node(child, ctx))
+            .map(|child| dispatch_node(child, ctx))
             .unwrap_or_default(),
         "annotation" | "annotation-xml" | "none" | "mprescripts" => String::new(),
-        "mrow" => render_row(node, ctx),
-        "mi" => render_mi(node, ctx),
+        "mrow" => render_sequence(node, ctx),
+        "mi" => render_identifier(node, ctx),
         "mn" => span_with(
             node,
             "cre-mn",
@@ -628,7 +627,7 @@ fn render_node(node: Node<'_, '_>, ctx: Ctx) -> String {
             "",
             &escape_html(&token_text(node)),
         ),
-        "mo" => render_mo(node, ctx, &token_text(node), 1.0, 1.0, false, true),
+        "mo" => emit_operator(node, ctx, &token_text(node), 1.0, 1.0, false, true),
         "mtext" | "ms" => {
             let variant = variant_css(node, ctx);
             let style = if variant.is_empty() {
@@ -645,27 +644,37 @@ fn render_node(node: Node<'_, '_>, ctx: Ctx) -> String {
             )
         }
         "mspace" => render_mspace(node),
-        "mpadded" => render_mpadded(node, ctx),
-        "msup" => render_script(node, ctx, ScriptKind::Sup),
-        "msub" => render_script(node, ctx, ScriptKind::Sub),
-        "msubsup" => render_scripts(node, ctx),
-        "munder" => render_limits(node, ctx, false, true),
-        "mover" => render_limits(node, ctx, true, false),
-        "munderover" => render_limits(node, ctx, true, true),
-        "mfrac" => render_fraction(node, ctx),
-        "msqrt" => render_sqrt(node, ctx),
-        "mroot" => render_root(node, ctx),
-        "mfenced" => render_fenced(node, ctx),
-        "mtable" => render_table(node, ctx),
-        "mtr" | "mtd" | "mth" => render_children(node, ctx),
-        "mstyle" => render_style(node, ctx),
+        "mpadded" => layout_padding(node, ctx),
+        "msup" => layout_script(node, ctx, ScriptKind::Sup),
+        "msub" => layout_script(node, ctx, ScriptKind::Sub),
+        "msubsup" => layout_scripts(node, ctx),
+        "munder" => layout_limits(node, ctx, false, true),
+        "mover" => layout_limits(node, ctx, true, false),
+        "munderover" => layout_limits(node, ctx, true, true),
+        "mfrac" => layout_fraction(node, ctx),
+        "msqrt" => layout_sqrt(node, ctx),
+        "mroot" => layout_root(node, ctx),
+        "mfenced" => layout_fences(node, ctx),
+        "mtable" => layout_table(node, ctx),
+        "mtr" | "mtd" | "mth" => node
+            .children()
+            .filter(|c| c.is_element())
+            .map(|c| dispatch_node(c, ctx))
+            .collect::<String>(),
+        "mstyle" => style_attributes(node, ctx),
         "merror" => format!(
             "<span class=\"cre-merror\">{}</span>",
-            render_children(node, ctx)
+            node.children()
+                .filter(|c| c.is_element())
+                .map(|c| dispatch_node(c, ctx))
+                .collect::<String>()
         ),
         "mphantom" => format!(
             "<span class=\"cre-mphantom\">{}</span>",
-            render_children(node, ctx)
+            node.children()
+                .filter(|c| c.is_element())
+                .map(|c| dispatch_node(c, ctx))
+                .collect::<String>()
         ),
         // MathML renders the selected child only (default: the first). The
         // others are tooltips/toggle alternatives, and drawing them would put
@@ -680,27 +689,23 @@ fn render_node(node: Node<'_, '_>, ctx: Ctx) -> String {
                 .filter(|child| child.is_element())
                 .nth(selection - 1)
                 .or_else(|| node.children().find(|child| child.is_element()))
-                .map(|child| render_node(child, ctx))
+                .map(|child| dispatch_node(child, ctx))
                 .unwrap_or_default()
         }
-        "menclose" => render_menclose(node, ctx),
-        "mmultiscripts" => render_multiscripts(node, ctx),
-        _ => render_children(node, ctx),
+        "menclose" => layout_enclose(node, ctx),
+        "mmultiscripts" => layout_multiscripts(node, ctx),
+        _ => node
+            .children()
+            .filter(|c| c.is_element())
+            .map(|c| dispatch_node(c, ctx))
+            .collect::<String>(),
     }
-}
-
-fn render_children(node: Node<'_, '_>, ctx: Ctx) -> String {
-    let mut out = String::new();
-    for child in element_children(node) {
-        out.push_str(&render_node(child, ctx));
-    }
-    out
 }
 
 /// Row-like container. Fences stretch to the content they enclose: either a
 /// matching fence in the same row or, for unmatched fences, the adjacent
 /// item (the tall table after a piecewise brace, for example).
-fn render_row(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn render_sequence(node: Node<'_, '_>, ctx: Ctx) -> String {
     let children: Vec<Node> = element_children(node).collect();
     // The text of every `<mo>`, read once. The fence logic below asks about
     // the same operators from the stretch pass, the group pass and the render
@@ -798,7 +803,7 @@ fn render_row(node: Node<'_, '_>, ctx: Ctx) -> String {
             let body_follows = fence_covered(&fences, index)
                 .map(|(start, end)| start > index || end > index + 1)
                 .unwrap_or(true);
-            out.push_str(&render_mo(
+            out.push_str(&emit_operator(
                 *child,
                 ctx,
                 text,
@@ -810,7 +815,7 @@ fn render_row(node: Node<'_, '_>, ctx: Ctx) -> String {
             operator_context = matches!(class, "cre-mo-bin" | "cre-mo-rel" | "cre-mo-invisible")
                 || is_open_fence(text);
         } else {
-            out.push_str(&render_node(*child, ctx));
+            out.push_str(&dispatch_node(*child, ctx));
             operator_context = false;
         }
         // The group closes after its closing fence, which is this child.
@@ -828,7 +833,6 @@ fn render_row(node: Node<'_, '_>, ctx: Ctx) -> String {
     out.push_str("</span>");
     out
 }
-
 fn fence_stretch(fences: &[Option<&str>], heights: &[f32], index: usize) -> f32 {
     match fence_covered(fences, index) {
         Some((start, end)) => heights[start..end].iter().copied().fold(1.0_f32, f32::max),
@@ -909,7 +913,7 @@ fn is_close_fence(text: &str) -> bool {
     matches!(text, ")" | "]" | "}" | "⟩" | "⌉" | "⌋" | "⟧")
 }
 
-fn render_mi(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn render_identifier(node: Node<'_, '_>, ctx: Ctx) -> String {
     let text = token_text(node);
     let variant = node
         .attribute("mathvariant")
@@ -931,7 +935,7 @@ fn render_mi(node: Node<'_, '_>, ctx: Ctx) -> String {
     span_with(node, class, style, "", &escape_html(&text))
 }
 
-fn render_mo(
+fn emit_operator(
     node: Node<'_, '_>,
     ctx: Ctx,
     text: &str,
@@ -985,15 +989,15 @@ enum ScriptKind {
     Sub,
 }
 
-fn render_script(node: Node<'_, '_>, ctx: Ctx, kind: ScriptKind) -> String {
+fn layout_script(node: Node<'_, '_>, ctx: Ctx, kind: ScriptKind) -> String {
     let mut children = element_children(node);
     let Some(base_node) = children.next() else {
         return String::new();
     };
     let script_node = children.next();
-    let base = render_node(base_node, ctx);
+    let base = dispatch_node(base_node, ctx);
     let script = script_node
-        .map(|child| render_node(child, ctx.script()))
+        .map(|child| dispatch_node(child, script_ctx(ctx)))
         .unwrap_or_default();
     let class = match kind {
         ScriptKind::Sup => "cre-sup",
@@ -1148,19 +1152,19 @@ fn side_scripts(
     }
 }
 
-fn render_scripts(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn layout_scripts(node: Node<'_, '_>, ctx: Ctx) -> String {
     let mut children = element_children(node);
     let Some(base_node) = children.next() else {
         return String::new();
     };
     let sub_node = children.next();
     let sup_node = children.next();
-    let base = render_node(base_node, ctx);
+    let base = dispatch_node(base_node, ctx);
     let sub = sub_node
-        .map(|child| render_node(child, ctx.script()))
+        .map(|child| dispatch_node(child, script_ctx(ctx)))
         .unwrap_or_default();
     let sup = sup_node
-        .map(|child| render_node(child, ctx.script()))
+        .map(|child| dispatch_node(child, script_ctx(ctx)))
         .unwrap_or_default();
     // `msqrt`-style empty slots are common in hand-written MathML
     // (`<msubsup><mi>a</mi><mi>k</mi><mrow/></msubsup>` means `a_k`): they must
@@ -1300,27 +1304,27 @@ fn script_shifts(height: f32, metrics: MathMetrics) -> (f32, f32) {
     (sup, sub)
 }
 
-/// The font-size multiplier `render_mo` gives a large operator.
+/// The font-size multiplier `emit_operator` gives a large operator.
 fn large_operator_size(ctx: Ctx) -> f32 {
     if ctx.display { 1.5 } else { 1.2 }
 }
 
-fn render_limits(node: Node<'_, '_>, ctx: Ctx, over: bool, under: bool) -> String {
+fn layout_limits(node: Node<'_, '_>, ctx: Ctx, over: bool, under: bool) -> String {
     let mut children = element_children(node);
     let Some(base_node) = children.next() else {
         return String::new();
     };
-    let base = render_node(base_node, ctx);
+    let base = dispatch_node(base_node, ctx);
     // MathML orders the scripts as base, underscript, overscript (unlike
     // `msubsup`, where the subscript comes first too, but `mover`/`munder`
     // carry only one of them).
     let under_node = under.then(|| children.next()).flatten();
     let over_node = over.then(|| children.next()).flatten();
     let under_html = under_node
-        .map(|child| render_node(child, ctx.script()))
+        .map(|child| dispatch_node(child, script_ctx(ctx)))
         .unwrap_or_default();
     let over_html = over_node
-        .map(|child| render_node(child, ctx.script()))
+        .map(|child| dispatch_node(child, script_ctx(ctx)))
         .unwrap_or_default();
     // A brace or arrow over/under an expression is stretched along x to the
     // base's width (MathML "horizontal stretch"), centred on it. The vertical
@@ -1426,7 +1430,7 @@ fn render_mspace(node: Node<'_, '_>) -> String {
     format!("<span class=\"cre-mspace\" style=\"{style}\"></span>")
 }
 
-fn render_mpadded(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn layout_padding(node: Node<'_, '_>, ctx: Ctx) -> String {
     let (classes, mut style) = element_attrs(node, "cre-mpadded");
     if !style.is_empty() {
         style.push(';');
@@ -1460,18 +1464,28 @@ fn render_mpadded(node: Node<'_, '_>, ctx: Ctx) -> String {
             style.push_str(&format!("{shrink}:-{length}"));
         }
     }
-    format_span(node, classes, &style, "", &render_children(node, ctx))
+    format_span(
+        node,
+        classes,
+        &style,
+        "",
+        &node
+            .children()
+            .filter(|c| c.is_element())
+            .map(|c| dispatch_node(c, ctx))
+            .collect::<String>(),
+    )
 }
 
-fn render_fraction(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn layout_fraction(node: Node<'_, '_>, ctx: Ctx) -> String {
     let mut children = element_children(node);
     let numerator = children
         .next()
-        .map(|child| render_node(child, ctx))
+        .map(|child| dispatch_node(child, ctx))
         .unwrap_or_default();
     let denominator = children
         .next()
-        .map(|child| render_node(child, ctx))
+        .map(|child| dispatch_node(child, ctx))
         .unwrap_or_default();
     format!(
         "<span class=\"cre-mfrac\"><span class=\"cre-mfrac-num\">{numerator}</span>\
@@ -1479,8 +1493,12 @@ fn render_fraction(node: Node<'_, '_>, ctx: Ctx) -> String {
     )
 }
 
-fn render_sqrt(node: Node<'_, '_>, ctx: Ctx) -> String {
-    let body = render_children(node, ctx);
+fn layout_sqrt(node: Node<'_, '_>, ctx: Ctx) -> String {
+    let body = node
+        .children()
+        .filter(|c| c.is_element())
+        .map(|c| dispatch_node(c, ctx))
+        .collect::<String>();
     let height = estimate_height(node, ctx.display);
     let (width, surd) = surd_markup(height);
     format!(
@@ -1541,15 +1559,15 @@ fn surd_stroke(from: (f32, f32), to: (f32, f32)) -> String {
     )
 }
 
-fn render_root(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn layout_root(node: Node<'_, '_>, ctx: Ctx) -> String {
     let mut children = element_children(node);
     let base = children
         .next()
-        .map(|child| render_node(child, ctx))
+        .map(|child| dispatch_node(child, ctx))
         .unwrap_or_default();
     let index = children
         .next()
-        .map(|child| render_node(child, ctx))
+        .map(|child| dispatch_node(child, ctx))
         .unwrap_or_default();
     let height = estimate_height(node, ctx.display);
     let (width, surd) = surd_markup(height);
@@ -1561,7 +1579,7 @@ fn render_root(node: Node<'_, '_>, ctx: Ctx) -> String {
     )
 }
 
-fn render_fenced(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn layout_fences(node: Node<'_, '_>, ctx: Ctx) -> String {
     let open = node.attribute("open").unwrap_or("(");
     let close = node.attribute("close").unwrap_or(")");
     let separators: Vec<char> = node
@@ -1607,7 +1625,7 @@ fn render_fenced(node: Node<'_, '_>, ctx: Ctx) -> String {
         )),
     }
     // Each stretched fence wraps the children it covers, so the layout pass can
-    // measure them (`render_row` does the same for `<mrow>`).
+    // measure them (`render_sequence` does the same for `<mrow>`).
     let bodies = usize::from(open_html.is_some()) + usize::from(close_html.is_some());
     for _ in 0..bodies {
         out.push_str("<span class=\"cre-fence-body\">");
@@ -1624,7 +1642,7 @@ fn render_fenced(node: Node<'_, '_>, ctx: Ctx) -> String {
                 escape_html(&separator.to_string())
             ));
         }
-        out.push_str(&render_node(*child, ctx));
+        out.push_str(&dispatch_node(*child, ctx));
     }
     for _ in 0..bodies {
         out.push_str("</span>");
@@ -1705,7 +1723,7 @@ fn cell_lines(row: Option<&'static str>, column: Option<&'static str>) -> String
     )
 }
 
-fn render_table(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn layout_table(node: Node<'_, '_>, ctx: Ctx) -> String {
     let alignments: Vec<String> = node
         .attribute("columnalign")
         .unwrap_or("")
@@ -1823,10 +1841,13 @@ fn render_table(node: Node<'_, '_>, ctx: Ctx) -> String {
             {
                 cell_attrs.push_str(&format!(" id=\"{}\"", escape_attr(id)));
             }
-            out.push_str(&format!(
-                "<td{cell_attrs}>{}</td>",
-                render_children(cell, ctx)
-            ));
+            out.push_str(&format!("<td{cell_attrs}>{}</td>", {
+                let mut html = String::new();
+                for child in element_children(cell) {
+                    html.push_str(&dispatch_node(child, ctx));
+                }
+                html
+            }));
         }
         out.push_str("</tr>");
     }
@@ -1837,7 +1858,7 @@ fn render_table(node: Node<'_, '_>, ctx: Ctx) -> String {
 /// `menclose` with the common notations: box/roundedbox/circle, individual
 /// sides, and the horizontal/vertical/diagonal strikes. Other notations
 /// (`longdiv`, `phasorangle`, ...) keep the box.
-fn render_menclose(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn layout_enclose(node: Node<'_, '_>, ctx: Ctx) -> String {
     let notation = node.attribute("notation").unwrap_or("box");
     let mut style = String::from("position:relative;");
     let mut strikes = String::new();
@@ -1864,7 +1885,11 @@ fn render_menclose(node: Node<'_, '_>, ctx: Ctx) -> String {
     // The diagonal strikes run corner to corner, so their angle follows the
     // content's estimated aspect ratio instead of a fixed 45 degrees (which
     // overshoots badly for a wide fraction).
-    let body = render_children(node, ctx);
+    let body = node
+        .children()
+        .filter(|c| c.is_element())
+        .map(|c| dispatch_node(c, ctx))
+        .collect::<String>();
     let boxed = notation
         .split_whitespace()
         .any(|token| matches!(token, "box" | "roundedbox" | "circle"));
@@ -1893,12 +1918,12 @@ fn render_menclose(node: Node<'_, '_>, ctx: Ctx) -> String {
 
 /// `mmultiscripts`: a base with stacked sub/sup pairs after it and, after
 /// `mprescripts`, stacked pairs before it. `<none/>` leaves a slot empty.
-fn render_multiscripts(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn layout_multiscripts(node: Node<'_, '_>, ctx: Ctx) -> String {
     let children: Vec<Node> = element_children(node).collect();
     let Some(base_node) = children.first().copied() else {
         return String::new();
     };
-    let base = render_node(base_node, ctx);
+    let base = dispatch_node(base_node, ctx);
     let mut post: Vec<(String, String)> = Vec::new();
     let mut pre: Vec<(String, String)> = Vec::new();
     let mut prescripts = false;
@@ -1910,12 +1935,12 @@ fn render_multiscripts(node: Node<'_, '_>, ctx: Ctx) -> String {
             index += 1;
             continue;
         }
-        let sub = render_node(child, ctx);
+        let sub = dispatch_node(child, ctx);
         let mut sup = String::new();
         if let Some(next) = children.get(index + 1)
             && !next.tag_name().name().eq_ignore_ascii_case("mprescripts")
         {
-            sup = render_node(*next, ctx);
+            sup = dispatch_node(*next, ctx);
             index += 1;
         }
         if prescripts {
@@ -1943,7 +1968,7 @@ fn render_multiscripts(node: Node<'_, '_>, ctx: Ctx) -> String {
     out
 }
 
-fn render_style(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn style_attributes(node: Node<'_, '_>, ctx: Ctx) -> String {
     // `displaystyle` decides whether limits stack (see `movable_limits`); a
     // test-suite formula keeps its `∑` inline unless this is honoured.
     let display = match node.attribute("displaystyle").map(str::trim) {
@@ -1996,7 +2021,17 @@ fn render_style(node: Node<'_, '_>, ctx: Ctx) -> String {
         variant,
         ..ctx
     };
-    format_span(node, classes, &style, "", &render_children(node, ctx))
+    format_span(
+        node,
+        classes,
+        &style,
+        "",
+        &node
+            .children()
+            .filter(|c| c.is_element())
+            .map(|c| dispatch_node(c, ctx))
+            .collect::<String>(),
+    )
 }
 
 /// Rough content height in `em`, used to stretch fences and radicals. It only
@@ -2027,7 +2062,7 @@ fn estimate_extent(node: Node<'_, '_>, display: bool, ink: bool) -> f32 {
     }
     let name = node.tag_name().name().to_ascii_lowercase();
     let children: Vec<Node> = element_children(node).collect();
-    // `render_mo` enlarges a large operator, so it is taller than a token.
+    // `emit_operator` enlarges a large operator, so it is taller than a token.
     if name == "mo" && is_large_operator(&token_text(node)) {
         return if display { 1.5 } else { 1.2 };
     }
