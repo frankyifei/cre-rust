@@ -5,6 +5,5 @@ shallow-module cre_pdb
 wide-directory crates/cre-lib/src/
 wide-directory crates/cre-lib/tests/
 long-file crates/cre-epub/src/lib.rs
-long-file crates/cre-lib/src/document.rs
 long-file crates/cre-mathml/src/lib.rs
 long-file crates/cre-paint/src/lib.rs
