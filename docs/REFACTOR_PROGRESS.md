@@ -1,6 +1,6 @@
 # Refactor progress
 
-Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run).
+Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 2 continuation).
 
 Authoritative plan: REFACTOR_PLAN.md. Status below is derived from the code,
 the allowlist and the test suite, not from plan wording.
@@ -41,35 +41,35 @@ the allowlist and the test suite, not from plan wording.
 
 ## Current phase
 
-Phase 3 - cre-lua interface and FFI boundary. The file split and FFI safety
-work (R1-R3) are done. Remaining: group Doc fields into sub-structs so the
-last four field leaks disappear, keeping the Lua API tests and nm symbol list
-unchanged. Phase 2 remaining structural moves and Phase 5 real MathML
-star-shaped rewrite are still outstanding; they are independent of P3.
+Phase 3 is complete: the file split, FFI safety work (R1-R3) and the last
+Doc field leaks are done; the Lua ABI and exported symbol list are unchanged.
+The first outstanding phase is now Phase 2 - the cre-lib facade and document
+module split. The document/layout/render cycle and the cre-lib tangle are
+already gone; the remaining work is mechanical: move the Document query impl
+out of lib.rs, group sibling modules into subdirectories, and finish the P1
+view/layout-parameter extraction. Phase 5's genuine MathML star-shaped
+rewrite is also outstanding and independent of P2.
 
 ## Baseline at the start of this run
 
-- Working tree clean at start; HEAD 4b67287. Committed 54dc5be this run.
-- .deslop-please.allow: 12 diagnostics (1 tangle, 4 field-leak, 1
-  shallow-module, 2 wide-directory, 4 long-file).
-- cre-lua/src/lib.rs: 1,204 lines; cre-lua/src/: 6 entries.
+- Working tree clean at start; HEAD 65ff9ae.
+- .deslop-please.allow: 8 diagnostics (1 tangle, 1 shallow-module, 2
+  wide-directory, 4 long-file); deslop-please --allow is green.
+- cre-lib/src/lib.rs: 1,381 lines; cre-lib/src/: 29 entries;
+  cre-lib/tests/: 19 entries; document.rs: 2,192 lines.
 
 ## This run
 
-- Moved the two field-writing free functions onto Doc methods; all four cre_lua
-  field leaks disappeared and the allowlist shrank from 12 to 8 entries.
-- Final gates all green at HEAD 54dc5be: cargo fmt --check, cargo clippy
-  --workspace --all-targets -- -D warnings, cargo test --workspace (327
-  tests, zero failures), deslop-please --allow .deslop-please.allow (8
-  allowed, no new issues).
-- Release nm still exports only luaopen_cre; no Lua ABI change.
+- Phase 2 facade continuation in progress: see the commit log for the
+  focused structural moves made in this run.
 
 ## Next step
 
-After the field leaks are closed, resume the Phase 2 facade split
-(document/ subdirectory, cre-lib/src/ below 15 entries) and plan Phase 5's
-genuine MathML star-shaped rewrite; renaming render_children will not
-clear the tangle.
+Continue the Phase 2 mechanical moves: group sibling cre-lib modules into
+subdirectories so cre-lib/src/ has fewer than 15 entries, move the remaining
+Document query impl out of lib.rs, and finish the P1 view/layout-parameter
+extraction. Then tackle Phase 5's genuine MathML star-shaped rewrite -
+renaming render_children will not clear the tangle.
 
 A real Lua-level regression test for a forged self argument was not added:
 `cargo test -p cre-lua` cannot link against mlua's LuaJIT symbols in this
@@ -81,6 +81,6 @@ the ABI is unchanged.
 ## Blockers
 
 None that change behaviour. Undecided design questions in plan section 9 do
-not block the FFI work. The MathML tangle needs a genuine star-shaped rewrite
+not block the facade work. The MathML tangle needs a genuine star-shaped rewrite
 before its allowlist entry can be removed; cre-pdb needs a deeper API before
 its shallow-module entry can go.
