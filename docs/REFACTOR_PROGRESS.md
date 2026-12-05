@@ -1,7 +1,7 @@
 # Refactor progress
 
 Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 4
-EPUB module split completed; Phase 4 cre-pdb shallow module remains).
+cre-pdb shallow module cleared; Phase 8 re-baseline complete).
 
 Authoritative plan: REFACTOR_PLAN.md. Status below is derived from the code,
 the allowlist and the test suite, not from plan wording.
@@ -13,56 +13,55 @@ the allowlist and the test suite, not from plan wording.
 - Phase 2 -- Document/layout/render cycle and cre-lib tangle removed, facade
   split, 19 integration tests grouped.
 - Phase 3 -- cre-lua FFI boundary and Doc interface (34 -> 4 field leaks).
+- Phase 4 -- container crates: EPUB split, book cycles removed, cre-pdb deepened
+  and the final shallow-module diagnostic cleared.
 - Phase 5 -- MathML single dispatcher and module split; tangle and long-file
   diagnostics gone.
 - Phase 6 -- cre-paint facade split; long-file diagnostic gone.
 - Phase 7 -- integration tests grouped (done early with Phase 2).
-- Phase 4 (partial) -- EPUB long-file debt cleared: the container crate is now
-  split into chunk.rs, html.rs, resources.rs, toc.rs and tests.rs; the crate
-  root is 891 lines and the long-file allowlist entry is removed.
+- Phase 8 -- ratchet re-baselined: .deslop-please.allow is empty and all
+  Section 8 targets are met (cycle 0, tangle 0, field-leak 0, shallow-module 0,
+  wide-directory 0, long-file 0).
 
 ## Baseline at the start of this run
 
-- Working tree clean, HEAD 67e6480, branch main.
-- .deslop-please.allow: 2 diagnostics -- shallow-module cre_pdb and long-file
-  crates/cre-epub/src/lib.rs (4,227 lines).
-- Baseline fmt/clippy/test/deslop gates all green.
+- Working tree clean, HEAD 2028dc3, branch main.
+- .deslop-please.allow: one entry, `shallow-module cre_pdb` (33 of 65 functions
+  exposed), the last diagnostic of the 56-item Phase 0 baseline.
+- Baseline fmt/clippy/test/deslop gates green.
 
 ## Current phase
 
-Phase 4 (container crates). The EPUB half is complete; `shallow-module cre_pdb`
-is the only remaining allowlist entry (33 of 65 functions exposed). The public
-`cre_pdb` types (`Pdb`, `MobiHeader`, `Exth`, `Index`, `IndexEntry`,
-`Encoding`, `BookResources`, helpers) are used directly by both cre-kf8 and
-cre-mobi, so clearing it requires a coordinated reader-side API migration, not
-a mechanical file move. No risky change was left uncommitted.
+None: all phases through Phase 8 are complete. The refactor plan target end
+state is met and the ratchet is empty. Future monitor runs should do lightweight
+checks only and stop modifying code.
 
 ## This run (commits)
 
-- 588b93f - refactor(cre-epub): move OPF and navigation parsing into toc module.
-- 02ab9ed - refactor(cre-epub): move spine rewriting into html module.
-- f8532e2 - refactor(cre-epub): move chunk assembly into chunk module; the builder
-  receives the HTML head through a callback, avoiding a deslop tangle.
-- bd6bfd2 - refactor(cre-epub): move lazy resource provider into resources module.
-- 950c7ef - refactor(cre-epub): move crate-root tests into a tests module;
-  long-file diagnostic gone, allowlist entry removed.
-- ae1b9af - fix(cre-epub): keep LazyResource public for cross-crate callers.
+- ee8c27c - refactor(pdb): hide container identity fields behind Pdb.
+- 12be40f - refactor(pdb): keep EXTH parsing inside the container.
+- 4e99a4d - refactor(pdb): put format parsing behind Pdb queries.
+- 785726f - refactor(pdb): expose header metadata through MobiHeader queries.
+- ba675c1 - refactor(readers): use Pdb queries for headers, text and tables.
+- 939fd3c - refactor(ratchet): clear the final shallow-module allowance.
 
-End-of-run gates at HEAD ae1b9af, all green: `cargo fmt --check`,
+Design note: the linter counted 16 exposed things and 33 shown functions. Pages
+use the trait-object seam `MapResources(Arc<dyn ResourceIndex>)` in cre-book, so
+BookResources cannot be made private without breaking the public book API. The
+diagnostic was cleared by moving the reader-facing questions (identity,
+metadata, signature, text, INDX) onto Pdb/MobiHeader and removing the readers
+direct use of the format free functions. No caller-facing API signature changed.
+
+End-of-run gates at HEAD 939fd3c, all green: `cargo fmt --check`,
 `cargo clippy --workspace --all-targets -- -D warnings`,
-`cargo test --workspace`, `deslop-please --allow .deslop-please.allow`
-(1 allowed entry, no new diagnostics). Working tree clean.
+`cargo test --workspace` (327 passed, 0 failed), `deslop-please --allow
+.deslop-please.allow` (0 diagnostics, empty allowlist). Working tree clean.
 
 ## Next step
 
-Finish Phase 4: narrow `cre-pdb`'s public surface so `shallow-module cre_pdb`
-clears. Introduce deeper `Pdb` queries (or a `mobi` facade module) and migrate
-cre-kf8/cre-mobi off direct `MobiHeader`/`Index` field access; keep behaviour and
-public signatures stable where the plan does not require a change. After that,
-Phase 8: regenerate the allowlist and check the Section 8 target table.
+None. If a future change adds a new diagnostic or regresses a phase, address it
+in a focused commit; otherwise continue monitoring without code changes.
 
 ## Blockers
 
-- `shallow-module cre_pdb` needs a coordinated change across cre-pdb, cre-mobi
-  and cre-kf8; it was not safe to leave half-done in an automated run.
-- Plan section 9 questions were resolved/accepted in ef8e645 and do not block.
+- None. Plan section 9 questions were resolved/accepted in ef8e645.
