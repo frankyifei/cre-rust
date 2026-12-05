@@ -142,10 +142,8 @@ impl MobiBook {
         let (resource_ranges, cover_image) = build_resources(&pdb, &header);
 
         // 6. Metadata.
-        let encoding = header.encoding;
         let title = header
-            .exth
-            .string(503, encoding)
+            .metadata(503)
             .or_else(|| {
                 let name = header.full_name.trim();
                 (!name.is_empty()).then(|| name.to_string())
@@ -154,16 +152,15 @@ impl MobiBook {
                 let name = pdb.name().trim();
                 (!name.is_empty()).then(|| name.replace('_', " "))
             });
-        let creator = header.exth.joined_strings(100, encoding);
-        let language = header.exth.string(524, encoding);
-        let description = header.exth.string(103, encoding);
-        let keywords = header.exth.string(105, encoding);
+        let creator = header.metadata_all(100);
+        let language = header.metadata(524);
+        let description = header.metadata(103);
+        let keywords = header.metadata(105);
         let identifiers = header
-            .exth
-            .string(104, encoding)
+            .metadata(104)
             .map(|isbn| format!("ISBN: {isbn}"))
-            .or_else(|| header.exth.string(113, encoding));
-        let series = header.exth.string(498, encoding);
+            .or_else(|| header.metadata(113));
+        let series = header.metadata(498);
 
         // 7. Table of contents: the NCX index when the file has one, otherwise
         //    one entry per chapter section with its heading text.
@@ -440,7 +437,7 @@ fn build_resources(pdb: &Pdb, header: &MobiHeader) -> (Vec<ResourceRange>, Optio
     if first == NULL_INDEX || first as usize >= pdb.records() {
         return (resources, cover);
     }
-    let cover_index = header.exth.uint(201);
+    let cover_index = header.metadata_uint(201);
     for record_index in first as usize..pdb.records() {
         let Some(data) = pdb.record(record_index) else {
             break;

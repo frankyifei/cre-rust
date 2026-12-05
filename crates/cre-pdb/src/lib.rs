@@ -425,7 +425,7 @@ pub struct MobiHeader {
     pub full_name: String,
     pub first_image_index: u32,
     pub extra_data_flags: u16,
-    pub exth: Exth,
+    pub(crate) exth: Exth,
     /// Table of contents index (INDX), at offset 0xF4. For KF8 files this is
     /// the KF8 NCX index.
     pub ncx_index: u32,
@@ -550,6 +550,26 @@ impl MobiHeader {
     /// implemented (very old Kindlegen output).
     pub fn is_huff(&self) -> bool {
         self.compression == 17480
+    }
+
+    /// Confirm the record-0 signature before decoding it.
+    pub fn has_known_signature(&self) -> bool {
+        self.magic == *b"MOBI" || &self.magic == b"\0\0\0\0"
+    }
+
+    /// Metadata from the EXTH block, decoded with the header encoding.
+    pub fn metadata(&self, tag: u32) -> Option<String> {
+        self.exth.string(tag, self.encoding)
+    }
+
+    /// Repeated metadata values, joined with ` / ` in record order.
+    pub fn metadata_all(&self, tag: u32) -> Option<String> {
+        self.exth.joined_strings(tag, self.encoding)
+    }
+
+    /// Numeric metadata value (EXTH integers are four big-endian bytes).
+    pub fn metadata_uint(&self, tag: u32) -> Option<u32> {
+        self.exth.uint(tag)
     }
 }
 
