@@ -529,7 +529,7 @@ impl MobiHeader {
 
 /// EXTH metadata block: a list of (tag, value) pairs.
 #[derive(Clone, Debug, Default)]
-pub struct Exth {
+struct Exth {
     entries: Vec<(u32, Vec<u8>)>,
 }
 
