@@ -23,7 +23,7 @@ pub(crate) use html::{
 };
 mod resources;
 pub(crate) use cre_book::html::is_external;
-pub(crate) use resources::LazyResource;
+pub use resources::LazyResource;
 mod toc;
 pub(crate) use toc::{
     DOM_BYTES_PER_HTML_BYTE, decode_text, element_texts, first_child_text, meta_content,
