@@ -969,7 +969,17 @@ impl Document {
     /// keep their own copy until they are laid out again.
     pub fn set_fonts(&mut self, font_datas: &[FontBlob]) {
         self.font_blobs = font_datas.to_vec();
-        crate::layout::rebuild_font_context(self);
+        self.rebuild_font_context();
+    }
+
+    /// Rebuilds the layout font context from the blobs already held.
+    pub(crate) fn rebuild_font_context(&mut self) {
+        self.font_context = Arc::new(build_font_ctx_with_fallbacks(
+            &self.font_blobs,
+            self.font_family.as_deref(),
+        ));
+        *self.active.borrow_mut() = None;
+        self.paint_cache.borrow_mut().clear();
     }
 
     /// Snapshot of the inputs a layout pass needs. The pass owns everything

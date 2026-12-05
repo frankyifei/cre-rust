@@ -948,7 +948,7 @@ impl Document {
         // fonts of a document, so this relies on the context being rebuilt.
         // Drop the rebuild once the font registry can be told to forget a
         // document's faces.
-        crate::layout::rebuild_font_context(self);
+        self.rebuild_font_context();
     }
 
     pub fn embedded_fonts_enabled(&self) -> bool {
