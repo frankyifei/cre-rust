@@ -57,7 +57,7 @@ impl Document {
             let mut placed: Vec<cre_paint::PlacedImage> = Vec::new();
             if let Some(fixed) = fixed_layout {
                 active.doc.set_viewport_scroll(Point { x: 0.0, y: 0.0 });
-                let (fit, offset_x, offset_y) = self.fixed_page_transform(fixed);
+                let (fit, offset_x, offset_y) = self.view_geometry().fixed_page_transform(fixed);
                 let scale = viewport_scale * fit;
                 blitz_paint::paint_scene(
                     &mut scene,
@@ -83,7 +83,7 @@ impl Document {
                     );
                 }
                 let (paint_left, paint_top, paint_right, paint_bottom) =
-                    self.fixed_page_rect(fixed);
+                    self.view_geometry().fixed_page_rect(fixed);
                 let (image_arc, paint_count, paint_surface) = paint_page(
                     &scene,
                     self.width,
@@ -211,7 +211,7 @@ impl Document {
         let mut placed: Vec<cre_paint::PlacedImage> = Vec::new();
         let (paint_left, paint_right, local_top, local_bottom) = if let Some(fixed) = fixed_layout {
             active.doc.set_viewport_scroll(Point { x: 0.0, y: 0.0 });
-            let (fit, offset_x, offset_y) = self.fixed_page_transform(fixed);
+            let (fit, offset_x, offset_y) = self.view_geometry().fixed_page_transform(fixed);
             let scale = viewport_scale * fit;
             blitz_paint::paint_scene(
                 &mut scene,
@@ -236,7 +236,7 @@ impl Document {
                     &mut placed,
                 );
             }
-            let (left, top, right, bottom) = self.fixed_page_rect(fixed);
+            let (left, top, right, bottom) = self.view_geometry().fixed_page_rect(fixed);
             (left, right, top, bottom)
         } else {
             active.doc.set_viewport_scroll(Point {
@@ -402,14 +402,15 @@ impl Document {
         self.clear_page_image_cache();
         *self.page_boxes_cache.borrow_mut() = None;
         trim_memory();
+        let params = self.layout_params();
         let doc = create_document(
             &html,
             &self.base_url,
             self.net.clone(),
             self.font_context.clone(),
             &self.font_blobs,
-            &self.layout_options_for_chunk(index),
-            self.chunk_margins(index),
+            &params.options_for_index(index, &self.fixed_layouts),
+            params.margins_for_index(index, &self.fixed_layouts),
         );
         let mut lines = collect_lines(doc.root_element());
         let math_boxes = collect_math_boxes(&doc, doc.root_element());
@@ -428,7 +429,7 @@ impl Document {
         let fixed_layout = self.fixed_layouts.get(index).and_then(|fixed| *fixed);
         let (_page_height_css_u32, page_height_css, page_margin_css) =
             if let Some(fixed) = fixed_layout {
-                let height = self.fixed_size(fixed).1.max(1.0);
+                let height = self.view_geometry().fixed_size(fixed).1.max(1.0);
                 (height as u32, height, 0.0)
             } else {
                 css_page_geometry(
@@ -445,7 +446,7 @@ impl Document {
             self.width,
             self.height,
             self.viewport_scale,
-            self.chunk_margins(index).bottom,
+            params.margins_for_index(index, &self.fixed_layouts).bottom,
         )
         .2;
         let page_starts = if fixed_layout.is_some() {

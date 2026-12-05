@@ -971,37 +971,7 @@ impl Document {
         )
     }
 
-    /// The fixed layout of a chunk, if it is pre-paginated.
-    fn fixed_layout(&self, chunk_index: usize) -> Option<FixedLayout> {
-        self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed)
-    }
-
     /// The margins a chunk is laid out with.
-    pub(crate) fn chunk_margins(&self, chunk_index: usize) -> PageMargins {
-        self.layout_params()
-            .margins_for_chunk(self.fixed_layout(chunk_index))
-    }
-
-    pub(crate) fn layout_options_for_chunk(&self, chunk_index: usize) -> DocumentOptions {
-        self.layout_params()
-            .options_for_chunk(self.fixed_layout(chunk_index))
-    }
-
-    pub(crate) fn fixed_size(&self, fixed: FixedLayout) -> (f32, f32) {
-        self.view_geometry().fixed_size(fixed)
-    }
-
-    /// CSS scale and center offsets for a pre-paginated page inside the reader
-    /// viewport. Offsets are in CSS pixels.
-    pub(crate) fn fixed_page_transform(&self, fixed: FixedLayout) -> (f32, f32, f32) {
-        self.view_geometry().fixed_page_transform(fixed)
-    }
-
-    /// The FXL page box in device pixels: `(left, top, right, bottom)`.
-    pub(crate) fn fixed_page_rect(&self, fixed: FixedLayout) -> (f32, f32, f32, f32) {
-        self.view_geometry().fixed_page_rect(fixed)
-    }
-
     /// Sets the four page margins (device pixels) for the next layout.
     ///
     /// The reader configures left, top, right and bottom separately. Only the

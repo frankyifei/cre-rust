@@ -185,6 +185,25 @@ impl LayoutParams {
         self.geometry.fixed_size(fixed).1
     }
 
+    /// The options used to lay a chunk out, including its pre-paginated
+    /// viewport when it has one. This replaces the old `Document` wrapper.
+    pub(crate) fn options_for_index(
+        &self,
+        index: usize,
+        fixed_layouts: &[Option<FixedLayout>],
+    ) -> DocumentOptions {
+        self.options_for_chunk(fixed_layouts.get(index).copied().flatten())
+    }
+
+    /// The margins the chunk is laid out with.
+    pub(crate) fn margins_for_index(
+        &self,
+        index: usize,
+        fixed_layouts: &[Option<FixedLayout>],
+    ) -> PageMargins {
+        self.margins_for_chunk(fixed_layouts.get(index).copied().flatten())
+    }
+
     fn base_options(&self) -> DocumentOptions {
         DocumentOptions {
             width: self.geometry.width,
@@ -497,7 +516,7 @@ impl Document {
             .fixed_layouts
             .get(chunk_index)
             .and_then(|fixed| *fixed)
-            .map(|fixed| self.fixed_size(fixed).1);
+            .map(|fixed| self.view_geometry().fixed_size(fixed).1);
         layout_chunk_html(
             &html,
             chunk_index,
@@ -505,7 +524,9 @@ impl Document {
             self.net.clone(),
             self.font_context.clone(),
             &self.font_blobs,
-            &self.layout_options_for_chunk(chunk_index),
+            &self
+                .layout_params()
+                .options_for_index(chunk_index, &self.fixed_layouts),
             self.margins,
             fixed_height,
             &self.resources,
@@ -807,6 +828,10 @@ impl Document {
     /// the pass ends (cre-lua reports that through `hasPendingRerendering`, and
     /// KOReader's plugin refreshes page totals and the TOC then).
     fn begin_lazy_open(&mut self) -> Result<()> {
+        self.begin_lazy_open_body()
+    }
+
+    fn begin_lazy_open_body(&mut self) -> Result<()> {
         self.phase = LayoutPhase::Complete;
         let count = self.sources.len();
         self.page_table.reset(count);
@@ -1169,6 +1194,10 @@ impl Document {
     /// (cre-lua's deferred open), so a decision taken in the constructor would
     /// never run there.
     pub fn ensure_layout(&mut self) -> Result<()> {
+        self.ensure_layout_body()
+    }
+
+    fn ensure_layout_body(&mut self) -> Result<()> {
         if self.phase.started() {
             return Ok(());
         }
