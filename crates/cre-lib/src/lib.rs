@@ -27,9 +27,9 @@ use cre_book::chunk::{
     LAYOUT_BYTES_PER_HTML_BYTE, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, plan_chunk_bytes,
 };
 use cre_book::chunk::{available_memory_bytes, chunk_budgets, stream_single_document_chunks};
-use cre_book::images::normalize_page_images;
 use cre_book::memory::MemoryPolicy;
 use cre_book::normalize_path;
+use cre_book::plate::normalize_page_images;
 use cre_book::{GeneratedResources, MapResources, ResourceSource, generated_resource};
 use cre_epub::{EpubBook, HtmlOptions, PageMapItem as RawPageMapItem, TocItem as RawTocItem};
 use cre_fb2::{Fb2Book, Fb2HtmlOptions};

@@ -222,7 +222,7 @@ impl ResourceSource {
             ResourceBase::Map(map) => {
                 let key = normalize_key(key);
                 map.get(&key)
-                    .map(|bytes| crate::estimated_image_bytes(&key, bytes))
+                    .map(|bytes| crate::images::estimated_image_bytes(&key, bytes))
             }
             ResourceBase::Files(root) => {
                 // Only the header is needed to learn the dimensions, and
