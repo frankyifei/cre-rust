@@ -17,46 +17,58 @@ derived from the code, the allowlist and the test suite, not from plan wording.
 ## Current phase
 
 **Phase 2 — `Document` cycle and the cre-lib facade.** Step 1
-(`ViewGeometry` / `LayoutParams`) landed in `5bb54ce`. Phase 4 step 3
-(`cre-book` cycles) landed in `5edb770` and `821bf81`. The remaining work
-is to move layout orchestration behind one layer, give `ChunkLayoutPass` a
-context instead of `&Document`, and split `lib.rs` into a `document/` tree.
-At the start of this run the `document <-> layout <-> render` cycle and the
-`Document` / pass / work tangle were still present, and `lib.rs` was 5 047
-lines.
+(`ViewGeometry` / `LayoutParams`) landed in `5bb54ce`; Phase 4 step 3
+(`cre-book` cycles) landed in `5edb770` and `821bf81`. This run closed the
+`Document`/pass/work tangle, the `layout <-> render` leg and the
+`layout -> document` leg of the module cycle. What remains is a two-module
+`document <-> layout` cycle: the constructor in `document.rs` calls
+`layout::ensure_layout`, while layout helpers read the settings held by
+`Document`. Splitting `lib.rs` into a `document/` module tree is also still
+pending; `lib.rs` remains around 5 000 lines against a target of 1 000.
 
 ## Baseline at this run
 
-- HEAD: `18a7f2f`, clean working tree.
-- `.deslop-please.allow`: 52 entries (down from 56).
-- `cre-lib/src/lib.rs`: 5 047 lines (target < 1 000).
+- HEAD: `bc7149e`, clean working tree.
+- `.deslop-please.allow`: 50 entries (down from 56).
+- `cre-lib/src/lib.rs`: about 5 000 lines (target < 1 000).
 - Open design questions (plan section 9): PageView borrow vs copy (Q2),
   hiding `Tag`/`Exth`/`MobiHeader` (Q3), one engine module vs a separate
   crate (Q4), and which phases need a review branch (Q5). Q1 and the phase
   order were already reviewed and accepted.
 
-## Previous run
+## This run
 
-- `0636996`: recorded the phase status.
-- `5edb770`: moved the available-memory probe into `memory.rs`, making
-  `chunk -> memory` one-way; also closed a `LayoutParams::geometry` field leak
-  introduced by the previous phase-2 commit.
-- `821bf81`: moved `normalize_page_images` into a new `plate` module so
-  `images` no longer writes through `ResourceSource`; the remaining dependency
-  is one-way. Both cycle entries were removed from the allowlist.
+- `5099bff`: refreshed the progress record.
+- `b64a228`: moved chunk geometry resolution from `Document` wrappers to
+  `ViewGeometry` / `LayoutParams` at the call sites.
+- `116fa49`: added `StageTimer::reset` and removed the `StageTimer::last`
+  allowlist entry (52 -> 51).
+- `b0f2200`: gave layout passes an owned `ChunkLayoutContext` snapshot.
+- `176f239`: resolved the snapshot in the document layer; the
+  `Document`/pass/work tangle is gone (51 -> 50).
+- `6484361`: moved active-chunk installation from `render.rs` to
+  `layout.rs`, breaking the `layout -> render` cycle leg.
+- `e4d1136`: made the view/geometry helpers layout functions, breaking the
+  `layout -> document` cycle leg.
+- `bc7149e`: kept font-context rebuild on `Document`, where its state lives,
+  avoiding the helper tangle created by the free function.
+- All six code commits were checked with fmt, clippy `-D warnings`, the
+  workspace tests and the 3.epub/juliet.epub golden and consistency tests.
 
 ## Next step
 
-Continue Phase 2: move the geometry-only `Document` wrappers
-(`chunk_margins`, `layout_options_for_chunk`, `fixed_size`,
-`fixed_page_transform`, `fixed_page_rect`) to the value types in `layout.rs`
-and call `view_geometry()` at the render/text use sites. This removes the
-`render -> document` leg of the cycle without changing behaviour. Then move
-the remaining orchestration and replace `ChunkLayoutPass::new(&Document)`
-with a `ChunkLayoutContext`, before splitting `lib.rs`. Lower the ratchet
-once the diagnostics are actually gone. Run the real-book pagination checks
-after each commit.
+Break the final `document <-> layout` cycle by moving the open-time
+orchestration into one module: have `document` construct a resolved settings
+snapshot (or have `layout` call a narrow settings accessor), so neither
+side calls into the other. Then split `lib.rs` into `document/open`,
+`document/query`, `document/settings`, `document/render`, `document/nav`
+and lower the ratchet when diagnostics actually disappear. Real-book
+pagination checks after each commit.
 
 ## Blockers
 
-None. Undecided design questions above do not block this step.
+None that change behaviour. Free-function extraction of `ensure_layout` and
+`begin_lazy_open` creates a new deslop tangle between `Document` and the
+helper functions, so the final cycle needs a different seam (a settings
+value or a single orchestration module), not a mechanical move. Undecided
+design questions above do not block this step.
