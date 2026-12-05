@@ -3,7 +3,6 @@
 tangle cre_mathml::render_children,cre_mathml::render_fenced,cre_mathml::render_fraction,cre_mathml::render_limits,cre_mathml::render_menclose,cre_mathml::render_mpadded,cre_mathml::render_multiscripts,cre_mathml::render_node,cre_mathml::render_root,cre_mathml::render_row,cre_mathml::render_script,cre_mathml::render_scripts,cre_mathml::render_sqrt,cre_mathml::render_style,cre_mathml::render_table
 field-leak cre_epub::EpubBook::manifest
 field-leak cre_epub::EpubBook::resource_provider
-field-leak cre_epub::ResourceCache::entries
 field-leak cre_lib::Document::metadata
 field-leak cre_lib::Document::page_map
 field-leak cre_lib::Document::toc

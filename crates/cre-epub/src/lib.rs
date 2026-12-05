@@ -173,6 +173,16 @@ impl ResourceCache {
         }
     }
 
+    fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Size of a cached resource without touching its LRU stamp: estimating a
+    /// book must not make probed entries look recently used.
+    fn cached_len(&self, key: &str) -> Option<usize> {
+        self.entries.get(key).map(|entry| entry.value.len())
+    }
+
     fn get(&mut self, key: &str) -> Option<Arc<Vec<u8>>> {
         self.tick += 1;
         let tick = self.tick;
@@ -275,9 +285,9 @@ impl LazyResource {
             return Some(value.len() as u64);
         }
         if let Ok(cache) = self.cache.lock()
-            && let Some(value) = cache.entries.get(&key)
+            && let Some(len) = cache.cached_len(&key)
         {
-            return Some(value.value.len() as u64);
+            return Some(len as u64);
         }
         let mut maybe_archive = self.zip_archive.lock().ok()?;
         let archive = maybe_archive.as_mut()?;
@@ -319,9 +329,9 @@ impl LazyResource {
             return Some(hit.len());
         }
         if let Ok(cache) = self.cache.lock()
-            && let Some(hit) = cache.entries.get(&key)
+            && let Some(len) = cache.cached_len(&key)
         {
-            return Some(hit.value.len());
+            return Some(len);
         }
         let mut maybe_archive = self.zip_archive.lock().ok()?;
         let archive = maybe_archive.as_mut()?;
@@ -358,7 +368,7 @@ impl LazyResource {
     /// (entries, bytes) currently cached, for tests and diagnostics.
     pub fn cache_stats(&self) -> (usize, usize) {
         let cache = self.cache.lock().unwrap();
-        (cache.entries.len(), cache.bytes)
+        (cache.entry_count(), cache.bytes)
     }
 
     pub fn get(&self, key: &str) -> Option<Arc<Vec<u8>>> {
@@ -427,10 +437,9 @@ impl LazyResource {
             let end = hit.len().min(max_bytes);
             return Some(hit[..end].to_vec());
         }
-        if let Ok(cache) = self.cache.lock()
-            && let Some(hit) = cache.entries.get(&key)
+        if let Ok(mut cache) = self.cache.lock()
+            && let Some(value) = cache.get(&key)
         {
-            let value = &hit.value;
             let end = value.len().min(max_bytes);
             return Some(value[..end].to_vec());
         }
@@ -3035,7 +3044,7 @@ p { font-family: One, serif; }";
         for index in 0..10 {
             cache.insert(format!("k{index}"), Arc::new(vec![index as u8; 300]));
         }
-        let (entries, bytes) = (cache.entries.len(), cache.bytes);
+        let (entries, bytes) = (cache.entry_count(), cache.bytes);
         assert!(bytes <= 1000, "cache holds {bytes} bytes");
         assert!(entries <= 4, "cache kept {entries} entries");
         // The most recently inserted entry survives, the oldest is evicted.
