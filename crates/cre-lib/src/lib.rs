@@ -367,6 +367,7 @@ pub(crate) struct LineBox {
 pub(crate) use chunk::scan_spine_sections;
 /// Where a page starts; defined by the pagination module, which owns the rules.
 pub(crate) use chunk::{ChunkLayout, ChunkSource, LineEntry, LocalPage};
+pub(crate) use layout::{LayoutParams, ViewGeometry};
 pub(crate) use pagination::{PageWindow, page_containing};
 
 struct TocAnchorId {
@@ -493,7 +494,7 @@ enum FixedLayout {
 }
 
 impl FixedLayout {
-    fn size(self, reader_width: f32, reader_height: f32) -> (f32, f32) {
+    pub(crate) fn size(self, reader_width: f32, reader_height: f32) -> (f32, f32) {
         match self {
             FixedLayout::Pixel { width, height } => (width, height),
             FixedLayout::Device => (reader_width.max(1.0), reader_height.max(1.0)),

@@ -948,103 +948,58 @@ impl Document {
         }
     }
 
-    /// The options used to lay chunk HTML out, built from the current settings.
-    fn layout_options(&self) -> DocumentOptions {
-        DocumentOptions {
+    /// The viewport geometry layout and rendering read from the document.
+    pub(crate) fn view_geometry(&self) -> ViewGeometry {
+        ViewGeometry {
             width: self.width,
             height: self.height,
             layout_height: self.layout_height,
-            page_margin: self.margins.top,
-            font_size: self.font_css_size,
-            font_path: None,
-            font_family: self.font_family.clone(),
-            fallback_font_paths: Vec::new(),
-            stylesheet: self.stylesheet.clone(),
-            embedded_styles_enabled: self.embedded_styles_enabled,
+            page_margin: self.page_margin,
+            margins: self.margins,
             viewport_scale: self.viewport_scale,
         }
     }
 
-    /// The margins a chunk is laid out with: none for a pre-paginated page (it
-    /// is fitted to the viewport), otherwise the reader's, or the uniform
-    /// `page_margin` when the caller never configured them.
+    /// The view and typography values a chunk layout pass reads.
+    pub(crate) fn layout_params(&self) -> LayoutParams {
+        LayoutParams::new(
+            self.view_geometry(),
+            self.font_css_size,
+            self.font_family.clone(),
+            self.stylesheet.clone(),
+            self.embedded_styles_enabled,
+        )
+    }
+
+    /// The fixed layout of a chunk, if it is pre-paginated.
+    fn fixed_layout(&self, chunk_index: usize) -> Option<FixedLayout> {
+        self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed)
+    }
+
+    /// The margins a chunk is laid out with.
     pub(crate) fn chunk_margins(&self, chunk_index: usize) -> PageMargins {
-        if self
-            .fixed_layouts
-            .get(chunk_index)
-            .and_then(|fixed| *fixed)
-            .is_some()
-        {
-            return PageMargins::uniform(0.0);
-        }
-        if self.margins.is_explicit() {
-            return self.margins;
-        }
-        PageMargins::uniform(self.layout_options_for_chunk(chunk_index).page_margin)
+        self.layout_params()
+            .margins_for_chunk(self.fixed_layout(chunk_index))
     }
 
     pub(crate) fn layout_options_for_chunk(&self, chunk_index: usize) -> DocumentOptions {
-        let mut options = self.layout_options();
-        if let Some(fixed) = self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed) {
-            let scale = self.viewport_scale.max(0.1);
-            let (width, height) = self.fixed_size(fixed);
-            options.width = (width * scale).round().max(1.0) as u32;
-            options.height = (height * scale).round().max(1.0) as u32;
-            options.layout_height = options.height;
-            options.page_margin = 0.0;
-        }
-        options
-    }
-
-    fn reader_css_size(&self) -> (f32, f32) {
-        let scale = self.viewport_scale.max(0.1);
-        (self.width as f32 / scale, self.height as f32 / scale)
+        self.layout_params()
+            .options_for_chunk(self.fixed_layout(chunk_index))
     }
 
     pub(crate) fn fixed_size(&self, fixed: FixedLayout) -> (f32, f32) {
-        let (reader_width, reader_height) = self.reader_css_size();
-        fixed.size(reader_width, reader_height)
+        self.view_geometry().fixed_size(fixed)
     }
 
     /// CSS scale and center offsets for a pre-paginated page inside the reader
     /// viewport. Offsets are in CSS pixels.
     pub(crate) fn fixed_page_transform(&self, fixed: FixedLayout) -> (f32, f32, f32) {
-        let scale = self.viewport_scale.max(0.1);
-        let (reader_width, reader_height) = self.reader_css_size();
-        let (page_width, page_height) = self.fixed_size(fixed);
-        // A device-sized ICB is the whole reader viewport; page margins would
-        // leave a blank border, so they are not applied here.
-        let margin = if fixed == FixedLayout::Device {
-            0.0
-        } else {
-            (self.page_margin / scale).max(0.0)
-        };
-        let available_width = (reader_width - margin * 2.0).max(1.0);
-        let available_height = (reader_height - margin * 2.0).max(1.0);
-        let fit = (available_width / page_width)
-            .min(available_height / page_height)
-            .max(0.01);
-        let offset_x = (reader_width - page_width * fit) / 2.0;
-        let offset_y = (reader_height - page_height * fit) / 2.0;
-        (fit, offset_x, offset_y)
+        self.view_geometry().fixed_page_transform(fixed)
     }
 
     /// The FXL page box in device pixels: `(left, top, right, bottom)`.
-    ///
-    /// Blitz does not clip descendants of `overflow:hidden` boxes that are
-    /// absolutely positioned, so a pre-paginated page whose content is larger
-    /// than its ICB would otherwise paint outside the fixed page (the red
-    /// rectangle in `lay-fxl-xhtml-icb_repeated-in-meta`). The renderer clips
-    /// the scene to this rectangle instead.
     pub(crate) fn fixed_page_rect(&self, fixed: FixedLayout) -> (f32, f32, f32, f32) {
-        let (fit, offset_x, offset_y) = self.fixed_page_transform(fixed);
-        let (page_width, page_height) = self.fixed_size(fixed);
-        let scale = self.viewport_scale.max(0.1);
-        let left = offset_x * scale;
-        let top = offset_y * scale;
-        let right = left + page_width * fit * scale;
-        let bottom = top + page_height * fit * scale;
-        (left, top, right, bottom)
+        self.view_geometry().fixed_page_rect(fixed)
     }
 
     /// Sets the four page margins (device pixels) for the next layout.

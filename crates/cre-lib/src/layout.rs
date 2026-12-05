@@ -25,12 +25,12 @@ use crate::page_breaks;
 use crate::xpointer;
 use crate::{
     ActiveChunk, BackgroundLayout, ChunkLayout, ChunkSource, ContentBox, Document, DocumentOptions,
-    FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, PageMargins, PageWindow, StageTimer,
-    collect_anchor_maps, collect_content_boxes, collect_image_nodes, collect_line_flows,
-    collect_lines, collect_math_boxes, contains_ignore_ascii_case, create_document,
-    css_page_geometry, document_css_for_svg, extend_lines_for_math, first_non_blank_line_flow,
-    line_has_text, page_for_node, page_for_spine_node, paginate, parse_text_position,
-    prepare_inline_svgs, rendered_text_nodes, resident_bytes, trim_memory,
+    FixedLayout, FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, PageMargins, PageWindow,
+    StageTimer, collect_anchor_maps, collect_content_boxes, collect_image_nodes,
+    collect_line_flows, collect_lines, collect_math_boxes, contains_ignore_ascii_case,
+    create_document, css_page_geometry, document_css_for_svg, extend_lines_for_math,
+    first_non_blank_line_flow, line_has_text, page_for_node, page_for_spine_node, paginate,
+    parse_text_position, prepare_inline_svgs, rendered_text_nodes, resident_bytes, trim_memory,
 };
 
 /// Trims freed heap pages back to the OS, but only once the resident set has
@@ -81,6 +81,150 @@ impl TrimGuard {
 /// and line boxes as soon as the page metadata is extracted, and trim the
 /// arenas they leave behind; the background pass once did neither, which is the
 /// pass that runs longest on a device.
+/// The viewport geometry a layout pass and the renderer read.
+///
+/// A plain value: fixed-layout fitting and page margins are pure functions of
+/// the reader viewport, so neither the pass nor the renderer needs to reach
+/// back into `Document` for them.
+#[derive(Clone, Copy)]
+pub(crate) struct ViewGeometry {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) layout_height: u32,
+    pub(crate) page_margin: f32,
+    pub(crate) margins: PageMargins,
+    pub(crate) viewport_scale: f32,
+}
+
+impl ViewGeometry {
+    fn reader_css_size(&self) -> (f32, f32) {
+        let scale = self.viewport_scale.max(0.1);
+        (self.width as f32 / scale, self.height as f32 / scale)
+    }
+
+    pub(crate) fn fixed_size(&self, fixed: FixedLayout) -> (f32, f32) {
+        let (reader_width, reader_height) = self.reader_css_size();
+        fixed.size(reader_width, reader_height)
+    }
+
+    /// CSS scale and center offsets for a pre-paginated page inside the reader
+    /// viewport. Offsets are in CSS pixels.
+    pub(crate) fn fixed_page_transform(&self, fixed: FixedLayout) -> (f32, f32, f32) {
+        let scale = self.viewport_scale.max(0.1);
+        let (reader_width, reader_height) = self.reader_css_size();
+        let (page_width, page_height) = self.fixed_size(fixed);
+        // A device-sized ICB is the whole reader viewport; page margins would
+        // leave a blank border, so they are not applied here.
+        let margin = if fixed == FixedLayout::Device {
+            0.0
+        } else {
+            (self.page_margin / scale).max(0.0)
+        };
+        let available_width = (reader_width - margin * 2.0).max(1.0);
+        let available_height = (reader_height - margin * 2.0).max(1.0);
+        let fit = (available_width / page_width)
+            .min(available_height / page_height)
+            .max(0.01);
+        let offset_x = (reader_width - page_width * fit) / 2.0;
+        let offset_y = (reader_height - page_height * fit) / 2.0;
+        (fit, offset_x, offset_y)
+    }
+
+    /// The FXL page box in device pixels: `(left, top, right, bottom)`.
+    ///
+    /// Blitz does not clip descendants of `overflow:hidden` boxes that are
+    /// absolutely positioned, so a pre-paginated page whose content is larger
+    /// than its ICB would otherwise paint outside the fixed page (the red
+    /// rectangle in `lay-fxl-xhtml-icb_repeated-in-meta`). The renderer clips
+    /// the scene to this rectangle instead.
+    pub(crate) fn fixed_page_rect(&self, fixed: FixedLayout) -> (f32, f32, f32, f32) {
+        let (fit, offset_x, offset_y) = self.fixed_page_transform(fixed);
+        let (page_width, page_height) = self.fixed_size(fixed);
+        let scale = self.viewport_scale.max(0.1);
+        let left = offset_x * scale;
+        let top = offset_y * scale;
+        let right = left + page_width * fit * scale;
+        let bottom = top + page_height * fit * scale;
+        (left, top, right, bottom)
+    }
+}
+
+/// The view and typography values a chunk layout reads.
+///
+/// Resolved from the document once per pass. The per-chunk options and margins
+/// are derived here, so the layout pass depends on a value instead of the
+/// `Document` facade.
+#[derive(Clone)]
+pub(crate) struct LayoutParams {
+    pub(crate) geometry: ViewGeometry,
+    font_css_size: f32,
+    font_family: Option<String>,
+    stylesheet: Option<String>,
+    embedded_styles_enabled: bool,
+}
+
+impl LayoutParams {
+    pub(crate) fn new(
+        geometry: ViewGeometry,
+        font_css_size: f32,
+        font_family: Option<String>,
+        stylesheet: Option<String>,
+        embedded_styles_enabled: bool,
+    ) -> Self {
+        Self {
+            geometry,
+            font_css_size,
+            font_family,
+            stylesheet,
+            embedded_styles_enabled,
+        }
+    }
+
+    fn base_options(&self) -> DocumentOptions {
+        DocumentOptions {
+            width: self.geometry.width,
+            height: self.geometry.height,
+            layout_height: self.geometry.layout_height,
+            page_margin: self.geometry.page_margin,
+            font_size: self.font_css_size,
+            font_path: None,
+            font_family: self.font_family.clone(),
+            fallback_font_paths: Vec::new(),
+            stylesheet: self.stylesheet.clone(),
+            embedded_styles_enabled: self.embedded_styles_enabled,
+            viewport_scale: self.geometry.viewport_scale,
+        }
+    }
+
+    /// The options used to lay one chunk out, with a pre-paginated page's own
+    /// viewport folded in.
+    pub(crate) fn options_for_chunk(&self, fixed: Option<FixedLayout>) -> DocumentOptions {
+        let mut options = self.base_options();
+        if let Some(fixed) = fixed {
+            let scale = self.geometry.viewport_scale.max(0.1);
+            let (width, height) = self.geometry.fixed_size(fixed);
+            options.width = (width * scale).round().max(1.0) as u32;
+            options.height = (height * scale).round().max(1.0) as u32;
+            options.layout_height = options.height;
+            options.page_margin = 0.0;
+        }
+        options
+    }
+
+    /// The margins a chunk is laid out with: none for a pre-paginated page (it
+    /// is fitted to the viewport), otherwise the reader's, or the uniform
+    /// `page_margin` when the caller never configured them.
+    pub(crate) fn margins_for_chunk(&self, fixed: Option<FixedLayout>) -> PageMargins {
+        if fixed.is_some() {
+            return PageMargins::uniform(0.0);
+        }
+        if self.geometry.margins.is_explicit() {
+            return self.geometry.margins;
+        }
+        PageMargins::uniform(self.geometry.page_margin)
+    }
+}
+
 struct ChunkLayoutPass {
     sources: Arc<[ChunkSource]>,
     base_url: String,
@@ -103,6 +247,9 @@ struct ChunkLayoutPass {
 impl ChunkLayoutPass {
     /// Resolves everything a pass needs from the document, once.
     fn new(document: &Document, count: usize) -> Self {
+        let params = document.layout_params();
+        let fixed_layout =
+            |index: usize| document.fixed_layouts.get(index).and_then(|fixed| *fixed);
         Self {
             sources: Arc::clone(&document.sources),
             base_url: document.base_url.clone(),
@@ -114,19 +261,13 @@ impl ChunkLayoutPass {
                 .embedded_fonts_flag
                 .load(std::sync::atomic::Ordering::SeqCst),
             options: (0..count)
-                .map(|index| document.layout_options_for_chunk(index))
+                .map(|index| params.options_for_chunk(fixed_layout(index)))
                 .collect(),
             margins: (0..count)
-                .map(|index| document.chunk_margins(index))
+                .map(|index| params.margins_for_chunk(fixed_layout(index)))
                 .collect(),
             fixed_heights: (0..count)
-                .map(|index| {
-                    document
-                        .fixed_layouts
-                        .get(index)
-                        .and_then(|fixed| *fixed)
-                        .map(|fixed| document.fixed_size(fixed).1)
-                })
+                .map(|index| fixed_layout(index).map(|fixed| params.geometry.fixed_size(fixed).1))
                 .collect(),
             gate: LayoutMemoryGate::new(document.memory.layout_gate_limit()),
             trim: std::sync::Mutex::new(TrimGuard::new()),
