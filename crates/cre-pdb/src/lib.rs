@@ -315,6 +315,32 @@ impl Pdb {
             || (self.book_type == "TEXt" && self.creator == "REAd")
     }
 
+    /// The MOBI header, or a parse error for a malformed record 0. Readers ask
+    /// the container instead of importing the header format.
+    pub fn mobi_header(&self) -> Result<MobiHeader> {
+        let record0 = self.record(0).context("record 0 is missing")?;
+        MobiHeader::parse(record0)
+    }
+
+    /// Decompresses the text records described by `header`, starting at
+    /// `first`. The record layout stays inside the container.
+    pub fn extract_text(&self, header: &MobiHeader, first: usize, count: usize) -> Result<Vec<u8>> {
+        extract_text(self, header, first, count)
+    }
+
+    /// Parses the INDX table at `index`, using the header's text encoding.
+    pub fn index(&self, index: usize, encoding: Encoding) -> Result<Index> {
+        read_index(self, index, encoding)
+    }
+
+    /// The INDX table holding the book navigation, when the file has one.
+    pub fn ncx_index(&self, header: &MobiHeader) -> Option<Index> {
+        if header.ncx_index == NULL_INDEX {
+            return None;
+        }
+        read_index(self, header.ncx_index as usize, header.encoding).ok()
+    }
+
     /// True when the file at `path` starts with a PalmDB/MOBI header, without
     /// reading the whole file.
     pub fn looks_like_mobi(data: &[u8]) -> bool {
