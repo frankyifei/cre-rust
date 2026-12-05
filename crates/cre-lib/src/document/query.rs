@@ -394,8 +394,9 @@ impl Document {
             // CSS rectangles: images from the next page appear to cover text on
             // this page, so long-press opens an image instead of selecting.
             let scale = self.viewport_scale.max(0.1);
+            let geometry = self.view_geometry();
             let (position_x, position_y) = if let Some(fixed) = fixed_layout {
-                let (fit, offset_x, offset_y) = self.view_geometry().fixed_page_transform(fixed);
+                let (fit, offset_x, offset_y) = geometry.fixed_page_transform(fixed);
                 (
                     (position.x / scale - offset_x) / fit,
                     (position.y / scale - offset_y) / fit,

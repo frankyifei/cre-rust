@@ -970,14 +970,14 @@ impl Document {
 
     /// The viewport geometry layout and rendering read from the document.
     pub(crate) fn view_geometry(&self) -> ViewGeometry {
-        ViewGeometry {
-            width: self.width,
-            height: self.height,
-            layout_height: self.layout_height,
-            page_margin: self.page_margin,
-            margins: self.margins,
-            viewport_scale: self.viewport_scale,
-        }
+        ViewGeometry::new(
+            self.width,
+            self.height,
+            self.layout_height,
+            self.page_margin,
+            self.margins,
+            self.viewport_scale,
+        )
     }
 
     /// The view and typography values a chunk layout pass reads.

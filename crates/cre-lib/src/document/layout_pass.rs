@@ -81,11 +81,12 @@ impl Document {
                 html.len() / 1024
             );
         }
+        let geometry = self.view_geometry();
         let fixed_height = self
             .fixed_layouts
             .get(chunk_index)
             .and_then(|fixed| *fixed)
-            .map(|fixed| self.view_geometry().fixed_size(fixed).1);
+            .map(|fixed| geometry.fixed_size(fixed).1);
         layout_chunk_html(
             &html,
             chunk_index,

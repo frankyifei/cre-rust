@@ -41,6 +41,24 @@ pub(crate) struct ViewGeometry {
 }
 
 impl ViewGeometry {
+    pub(crate) fn new(
+        width: u32,
+        height: u32,
+        layout_height: u32,
+        page_margin: f32,
+        margins: PageMargins,
+        viewport_scale: f32,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            layout_height,
+            page_margin,
+            margins,
+            viewport_scale,
+        }
+    }
+
     fn reader_css_size(&self) -> (f32, f32) {
         let scale = self.viewport_scale.max(0.1);
         (self.width as f32 / scale, self.height as f32 / scale)
@@ -122,6 +140,11 @@ impl LayoutParams {
             stylesheet,
             embedded_styles_enabled,
         }
+    }
+
+    /// The view geometry resolved once for both layout and drawing.
+    pub(crate) fn geometry(&self) -> ViewGeometry {
+        self.geometry
     }
 
     /// The pixel height of a pre-paginated page, for the page-list pass.
