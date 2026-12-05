@@ -261,7 +261,7 @@ impl Kf8Book {
                 (!name.is_empty()).then(|| name.to_string())
             })
             .or_else(|| {
-                let name = pdb.name.trim();
+                let name = pdb.name().trim();
                 (!name.is_empty()).then(|| name.replace('_', " "))
             });
         let creator = header.exth.joined_strings(100, encoding);

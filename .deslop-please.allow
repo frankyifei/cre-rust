@@ -40,7 +40,6 @@ field-leak cre_lua::Doc::view_mode
 field-leak cre_lua::Doc::visible_page_count
 field-leak cre_lua::Doc::width
 field-leak cre_paint::PaintCache::scratch
-field-leak cre_pdb::Pdb::name
 shallow-module cre_pdb
 wide-directory crates/cre-lib/src/
 wide-directory crates/cre-lib/tests/

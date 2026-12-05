@@ -199,7 +199,7 @@ impl cre_resource::ResourceIndex for BookResources {
 pub struct Pdb {
     data: PdbData,
     offsets: Vec<usize>,
-    pub name: String,
+    name: String,
     /// 4-byte type and creator, e.g. `BOOK`/`MOBI`.
     pub book_type: String,
     pub creator: String,
@@ -280,6 +280,13 @@ impl Pdb {
             book_type,
             creator,
         })
+    }
+
+    /// Database name from the PalmDB header. Used as the last-resort title
+    /// fallback by MOBI/KF8; exposed as an accessor so callers do not depend
+    /// on the container layout.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn records(&self) -> usize {
@@ -1096,7 +1103,7 @@ mod tests {
         let path = write_temp("mapped.pdb", &data);
         let mapped = Pdb::open(&path).expect("open mapped");
         let owned = Pdb::from_bytes(data).expect("open owned");
-        assert_eq!(mapped.name, owned.name);
+        assert_eq!(mapped.name(), owned.name());
         assert_eq!(mapped.book_type, owned.book_type);
         assert_eq!(mapped.records(), owned.records());
         for index in 0..owned.records() {
