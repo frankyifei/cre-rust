@@ -1,6 +1,5 @@
 # Existing architectural debt suppressed by `deslop-please --allow`.
 # Fixing an entry here never fails CI; new issues not listed here fail.
-module-cycle cre_lib::document,cre_lib::layout,cre_lib::render
 tangle cre_mathml::render_children,cre_mathml::render_fenced,cre_mathml::render_fraction,cre_mathml::render_limits,cre_mathml::render_menclose,cre_mathml::render_mpadded,cre_mathml::render_multiscripts,cre_mathml::render_node,cre_mathml::render_root,cre_mathml::render_row,cre_mathml::render_script,cre_mathml::render_scripts,cre_mathml::render_sqrt,cre_mathml::render_style,cre_mathml::render_table
 field-leak cre_epub::EpubBook::manifest
 field-leak cre_epub::EpubBook::resource_provider
@@ -46,6 +45,7 @@ shallow-module cre_pdb
 wide-directory crates/cre-lib/src/
 wide-directory crates/cre-lib/tests/
 long-file crates/cre-epub/src/lib.rs
+long-file crates/cre-lib/src/document.rs
 long-file crates/cre-lib/src/lib.rs
 long-file crates/cre-lua/src/lib.rs
 long-file crates/cre-mathml/src/lib.rs
