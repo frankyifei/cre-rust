@@ -2,7 +2,6 @@
 # Fixing an entry here never fails CI; new issues not listed here fail.
 tangle cre_mathml::render_children,cre_mathml::render_fenced,cre_mathml::render_fraction,cre_mathml::render_limits,cre_mathml::render_menclose,cre_mathml::render_mpadded,cre_mathml::render_multiscripts,cre_mathml::render_node,cre_mathml::render_root,cre_mathml::render_row,cre_mathml::render_script,cre_mathml::render_scripts,cre_mathml::render_sqrt,cre_mathml::render_style,cre_mathml::render_table
 shallow-module cre_pdb
-wide-directory crates/cre-lib/src/
 wide-directory crates/cre-lib/tests/
 long-file crates/cre-epub/src/lib.rs
 long-file crates/cre-mathml/src/lib.rs
