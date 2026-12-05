@@ -756,11 +756,11 @@ impl Document {
         let anchor = self
             .current_page
             .saturating_sub(1)
-            .min(self.page_table.pages().len().saturating_sub(1));
-        let (anchor_chunk, anchor_local) = match self.page_table.pages().get(anchor) {
+            .min(self.page_table.page_count().saturating_sub(1));
+        let (anchor_chunk, anchor_local) = match self.page_table.page_at(anchor) {
             Some(page) => (
-                page.chunk,
-                anchor + 1 - self.page_table.first_page(page.chunk),
+                page.chunk(),
+                anchor + 1 - self.page_table.first_page(page.chunk()),
             ),
             None => (0, 0),
         };
@@ -891,13 +891,12 @@ impl Document {
         // of the earlier chunks change as their layouts are installed.
         let anchor = self
             .page_table
-            .pages()
-            .get(self.current_page.saturating_sub(1))
+            .page_at(self.current_page.saturating_sub(1))
             .map(|page| {
                 (
-                    page.chunk,
+                    page.chunk(),
                     self.current_page
-                        .saturating_sub(self.page_table.first_page(page.chunk)),
+                        .saturating_sub(self.page_table.first_page(page.chunk())),
                 )
             });
         let mut installed = 0usize;
@@ -946,10 +945,10 @@ impl Document {
         let Some(index) = page.checked_sub(1) else {
             return Ok(page);
         };
-        let Some(snapshot) = self.page_table.pages().get(index) else {
+        let Some(snapshot) = self.page_table.page_at(index) else {
             return Ok(page);
         };
-        let chunk = snapshot.chunk;
+        let chunk = snapshot.chunk();
         if !self.page_table.needs_layout(chunk) {
             return Ok(page);
         }

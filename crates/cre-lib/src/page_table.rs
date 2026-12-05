@@ -15,14 +15,15 @@
 
 use std::collections::HashMap;
 
-use crate::{ChunkLayout, ChunkSource, PageWindow};
+use crate::chunk::{ChunkLayout, ChunkSource};
+use crate::pagination::PageWindow;
 
 /// Where a chunk starts in the page list.
-pub(crate) struct ChunkMeta {
+struct ChunkMeta {
     /// 1-based page number of the chunk's first page.
-    pub(crate) first_page: usize,
+    first_page: usize,
     /// Index of the chunk's first line in the book-wide line list.
-    pub(crate) line_base: usize,
+    line_base: usize,
 }
 
 /// One page, flattened across chunks.
@@ -31,14 +32,41 @@ pub(crate) struct ChunkMeta {
 /// extents and no flow, so drawing it falls back to the top of the chunk.
 #[derive(Clone, Copy)]
 pub(crate) struct PageMeta {
-    pub(crate) chunk: usize,
+    chunk: usize,
     /// The page's geometry: origin, own window and paint window. Everything
     /// that asks "which page holds this y" or "what does this page paint"
     /// goes through it.
-    pub(crate) window: PageWindow,
-    pub(crate) doc_top: f32,
-    pub(crate) render_height: f32,
-    pub(crate) page_flow: i64,
+    window: PageWindow,
+    doc_top: f32,
+    render_height: f32,
+    page_flow: i64,
+}
+
+impl PageMeta {
+    /// The chunk the page belongs to.
+    pub(crate) fn chunk(&self) -> usize {
+        self.chunk
+    }
+
+    /// The page's geometry: origin, own window and paint window.
+    pub(crate) fn window(&self) -> PageWindow {
+        self.window
+    }
+
+    /// The page's top in document coordinates.
+    pub(crate) fn doc_top(&self) -> f32 {
+        self.doc_top
+    }
+
+    /// The height the page paints.
+    pub(crate) fn render_height(&self) -> f32 {
+        self.render_height
+    }
+
+    /// The non-linear flow the page belongs to.
+    pub(crate) fn page_flow(&self) -> i64 {
+        self.page_flow
+    }
 }
 
 /// What a chunk contributes to the page list.
@@ -132,22 +160,39 @@ impl PageTable {
         self.entries.is_empty()
     }
 
-    /// The flattened page list, in reading order.
-    pub(crate) fn pages(&self) -> &[PageMeta] {
-        &self.pages
+    /// How many pages the flattened page list holds.
+    pub(crate) fn page_count(&self) -> usize {
+        self.pages.len()
     }
 
-    pub(crate) fn chunks(&self) -> &[ChunkMeta] {
-        &self.chunks
+    /// The page at `index` (0-based), if the page list has one.
+    pub(crate) fn page_at(&self, index: usize) -> Option<&PageMeta> {
+        self.pages.get(index)
+    }
+
+    /// Every page, in reading order, for scans that need the index.
+    pub(crate) fn pages_iter(&self) -> impl Iterator<Item = &PageMeta> {
+        self.pages.iter()
+    }
+
+    /// Index of the chunk's first line in the book-wide line list.
+    pub(crate) fn line_base(&self, chunk: usize) -> usize {
+        self.chunks
+            .get(chunk)
+            .map(|meta| meta.line_base)
+            .unwrap_or(0)
+    }
+
+    /// 1-based page number the chunk starts on, or `None` for a chunk that
+    /// is not in the table.
+    pub(crate) fn chunk_first_page(&self, chunk: usize) -> Option<usize> {
+        self.chunks.get(chunk).map(|meta| meta.first_page)
     }
 
     /// 1-based page number the chunk starts on, or 1 for a chunk that is not in
     /// the table.
     pub(crate) fn first_page(&self, chunk: usize) -> usize {
-        self.chunks
-            .get(chunk)
-            .map(|meta| meta.first_page)
-            .unwrap_or(1)
+        self.chunk_first_page(chunk).unwrap_or(1)
     }
 
     pub(crate) fn layout(&self, chunk: usize) -> Option<&ChunkLayout> {
@@ -160,7 +205,7 @@ impl PageTable {
     }
 
     /// Pages the chunk contributes, before the stand-in page of an unlaid chunk.
-    pub(crate) fn page_count(&self, chunk: usize) -> usize {
+    pub(crate) fn pages_in_chunk(&self, chunk: usize) -> usize {
         self.entries
             .get(chunk)
             .map(ChunkState::page_count)
@@ -473,17 +518,17 @@ mod tests {
                 }
                 table.rebuild(&sources, height);
                 let expected = digest_page_list(&model, height);
-                let mut actual = Vec::with_capacity(table.pages().len());
-                for (index, page) in table.pages().iter().enumerate() {
+                let mut actual = Vec::with_capacity(table.page_count());
+                for (index, page) in table.pages_iter().enumerate() {
                     let local = index + 1 - table.first_page(page.chunk);
-                    actual.push((page.chunk, local, page.doc_top, page.render_height));
+                    actual.push((page.chunk, local, page.doc_top(), page.render_height()));
                 }
                 assert_eq!(actual, expected, "seed {seed}");
                 // Each chunk starts where the previous one ended.
                 let mut first = 1;
-                for (chunk, meta) in table.chunks().iter().enumerate() {
+                for (chunk, meta) in table.chunks.iter().enumerate() {
                     assert_eq!(meta.first_page, first, "seed {seed} chunk {chunk}");
-                    assert_eq!(table.page_count(chunk), model[chunk].page_count());
+                    assert_eq!(table.pages_in_chunk(chunk), model[chunk].page_count());
                     first += model[chunk].page_count().max(1);
                 }
             }
@@ -502,13 +547,17 @@ mod tests {
 
         table.mark_all_stale();
         assert!(table.needs_layout(0) && table.needs_layout(2));
-        assert_eq!(table.page_count(0), 4, "a stale chunk keeps its page list");
-        assert_eq!(table.pages().len(), 9);
+        assert_eq!(
+            table.pages_in_chunk(0),
+            4,
+            "a stale chunk keeps its page list"
+        );
+        assert_eq!(table.page_count(), 9);
 
         // Laying one chunk out for the new settings replaces only its pages.
         table.install(1, layout_with_pages(5));
         table.rebuild(&[], 800.0);
-        assert_eq!(table.pages().len(), 12);
+        assert_eq!(table.page_count(), 12);
         assert_eq!(table.first_page(2), 10);
         assert_eq!(table.pending(), vec![0, 2]);
     }
@@ -524,13 +573,13 @@ mod tests {
         table.install(0, layout_with_pages(6));
 
         table.resample_stale(1.5);
-        assert_eq!(table.page_count(0), 6, "the fresh chunk is left alone");
-        assert_eq!(table.page_count(1), 6);
-        assert_eq!(table.page_count(2), 6);
+        assert_eq!(table.pages_in_chunk(0), 6, "the fresh chunk is left alone");
+        assert_eq!(table.pages_in_chunk(1), 6);
+        assert_eq!(table.pages_in_chunk(2), 6);
 
         // A never-laid-out chunk with no estimate stays with nothing to scale.
         table.set_provisional(2, 0);
         table.resample_stale(2.0);
-        assert_eq!(table.page_count(2), 0);
+        assert_eq!(table.pages_in_chunk(2), 0);
     }
 }

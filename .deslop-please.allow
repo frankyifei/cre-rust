@@ -12,8 +12,6 @@ field-leak cre_lib::Document::metadata
 field-leak cre_lib::Document::page_map
 field-leak cre_lib::Document::toc
 field-leak cre_lib::StageTimer::last
-field-leak cre_lib::page_table::PageTable::chunks
-field-leak cre_lib::page_table::PageTable::pages
 field-leak cre_lua::Doc::alt_properties
 field-leak cre_lua::Doc::background_color
 field-leak cre_lua::Doc::background_color_value

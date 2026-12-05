@@ -140,7 +140,7 @@ impl Document {
         // page, while a document with no chunks (supported by the layout via
         // its `count == 0` branches) has an empty list and would index out of
         // bounds here. There is nothing to search in that case.
-        for (page_index, meta) in self.page_table.pages().iter().enumerate() {
+        for (page_index, meta) in self.page_table.pages_iter().enumerate() {
             let page = page_index + 1;
             if let Some((origin, _)) = direction {
                 let before_origin = if origin == -1 {
@@ -162,8 +162,8 @@ impl Document {
                     continue;
                 }
             }
-            let chunk_index = meta.chunk;
-            let line_base = self.page_table.chunks()[chunk_index].line_base;
+            let chunk_index = meta.chunk();
+            let line_base = self.page_table.line_base(chunk_index);
             let snapshot = self.page_snapshot_boxes(page)?;
             let mut page_text = String::new();
             let mut spans = Vec::with_capacity(snapshot.len());

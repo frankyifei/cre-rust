@@ -92,11 +92,13 @@ fn check_document(doc: &Document) {
 }
 
 fn check_page(doc: &Document, page: usize) {
-    let meta = doc.page_table.pages()[page - 1];
-    let chunk = meta.chunk;
-    let chunk_meta = &doc.page_table.chunks()[chunk];
-    let first_page = chunk_meta.first_page;
-    let line_base = chunk_meta.line_base;
+    let meta = *doc
+        .page_table
+        .page_at(page - 1)
+        .expect("page is in the page table");
+    let chunk = meta.chunk();
+    let first_page = doc.page_table.first_page(chunk);
+    let line_base = doc.page_table.line_base(chunk);
     let local_page = page - first_page; // 0-based
     let Some(layout) = doc.page_table.layout(chunk) else {
         // A stand-in page of a chunk that has not been laid out; there is no
@@ -408,10 +410,13 @@ fn t4_first_line_local_y_spread() {
         let doc = Document::with_options_exact(&path, &options(22.0)).unwrap();
         let mut values: Vec<(usize, f32)> = Vec::new();
         for page in 2..=doc.page_count().min(50) {
-            let meta = doc.page_table.pages()[page - 1];
-            let window = meta.window;
+            let meta = *doc
+                .page_table
+                .page_at(page - 1)
+                .expect("page is in the page table");
+            let window = meta.window();
             let mut value = None;
-            doc.with_active_chunk(meta.chunk, |active| {
+            doc.with_active_chunk(meta.chunk(), |active| {
                 let first = active
                     .lines
                     .iter()

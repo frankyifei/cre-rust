@@ -54,12 +54,11 @@ impl Document {
 
         let snapshot = self
             .page_table
-            .pages()
-            .get(position.page - 1)
+            .page_at(position.page - 1)
             .context("page snapshot is missing")?;
-        let chunk_index = snapshot.chunk;
-        let page_top = snapshot.window.origin;
-        let local_line = line_index - self.page_table.chunks()[chunk_index].line_base;
+        let chunk_index = snapshot.chunk();
+        let page_top = snapshot.window().origin;
+        let local_line = line_index - self.page_table.line_base(chunk_index);
 
         self.with_active_chunk(chunk_index, |active| {
             let line = active
@@ -146,11 +145,11 @@ impl Document {
         line_index: usize,
         line_byte_offset: usize,
     ) -> Result<Option<(usize, usize)>> {
-        let Some(snapshot) = self.page_table.pages().get(page.saturating_sub(1)) else {
+        let Some(snapshot) = self.page_table.page_at(page.saturating_sub(1)) else {
             return Ok(None);
         };
-        let chunk_index = snapshot.chunk;
-        let line_base = self.page_table.chunks()[chunk_index].line_base;
+        let chunk_index = snapshot.chunk();
+        let line_base = self.page_table.line_base(chunk_index);
         let Some(local_line) = line_index.checked_sub(line_base) else {
             return Ok(None);
         };
@@ -214,11 +213,10 @@ impl Document {
 
         let snapshot = self
             .page_table
-            .pages()
-            .get(hit.page.saturating_sub(1))
+            .page_at(hit.page.saturating_sub(1))
             .context("page snapshot is missing")?;
-        let chunk_index = snapshot.chunk;
-        let line_base = self.page_table.chunks()[chunk_index].line_base;
+        let chunk_index = snapshot.chunk();
+        let line_base = self.page_table.line_base(chunk_index);
         let local_line = hit
             .line_index
             .checked_sub(line_base)
@@ -348,11 +346,11 @@ impl Document {
             if page == 0 || page > self.page_count() {
                 continue;
             }
-            let Some(snapshot) = self.page_table.pages().get(page - 1) else {
+            let Some(snapshot) = self.page_table.page_at(page - 1) else {
                 continue;
             };
-            let chunk_index = snapshot.chunk;
-            let line_base = self.page_table.chunks()[chunk_index].line_base;
+            let chunk_index = snapshot.chunk();
+            let line_base = self.page_table.line_base(chunk_index);
             for (global_line, rect) in self.page_text_boxes_with_lines(page)? {
                 let Some(local_line) = global_line.checked_sub(line_base) else {
                     continue;
@@ -469,11 +467,11 @@ impl Document {
         slice_start: usize,
         slice_end: usize,
     ) -> Result<Option<(f32, f32)>> {
-        let Some(snapshot) = self.page_table.pages().get(page.saturating_sub(1)) else {
+        let Some(snapshot) = self.page_table.page_at(page.saturating_sub(1)) else {
             return Ok(None);
         };
-        let chunk_index = snapshot.chunk;
-        let line_base = self.page_table.chunks()[chunk_index].line_base;
+        let chunk_index = snapshot.chunk();
+        let line_base = self.page_table.line_base(chunk_index);
         let Some(local_line) = line_index.checked_sub(line_base) else {
             return Ok(None);
         };
@@ -627,11 +625,11 @@ impl Document {
     }
 
     pub fn page_links(&self, page: usize, internal_only: bool) -> Result<Vec<PageLink>> {
-        let Some(snapshot) = self.page_table.pages().get(page.saturating_sub(1)) else {
+        let Some(snapshot) = self.page_table.page_at(page.saturating_sub(1)) else {
             bail!("page {page} is outside 1..={}", self.page_count());
         };
-        let chunk_index = snapshot.chunk;
-        let line_base = self.page_table.chunks()[chunk_index].line_base;
+        let chunk_index = snapshot.chunk();
+        let line_base = self.page_table.line_base(chunk_index);
         let lines = self.page_text_boxes_with_lines(page)?;
 
         let mut links: Vec<PageLink> = Vec::new();
@@ -727,11 +725,11 @@ impl Document {
 
         let mut lines = Vec::new();
         for page in start_page..=end_page {
-            let Some(snapshot) = self.page_table.pages().get(page.saturating_sub(1)) else {
+            let Some(snapshot) = self.page_table.page_at(page.saturating_sub(1)) else {
                 continue;
             };
-            let chunk_index = snapshot.chunk;
-            let line_base = self.page_table.chunks()[chunk_index].line_base;
+            let chunk_index = snapshot.chunk();
+            let line_base = self.page_table.line_base(chunk_index);
             let page_boxes = self.page_text_boxes_with_lines(page)?;
             let clipped = self.with_active_chunk(chunk_index, |active| {
                 let root = active.doc.root_element();
@@ -845,11 +843,11 @@ impl Document {
         line_index: usize,
         target: &TextPosition,
     ) -> Result<Option<usize>> {
-        let Some(snapshot) = self.page_table.pages().get(page.saturating_sub(1)) else {
+        let Some(snapshot) = self.page_table.page_at(page.saturating_sub(1)) else {
             return Ok(None);
         };
-        let chunk_index = snapshot.chunk;
-        let line_base = self.page_table.chunks()[chunk_index].line_base;
+        let chunk_index = snapshot.chunk();
+        let line_base = self.page_table.line_base(chunk_index);
         let Some(local_line) = line_index.checked_sub(line_base) else {
             return Ok(None);
         };
@@ -955,8 +953,7 @@ impl Document {
     fn page_meta(&self, page: usize) -> Result<&PageMeta> {
         let index = page.checked_sub(1).context("page numbers are 1-based")?;
         self.page_table
-            .pages()
-            .get(index)
+            .page_at(index)
             .with_context(|| format!("page {page} is outside 1..={}", self.page_count()))
     }
 
@@ -967,8 +964,8 @@ impl Document {
             return Ok(cached.clone());
         }
         let meta = self.page_meta(page)?;
-        let (chunk_index, window) = (meta.chunk, meta.window);
-        let line_base = self.page_table.chunks()[chunk_index].line_base;
+        let (chunk_index, window) = (meta.chunk(), meta.window());
+        let line_base = self.page_table.line_base(chunk_index);
         let boxes = self.with_active_chunk(chunk_index, |active| {
             let root = active.doc.root_element();
             Ok(snapshot_page_boxes(root, &active.lines, &window, line_base))
@@ -991,16 +988,18 @@ impl Document {
         let Some(index) = page.checked_sub(1) else {
             bail!("page numbers are 1-based");
         };
-        if self.page_table.pages().get(index).is_none() {
+        if self.page_table.page_at(index).is_none() {
             bail!("page {page} is outside 1..={}", self.page_count());
         }
 
         let snapshot = self.page_snapshot_boxes(page)?;
         let scale = self.viewport_scale;
-        let fixed_layout = self
-            .fixed_layouts
-            .get(self.page_table.pages()[index].chunk)
-            .and_then(|fixed| *fixed);
+        let chunk_index = self
+            .page_table
+            .page_at(index)
+            .map(|meta| meta.chunk())
+            .context("page snapshot is missing")?;
+        let fixed_layout = self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed);
         let fixed = fixed_layout.map(|fixed| self.fixed_page_transform(fixed));
         Ok(snapshot
             .iter()

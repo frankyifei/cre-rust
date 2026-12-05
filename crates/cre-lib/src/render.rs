@@ -30,11 +30,11 @@ impl Document {
         let Some(index) = page.checked_sub(1) else {
             bail!("page numbers are 1-based");
         };
-        let Some(snapshot) = self.page_table.pages().get(index) else {
+        let Some(snapshot) = self.page_table.page_at(index) else {
             bail!("page {page} is outside 1..={}", self.page_count());
         };
-        let chunk_index = snapshot.chunk;
-        let (paint_top, paint_bottom) = snapshot.window.local_paint();
+        let chunk_index = snapshot.chunk();
+        let (paint_top, paint_bottom) = snapshot.window().local_paint();
 
         if let Some(cached) = self.cached_page_image(page) {
             self.ensure_chunk(chunk_index)?;
@@ -106,7 +106,7 @@ impl Document {
                 let record_started = std::time::Instant::now();
                 active.doc.set_viewport_scroll(Point {
                     x: 0.0,
-                    y: f64::from(snapshot.window.origin),
+                    y: f64::from(snapshot.window().origin),
                 });
                 // Images the page only carries as a size placeholder are not in
                 // the scene; decode their originals for this paint.
@@ -194,11 +194,11 @@ impl Document {
         let Some(index) = page.checked_sub(1) else {
             bail!("page numbers are 1-based");
         };
-        let Some(snapshot) = self.page_table.pages().get(index) else {
+        let Some(snapshot) = self.page_table.page_at(index) else {
             bail!("page {page} is outside 1..={}", self.page_count());
         };
-        let chunk_index = snapshot.chunk;
-        let (paint_top, paint_bottom) = snapshot.window.local_paint();
+        let chunk_index = snapshot.chunk();
+        let (paint_top, paint_bottom) = snapshot.window().local_paint();
 
         self.ensure_chunk(chunk_index)?;
         let mut active = self.active.borrow_mut();
@@ -241,7 +241,7 @@ impl Document {
         } else {
             active.doc.set_viewport_scroll(Point {
                 x: 0.0,
-                y: f64::from(snapshot.window.origin),
+                y: f64::from(snapshot.window().origin),
             });
             {
                 collect_placed_images(

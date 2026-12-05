@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod chunk;
 mod document;
 mod layout;
 mod navigate;
@@ -26,7 +27,6 @@ use cre_book::chunk::{
     LAYOUT_BYTES_PER_HTML_BYTE, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, plan_chunk_bytes,
 };
 use cre_book::chunk::{available_memory_bytes, chunk_budgets, stream_single_document_chunks};
-use cre_book::html::attr_value;
 use cre_book::images::normalize_page_images;
 use cre_book::memory::MemoryPolicy;
 use cre_book::normalize_path;
@@ -363,7 +363,10 @@ pub(crate) struct LineBox {
     pub(crate) sort_top: f32,
 }
 
+#[cfg(test)]
+pub(crate) use chunk::scan_spine_sections;
 /// Where a page starts; defined by the pagination module, which owns the rules.
+pub(crate) use chunk::{ChunkLayout, ChunkSource, LineEntry, LocalPage};
 pub(crate) use pagination::{PageWindow, page_containing};
 
 struct TocAnchorId {
@@ -563,193 +566,6 @@ pub struct MemoryBreakdown {
     pub svg_cache_bytes: usize,
     /// The text the page map was built from.
     pub page_map_source_bytes: usize,
-}
-
-/// The DOM node a stored line belongs to.
-///
-/// This is Blitz's id, and the only upstream type that survives a chunk being
-/// laid out: the search and XPointer paths look a line up by node, and a chunk's
-/// DOM is dropped once its pages exist, so there is nothing else to point with.
-/// It is named here rather than spelled `NodeId` so an upgrade has one place to
-/// change - see §2.5 of `docs/blitz-dom-adoption-plan.md` for the rest of the
-/// surface, which is deliberately small.
-type BlockId = NodeId;
-
-/// One line's place in the book: the text node holding its first character, the
-/// offset in it and the 0-based local page. Kept XPointer-free on purpose: a
-/// path is only built for the first line of each page.
-#[derive(Clone)]
-struct LineEntry {
-    block: BlockId,
-    /// Byte offset of the line's first character in the block's layout text.
-    offset: u32,
-    page: usize,
-}
-
-/// A spine section carried by a chunk's HTML, read from the markup rather than
-/// from a layout.
-///
-/// It is the chunk → `DocFragment` map an XPointer needs, and it is available
-/// before the chunk has ever been laid out. That matters when a book is opened
-/// lazily: the reader restores its position (an XPointer) before the chunk that
-/// holds it has been laid out, and the jump would otherwise have no map.
-#[derive(Clone, Debug)]
-struct SpineSection {
-    /// XPointer section number (`data-spine-index + 1`, see
-    /// `xpointer::spine_index_for_node`).
-    slot: u32,
-    /// Value the XPointer text uses for this section.
-    real: u32,
-    /// Resource path of the section, used to give a TOC entry a page before its
-    /// chunk is laid out.
-    href: Option<String>,
-}
-
-/// One chunk's generated HTML, kept compressed.
-///
-/// A large text book keeps the generated HTML of every chunk so a settings
-/// change can re-lay the book out without re-reading and re-splitting it. That
-/// copy is about the size of the book's text, which is tens of megabytes for a
-/// big novel, so each chunk is stored as an LZ4 block and decompressed only
-/// when that chunk is laid out (including a TOC jump straight to it). The
-/// compressor is fast enough that a layout does not notice it.
-struct ChunkSource {
-    compressed: Vec<u8>,
-    /// Uncompressed length, which the layout uses for its estimates.
-    text_len: usize,
-    /// `<img`/`<image` occurrences, used to pick the probe chunk.
-    images: usize,
-    /// Sections in this chunk, in document order.
-    spine: Vec<SpineSection>,
-}
-
-impl ChunkSource {
-    fn new(html: String) -> Self {
-        let images = html
-            .match_indices("<img")
-            .count()
-            .saturating_add(html.match_indices("<image").count());
-        let text_len = html.len();
-        let spine = scan_spine_sections(&html);
-        let mut compressed = lz4_flex::compress_prepend_size(html.as_bytes());
-        compressed.shrink_to_fit();
-        Self {
-            compressed,
-            text_len,
-            images,
-            spine,
-        }
-    }
-
-    /// Fails loudly: the block was produced by `new` a moment earlier, so an
-    /// error here is a bug, and a silently empty chunk would show as a blank
-    /// book instead of a diagnosable failure.
-    fn text(&self) -> anyhow::Result<String> {
-        let bytes = lz4_flex::decompress_size_prepended(&self.compressed)
-            .context("decompress chunk HTML")?;
-        String::from_utf8(bytes).context("chunk HTML is not UTF-8")
-    }
-}
-
-/// Reads the spine sections a chunk's HTML carries, without parsing it.
-///
-/// The generators wrap every spine document in a `<section>` that names its
-/// `DocFragment`; that markup is what an XPointer needs to find the chunk it
-/// points into, so it must be known before the chunk has a layout (a lazily
-/// opened book restores its position first). Scanning the attributes is the
-/// same information [`collect_spine_chunks`] used to gather from the parsed
-/// DOM, at string-search cost instead of a layout.
-fn scan_spine_sections(html: &str) -> Vec<SpineSection> {
-    const NEEDLE: &str = "data-spine-index=\"";
-    let mut sections: Vec<SpineSection> = Vec::new();
-    let mut rest = html;
-    while let Some(position) = rest.find(NEEDLE) {
-        let after = &rest[position + NEEDLE.len()..];
-        let Some(quote) = after.find('"') else {
-            break;
-        };
-        let Ok(index) = after[..quote].parse::<u32>() else {
-            rest = after;
-            continue;
-        };
-        // The other attributes live in the same tag; look them up there.
-        let tag_start = rest[..position].rfind('<').unwrap_or(0);
-        let tag_end = rest[position..]
-            .find('>')
-            .map(|offset| position + offset)
-            .unwrap_or(rest.len());
-        let tag = &rest[tag_start..tag_end];
-        let slot = index + 1;
-        let real = attr_value(tag, "data-spine-real-index")
-            .and_then(|value| value.parse::<u32>().ok())
-            .unwrap_or(slot);
-        let href = attr_value(tag, "data-spine-href");
-        if !sections.iter().any(|section| section.slot == slot) {
-            sections.push(SpineSection { slot, real, href });
-        }
-        rest = &rest[tag_end.max(position + NEEDLE.len())..];
-        if rest.is_empty() {
-            break;
-        }
-    }
-    sections
-}
-
-/// One chunk's layout, in the chunk's own coordinates.
-///
-/// Keeping this per chunk (instead of only the flattened page list) is what
-/// makes a settings change cheap: the chunks that are not being read keep their
-/// pages as a provisional page list and are laid out again only when they are
-/// needed, like crengine's `ldomDocument::partialRender` for a `DocFragment`.
-struct ChunkLayout {
-    pages: Vec<LocalPage>,
-    /// Every line of the chunk, sorted in document order (by text node id, then
-    /// offset) — the key page lookup binary-searches.
-    lines: Vec<LineEntry>,
-    /// Page-start XPointer per local page.
-    xpointers: Vec<Option<String>>,
-    /// Anchors found in this chunk, to a 0-based local page.
-    href_pages: HashMap<(String, Option<String>), usize>,
-    line_count: usize,
-    max_flow: i64,
-}
-
-struct LocalPage {
-    window: PageWindow,
-    render_height: f32,
-    page_flow: i64,
-}
-
-impl ChunkLayout {
-    /// Rescales a provisional page list to `target` pages.
-    ///
-    /// Used after a settings change so the page count of the chunks that are not
-    /// laid out yet stays in the right ballpark; the pages themselves are
-    /// redone as soon as the chunk is read. Entries are sampled from the old
-    /// list, which keeps their order (and therefore XPointer ordering) intact.
-    fn resample(&mut self, target: usize) {
-        let current = self.pages.len();
-        if current == 0 || target == 0 || target == current {
-            return;
-        }
-        let mut pages = Vec::with_capacity(target);
-        let mut xpointers = Vec::with_capacity(target);
-        for index in 0..target {
-            let source = index * current / target;
-            let page = &self.pages[source];
-            pages.push(LocalPage {
-                window: page.window,
-                render_height: page.render_height,
-                page_flow: page.page_flow,
-            });
-            xpointers.push(self.xpointers.get(source).cloned().flatten());
-        }
-        for local_page in self.href_pages.values_mut() {
-            *local_page = (*local_page * target / current).min(target - 1);
-        }
-        self.pages = pages;
-        self.xpointers = xpointers;
-    }
 }
 
 /// Absolute vertical extent of a replaced element (image) inside a chunk's
@@ -1011,9 +827,8 @@ impl Document {
                 let xpointer = self.page_xpointer(page);
                 let doc_y = self
                     .page_table
-                    .pages()
-                    .get(page.saturating_sub(1))
-                    .map(|snapshot| snapshot.doc_top.max(0.0).round() as i64)
+                    .page_at(page.saturating_sub(1))
+                    .map(|snapshot| snapshot.doc_top().max(0.0).round() as i64)
                     .unwrap_or(page.saturating_sub(1) as i64 * self.height as i64);
                 Some(PageMapEntry {
                     page,
@@ -1064,12 +879,7 @@ impl Document {
     /// Remaps the page indices that move when chunk `chunk` is laid out again and
     /// its page count changes from `old_count` to `new_count`.
     pub(crate) fn rebase_pages(&mut self, chunk: usize, old_count: usize, new_count: usize) {
-        let Some(head) = self
-            .page_table
-            .chunks()
-            .get(chunk)
-            .map(|meta| meta.first_page)
-        else {
+        let Some(head) = self.page_table.chunk_first_page(chunk) else {
             return;
         };
         let page = self.current_page;
@@ -1088,10 +898,9 @@ impl Document {
     pub(crate) fn current_anchor(&self) -> Option<(usize, usize)> {
         let page = self
             .page_table
-            .pages()
-            .get(self.current_page.saturating_sub(1))?;
-        let first = self.page_table.first_page(page.chunk);
-        Some((page.chunk, self.current_page.saturating_sub(first)))
+            .page_at(self.current_page.saturating_sub(1))?;
+        let first = self.page_table.first_page(page.chunk());
+        Some((page.chunk(), self.current_page.saturating_sub(first)))
     }
 
     /// Puts the reader back on the `(chunk, local page)` from
@@ -1099,7 +908,7 @@ impl Document {
     pub(crate) fn restore_anchor(&mut self, anchor: (usize, usize)) {
         let (chunk, local) = anchor;
         let first = self.page_table.first_page(chunk);
-        let count = self.page_table.page_count(chunk).max(1);
+        let count = self.page_table.pages_in_chunk(chunk).max(1);
         self.current_page = first + local.min(count.saturating_sub(1));
     }
 
@@ -1148,7 +957,7 @@ impl Document {
     }
 
     pub fn page_count(&self) -> usize {
-        self.page_table.pages().len().max(1)
+        self.page_table.page_count().max(1)
     }
 
     /// What the document keeps resident, for diagnostics (`perf_probe`).
@@ -1158,7 +967,7 @@ impl Document {
     pub fn memory_breakdown(&self) -> MemoryBreakdown {
         let mut breakdown = MemoryBreakdown {
             chunk_count: self.sources.len(),
-            page_count: self.page_table.pages().len(),
+            page_count: self.page_table.page_count(),
             font_bytes: self
                 .font_blobs
                 .iter()
@@ -1230,8 +1039,8 @@ impl Document {
 
     pub fn full_height(&self) -> u64 {
         let mut max_bottom: f32 = 0.0;
-        for snapshot in self.page_table.pages() {
-            max_bottom = max_bottom.max(snapshot.doc_top + snapshot.render_height);
+        for snapshot in self.page_table.pages_iter() {
+            max_bottom = max_bottom.max(snapshot.doc_top() + snapshot.render_height());
         }
         let calculated = render_length_to_u64(max_bottom);
         let fallback = u64::from(self.height);
@@ -1245,9 +1054,8 @@ impl Document {
     pub fn page_start_y(&self, page: usize) -> i64 {
         let index = page.saturating_sub(1);
         self.page_table
-            .pages()
-            .get(index)
-            .map(|snapshot| render_length_to_i64(snapshot.doc_top))
+            .page_at(index)
+            .map(|snapshot| render_length_to_i64(snapshot.doc_top()))
             .unwrap_or(0)
     }
 
@@ -1256,18 +1064,16 @@ impl Document {
             return -1;
         };
         self.page_table
-            .pages()
-            .get(index)
-            .map(|snapshot| render_length_to_i64(snapshot.doc_top))
+            .page_at(index)
+            .map(|snapshot| render_length_to_i64(snapshot.doc_top()))
             .unwrap_or(-1)
     }
 
     pub fn page_render_height(&self, page: usize) -> i64 {
         let index = page.saturating_sub(1);
         self.page_table
-            .pages()
-            .get(index)
-            .map(|snapshot| render_length_to_i64(snapshot.render_height))
+            .page_at(index)
+            .map(|snapshot| render_length_to_i64(snapshot.render_height()))
             .unwrap_or(i64::from(self.height))
     }
 
@@ -1297,9 +1103,8 @@ impl Document {
             return 0;
         };
         self.page_table
-            .pages()
-            .get(index)
-            .map(|snapshot| snapshot.page_flow)
+            .page_at(index)
+            .map(|snapshot| snapshot.page_flow())
             .unwrap_or(0)
     }
 
@@ -1331,16 +1136,15 @@ impl Document {
         };
         let snapshot = self
             .page_table
-            .pages()
-            .get(index)
+            .page_at(index)
             .context("page snapshot is missing")?;
-        let chunk_index = snapshot.chunk;
-        let page_top = snapshot.window.origin;
+        let chunk_index = snapshot.chunk();
+        let page_top = snapshot.window().origin;
         // The image's document rectangle can extend past this page. Only the
         // part that is actually painted here may answer a tap; otherwise a
         // blank strip at the bottom of page N opens the image that starts on
         // page N+1 (KOReader asks for images before words).
-        let page_bottom = (snapshot.window.paint_bottom - page_top).max(0.0);
+        let page_bottom = (snapshot.window().paint_bottom - page_top).max(0.0);
 
         self.with_active_chunk(chunk_index, |active| {
             let fixed_layout = self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed);

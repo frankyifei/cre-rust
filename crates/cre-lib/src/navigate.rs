@@ -91,15 +91,15 @@ impl Document {
         let Some(index) = page.checked_sub(1) else {
             bail!("page numbers are 1-based");
         };
-        let Some(snapshot) = self.page_table.pages().get(index) else {
+        let Some(snapshot) = self.page_table.page_at(index) else {
             bail!("page {page} is outside 1..={}", self.page_count());
         };
         if let Some(xpointer) = self.page_xpointer(page) {
             return Ok(xpointer);
         }
 
-        let chunk_index = snapshot.chunk;
-        let local_page = page - self.page_table.chunks()[chunk_index].first_page + 1;
+        let chunk_index = snapshot.chunk();
+        let local_page = page - self.page_table.first_page(chunk_index) + 1;
         self.with_active_chunk(chunk_index, |active| {
             xpointer::xpointer_from_page(
                 &active.doc,
@@ -118,10 +118,10 @@ impl Document {
     /// and ~1.3 MB on the 24 MB text book). A page that is in the list always
     /// has a laid-out chunk, so this is a lookup, never a layout.
     pub(crate) fn page_xpointer(&self, page: usize) -> Option<String> {
-        let snapshot = self.page_table.pages().get(page.checked_sub(1)?)?;
-        let first_page = self.page_table.first_page(snapshot.chunk);
+        let snapshot = self.page_table.page_at(page.checked_sub(1)?)?;
+        let first_page = self.page_table.first_page(snapshot.chunk());
         let local = page.checked_sub(first_page)?;
-        let layout = self.page_table.layout(snapshot.chunk)?;
+        let layout = self.page_table.layout(snapshot.chunk())?;
         layout.xpointers.get(local).cloned().flatten()
     }
 
@@ -166,7 +166,7 @@ impl Document {
                 trimmed,
             )
         })?;
-        Ok(self.page_table.chunks()[chunk_index].first_page + local_page - 1)
+        Ok(self.page_table.first_page(chunk_index) + local_page - 1)
     }
 
     fn page_from_text_position_by_line_ranges(
@@ -231,10 +231,10 @@ impl Document {
         left: &TextPosition,
         right: &TextPosition,
     ) -> Result<Option<std::cmp::Ordering>> {
-        let Some(snapshot) = self.page_table.pages().get(page.saturating_sub(1)) else {
+        let Some(snapshot) = self.page_table.page_at(page.saturating_sub(1)) else {
             return Ok(None);
         };
-        self.compare_positions_in_chunk(snapshot.chunk, left, right)
+        self.compare_positions_in_chunk(snapshot.chunk(), left, right)
     }
 
     pub fn compare_xpointers(&self, left: &str, right: &str) -> Result<i32> {
