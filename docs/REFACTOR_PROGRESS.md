@@ -1,6 +1,6 @@
 # Refactor progress
 
-Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 5 dispatcher rewrite).
+Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 5).
 
 Authoritative plan: REFACTOR_PLAN.md. Status below is derived from the code,
 the allowlist and the test suite, not from plan wording.
@@ -39,50 +39,33 @@ the allowlist and the test suite, not from plan wording.
 
 ## Current phase
 
-Phase 5: the MathML dispatch is now a star: `render_element` is the only
-dispatcher and no layout handler calls a sibling. deslop-please still reports a
-14-member cycle because recursive descent through the dispatcher is a strongly
-connected component; the allowlist has been updated to that exact shape, but
-the tangle entry is not yet gone and lib.rs is still 2,954 lines. The < 2,000
-line goal remains open.
+Phase 5: render_element is the only MathML dispatcher and no layout handler
+calls a sibling. deslop-please still reports a 14-member tangle because the
+handlers recurse through the dispatcher; the allowlist has that exact shape.
+lib.rs is 2,954 lines; the < 2,000-line goal remains open.
 
 ## Baseline at the start of this run
 
-- Working tree clean, HEAD fd88a69.
+- Working tree clean, HEAD e5093f1.
 - .deslop-please.allow: 5 diagnostics (1 MathML tangle, cre-pdb shallow-module,
-  three long files: cre-epub 4,227; cre-mathml 2,919; cre-paint 3,830).
+  three long files: cre-epub 4,227; cre-mathml 2,954; cre-paint 3,830).
 - deslop-please --allow is green; all previous phase gates were green at HEAD.
 
 ## This run
 
-Three focused commits advanced Phase 5's dispatch structure:
-
-- fc95ec8 - reset the progress record from the code, allowlist and tests.
-- 343d8ea - `dispatch_node` became the sole dispatcher; all 32 MathML fixture
-  tests passed and clippy stayed clean.
-- 83295d1 - renamed the dispatcher `render_element`, layout handlers by role,
-  and updated the allowlist to the remaining 14-member SCC.
-
-Final gates at HEAD 83295d1, all green:
-- `cargo fmt --check`
-- `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo test --workspace`, with `CRE_GOLDEN_EPUB=~/ebooks/3.epub` and
-  `CRE_CONSISTENCY_EPUB=~/ebooks/jk.epub`: 54 cre-lib unit tests and 106
-  cre-lib integration tests pass; golden page counts and the cross-consumer
-  agreement check are unchanged.
-- `deslop-please --allow .deslop-please.allow`
+In progress: split the MathML source into focused modules (structural move),
+then inject the child renderer as a dispatch function so layout handlers no
+longer call the dispatcher directly, removing the tallowlisted tangle.
 
 ## Next step
 
-Break the dispatcher cycle itself: introduce a fragment-producing renderer so
-`render_element` dispatches only at the top level and layout handlers return
-nested fragments instead of recursing back into the dispatcher. Then remove
-the tangle allowlist entry and split the 2,954-line file below 2,000 lines.
+Finish the split and remove the MathML tangle entry from the allowlist, then
+run the four phase gates and record the results here.
 
 ## Blockers
 
 No code blockers. Undecided questions in plan section 9 do not block Phase 5.
 The remaining 14-member SCC is inherent to hand-written recursive descent:
-every layout handler renders its children through `render_element`, which calls
+every layout handler renders its children through render_element, which calls
 the handlers back. Breaking it requires fragment-returning handlers (or an
 external dispatch table), not another rename.
