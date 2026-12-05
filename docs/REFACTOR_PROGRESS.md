@@ -16,20 +16,18 @@ derived from the code, the allowlist and the test suite, not from plan wording.
 
 ## Current phase
 
-**Phase 2 — `Document` cycle and the cre-lib facade.** Step 1 (extract
-`ViewGeometry` / `LayoutParams`) landed in `5bb54ce`. Remaining: move
-orchestration out of `layout.rs`/`render.rs`, replace
-`ChunkLayoutPass::new(&Document)` with a `ChunkLayoutContext`, and split
-`lib.rs` into a `document/` module tree. The `document <-> layout <-> render`
-module cycle and the `Document`/pass/work tangle are still present at HEAD.
-
-Phase 4 step 3 (`cre-book` module cycles) landed in `5edb770` and
-`821bf81`: both cycles are gone, so only the cre-lib cycle remains. The
-allowlist is down from 56 to 52 entries.
+**Phase 2 — `Document` cycle and the cre-lib facade.** Step 1
+(`ViewGeometry` / `LayoutParams`) landed in `5bb54ce`. Phase 4 step 3
+(`cre-book` cycles) landed in `5edb770` and `821bf81`. The remaining work
+is to move layout orchestration behind one layer, give `ChunkLayoutPass` a
+context instead of `&Document`, and split `lib.rs` into a `document/` tree.
+At the start of this run the `document <-> layout <-> render` cycle and the
+`Document` / pass / work tangle were still present, and `lib.rs` was 5 047
+lines.
 
 ## Baseline at this run
 
-- HEAD: `821bf81`, clean working tree.
+- HEAD: `18a7f2f`, clean working tree.
 - `.deslop-please.allow`: 52 entries (down from 56).
 - `cre-lib/src/lib.rs`: 5 047 lines (target < 1 000).
 - Open design questions (plan section 9): PageView borrow vs copy (Q2),
@@ -37,16 +35,27 @@ allowlist is down from 56 to 52 entries.
   crate (Q4), and which phases need a review branch (Q5). Q1 and the phase
   order were already reviewed and accepted.
 
-## This run
+## Previous run
 
 - `0636996`: recorded the phase status.
-- `5edb770`: moved the available-memory probe into `memory.rs`, making `chunk -> memory` one-way; also closed a `LayoutParams::geometry` field leak introduced by the previous phase-2 commit.
-- `821bf81`: moved `normalize_page_images` into a new `plate` module so `images` no longer writes through `ResourceSource`; the remaining dependency is one-way. Both cycle entries were removed from the allowlist.
-- Gates: fmt, clippy, workspace tests and deslop all pass. Real-book check with `3.epub` (golden page counts and consumer consistency) passes.
+- `5edb770`: moved the available-memory probe into `memory.rs`, making
+  `chunk -> memory` one-way; also closed a `LayoutParams::geometry` field leak
+  introduced by the previous phase-2 commit.
+- `821bf81`: moved `normalize_page_images` into a new `plate` module so
+  `images` no longer writes through `ResourceSource`; the remaining dependency
+  is one-way. Both cycle entries were removed from the allowlist.
 
 ## Next step
 
-Continue Phase 2: move the layout orchestration (`ensure_layout`/`ensure_page_layout`/`drain_background_layouts`) into one layer, replace `ChunkLayoutPass::new(&Document)` with a `ChunkLayoutContext`, and split `lib.rs` into a `document/` module tree. Break the `document -> layout -> render -> document` cycle and the Document/pass/work tangle, then lower the ratchet again. Run the real-book pagination checks after each commit.
+Continue Phase 2: move the geometry-only `Document` wrappers
+(`chunk_margins`, `layout_options_for_chunk`, `fixed_size`,
+`fixed_page_transform`, `fixed_page_rect`) to the value types in `layout.rs`
+and call `view_geometry()` at the render/text use sites. This removes the
+`render -> document` leg of the cycle without changing behaviour. Then move
+the remaining orchestration and replace `ChunkLayoutPass::new(&Document)`
+with a `ChunkLayoutContext`, before splitting `lib.rs`. Lower the ratchet
+once the diagnostics are actually gone. Run the real-book pagination checks
+after each commit.
 
 ## Blockers
 
