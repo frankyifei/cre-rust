@@ -44,6 +44,10 @@ impl MathFont {
         }
         None
     }
+    /// Finds the first font with an OpenType MATH table.
+    pub fn from_font_datas<'a>(datas: impl IntoIterator<Item = &'a [u8]>) -> Option<Self> {
+        datas.into_iter().find_map(Self::from_font_data)
+    }
 }
 
 fn metrics_for_face(face: &ttf_parser::Face<'_>) -> Option<MathMetrics> {
