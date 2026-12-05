@@ -83,11 +83,8 @@ impl MobiBook {
 
     fn from_pdb(pdb: Pdb) -> Result<Self> {
         if !pdb.is_mobi() {
-            bail!(
-                "not a MOBI file (type {} creator {})",
-                pdb.book_type,
-                pdb.creator
-            );
+            let (book_type, creator) = pdb.identity();
+            bail!("not a MOBI file (type {book_type} creator {creator})");
         }
         let record0 = pdb.record(0).context("MOBI record 0 is missing")?;
         let header = MobiHeader::parse(record0)?;

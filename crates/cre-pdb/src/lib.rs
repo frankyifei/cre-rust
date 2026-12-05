@@ -201,8 +201,8 @@ pub struct Pdb {
     offsets: Vec<usize>,
     name: String,
     /// 4-byte type and creator, e.g. `BOOK`/`MOBI`.
-    pub book_type: String,
-    pub creator: String,
+    book_type: String,
+    creator: String,
 }
 
 impl Pdb {
@@ -287,6 +287,12 @@ impl Pdb {
     /// on the container layout.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The file's own identity, so readers can reject a container they cannot
+    /// parse without reaching into the header fields.
+    pub fn identity(&self) -> (String, String) {
+        (self.book_type.clone(), self.creator.clone())
     }
 
     pub fn records(&self) -> usize {
@@ -1104,7 +1110,7 @@ mod tests {
         let mapped = Pdb::open(&path).expect("open mapped");
         let owned = Pdb::from_bytes(data).expect("open owned");
         assert_eq!(mapped.name(), owned.name());
-        assert_eq!(mapped.book_type, owned.book_type);
+        assert_eq!(mapped.identity(), owned.identity());
         assert_eq!(mapped.records(), owned.records());
         for index in 0..owned.records() {
             assert_eq!(mapped.record(index), owned.record(index));

@@ -92,11 +92,8 @@ impl Kf8Book {
 
     fn from_pdb(pdb: Pdb) -> Result<Self> {
         if !pdb.is_mobi() {
-            bail!(
-                "not a MOBI/KF8 file (type {} creator {})",
-                pdb.book_type,
-                pdb.creator
-            );
+            let (book_type, creator) = pdb.identity();
+            bail!("not a MOBI/KF8 file (type {book_type} creator {creator})");
         }
         let record0 = pdb.record(0).context("KF8 record 0 is missing")?;
         let header = MobiHeader::parse(record0)?;
