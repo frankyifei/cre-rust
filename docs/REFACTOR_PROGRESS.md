@@ -1,6 +1,6 @@
 # Refactor progress
 
-Last updated: 2026-12-05 (automated `cre-rust-refactor-p8-monitor` run).
+Last updated: 2026-12-05 (automated `cre-rust-refactor-p8-monitor` run, second pass).
 
 Authoritative plan: [`REFACTOR_PLAN.md`](REFACTOR_PLAN.md). Status below is
 derived from the code, the allowlist and the test suite, not from plan wording.
@@ -26,13 +26,13 @@ orchestration into `document.rs`, leaving `layout.rs` with only the
 resolved geometry and settings snapshot. The
 `Document/ChunkLayoutPass/ChunkLayoutWork` tangle was resolved earlier
 (`176f239`). The remaining Phase 2 work is the facade split:
-`lib.rs` is still 5 051 lines (target < 1 000) and `document.rs` grew
-to 2 190 lines, so both need a `document/` / facade module tree;
-`cre-lib/src/` still has 18 entries (target < 15).
+`lib.rs` is down to 4 579 lines (target < 1 000) and `document.rs` is
+2 192 lines, so both still need a `document/` / facade module tree;
+`cre-lib/src/` holds 19 entries (target < 15).
 
 ## Baseline at this run
 
-- Working tree clean at start; HEAD `04026ca`.
+- Working tree clean at start; HEAD `126e7cc`.
 - `.deslop-please.allow`: 50 entries (down from 56); `deslop-please
   --allow` exits 0. Raw diagnostic count: 50.
 - `cre-lib/src/lib.rs`: 5 051 lines (target < 1 000); `cre-lib/src/`:
@@ -44,26 +44,28 @@ to 2 190 lines, so both need a `document/` / facade module tree;
 
 ## This run
 
-- `242cba3`: refreshed the progress record from the actual code,
-  allowlist and deslop output.
-- `cedce62`: moved the layout pass, worker, pagination and all layout
-  orchestration from `layout.rs` into `document.rs`. The last
-  `module-cycle` diagnostic is gone (raw 50 diagnostics, now 50
-  allowlist entries: the cycle entry was removed and a new
-  `document.rs` long-file entry was added for the moved code).
+- Verified at start: clean tree, HEAD `126e7cc`, 50 raw diagnostics and
+  50 allowlist entries, `deslop-please --allow` green, `cargo fmt --check`
+  green. Phase 0, Phase 1, both `cre-book` cycles and the whole
+  document/layout/render cycle are complete in code.
+- `b24bb34`: moved the CSS/HTML compatibility rewrites out of the 5 051-line
+  facade into `style.rs`, re-exported them from the crate root so `net.rs`
+  and the crate tests keep working, and moved their unit tests next to the
+  code. Pure move; `lib.rs` drops to 4 579 lines, still above the
+  2 000-line target.
 - Final gates: fmt, clippy `-D warnings`, workspace tests (with 3.epub
   golden page counts and 3.epub/juliet.epub consumer consistency),
   deslop allow mode all green; working tree clean.
 
 ## Next step
 
-Split the facade: group `lib.rs` and the now 2 190-line `document.rs`
-into `document/open`, `document/query`, `document/settings`,
-`document/render`, `document/nav` plus a thin `lib.rs` re-export
-facade, aiming at < 1 000 lines for `lib.rs` and < 15 entries in
-`cre-lib/src/`. Update the long-file allowlist entries only when a
-split actually removes them. Real-book pagination checks after each
-commit.
+Continue the facade split: move the remaining SVG/font helpers and the
+page-box helpers into `svg.rs`, `fonts_support.rs` and `page_boxes.rs`;
+move the `Document` query block into `document/query.rs` and the box
+helpers used by XPointer/table handling into `dom.rs`. The goal is a
+thin `lib.rs` re-export facade (< 1 000 lines), `document.rs` < 2 000
+lines and < 15 entries in `cre-lib/src/`. Each move is a separate
+commit with the crate-root re-exports kept unchanged.
 
 ## Blockers
 
