@@ -8,8 +8,9 @@ use percent_encoding::percent_decode_str;
 use cre_book::{ResourceSource, plate::normalize_page_images};
 
 use crate::{
-    DocumentOptions, FontBlob, HtmlDocument, Node, NodeId, href_key, normalize_path,
-    paint::page_boxes::node_attr, style::contains_ignore_ascii_case,
+    DocumentOptions, HtmlDocument, Node, NodeId, normalize_path, paint::page_boxes::node_attr,
+    style::contains_ignore_ascii_case, support::font_support::FontBlob,
+    support::hyperlinks::href_key,
 };
 
 /// Rasterizes an SVG document into premultiplied RGBA bytes on a white background.

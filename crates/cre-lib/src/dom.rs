@@ -361,29 +361,6 @@ pub(crate) fn image_key_candidates(src: &str, base_url: &str) -> Vec<String> {
 }
 
 /// Y-position of the first laid-out node in document order at or after `target`.
-pub(crate) fn first_rect_after(doc: &HtmlDocument, target: NodeId) -> Option<f32> {
-    fn walk(doc: &HtmlDocument, node: &Node, target: NodeId, seen: &mut bool) -> Option<f32> {
-        if node.id == target {
-            *seen = true;
-        } else if *seen
-            && node.element_data().is_some()
-            && let Some(rect) = doc.get_client_bounding_rect(node.id)
-            && rect.width > 0.0
-        {
-            return Some(rect.y as f32);
-        }
-        for child in node.children.iter() {
-            if let Some(top) = walk(doc, node.with(*child), target, seen) {
-                return Some(top);
-            }
-        }
-        None
-    }
-    let root = doc.root_element();
-    let mut seen = false;
-    walk(doc, root, target, &mut seen)
-}
-
 /// Whether a line carries non-whitespace text.
 pub(crate) fn line_has_text(root: &Node, line: &LineBox) -> bool {
     let node = root.with(line.node_id);

@@ -4,22 +4,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod document;
-#[allow(dead_code)]
 mod dom;
-#[allow(dead_code)]
 mod geometry;
-#[allow(dead_code)]
-mod hyperlinks;
 mod layout;
 mod mathml;
 mod net;
-mod open;
 #[cfg(test)]
 mod page_window_consistency;
 mod pagination;
 mod paint;
-mod process_memory;
 mod reading;
+mod support;
 
 use crate::pagination::page_table::{PageMeta, PageTable};
 use anyhow::{Context, Result, bail};
@@ -53,12 +48,9 @@ use parley::layout::Affinity;
 use parley::layout::Cluster;
 use percent_encoding::percent_decode_str;
 
-mod font_support;
 pub mod fonts;
 
-mod memory_report;
-
-pub use memory_report::LowMemory;
+pub use support::memory_report::LowMemory;
 
 pub use crate::pagination::position::{
     PathSegment, TextPosition, XPointerRange, parse_text_position,
@@ -677,14 +669,14 @@ pub use crate::paint::svg::{render_svg_image, render_svg_image_fit};
 pub(crate) use crate::reading::render::{render_length_to_i64, render_length_to_u64};
 pub(crate) use dom::*;
 pub(crate) use geometry::{StageTimer, collect_lines, paginate};
-pub(crate) use hyperlinks::*;
 pub(crate) use mathml::fit_stretched_fences;
-pub(crate) use open::{detect_format, epub_cover_image, validate_options};
-pub(crate) use process_memory::{resident_bytes, trim_memory};
 pub(crate) use style::*;
+pub(crate) use support::hyperlinks::*;
+pub(crate) use support::open::{detect_format, epub_cover_image, validate_options};
+pub(crate) use support::process_memory::{resident_bytes, trim_memory};
 
-pub use font_support::{FontBlob, load_font_blob, load_font_datas, resolve_font_paths};
-pub(crate) use font_support::{build_font_ctx_with_fallbacks, collect_font_datas};
+pub use support::font_support::{FontBlob, load_font_blob, load_font_datas, resolve_font_paths};
+pub(crate) use support::font_support::{build_font_ctx_with_fallbacks, collect_font_datas};
 
 fn create_document(
     html: &str,

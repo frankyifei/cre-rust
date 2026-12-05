@@ -143,7 +143,7 @@ impl Document {
                 // book that cannot fit is refused before it is decompressed,
                 // converted, split and compressed. The exact check still runs
                 // after compression for books in the grey zone.
-                if let Some(page) = memory_report::preflight(
+                if let Some(page) = support::memory_report::preflight(
                     book.spine_text_bytes(),
                     source_bytes,
                     text_budget,
@@ -842,7 +842,7 @@ impl Document {
         // A book that cannot fit is refused here, before the layout allocates
         // several copies of it; `cre-lua` turns the error into a page that
         // explains the shortfall instead of letting the reader be killed.
-        if let Some(page) = memory_report::low_memory_page(
+        if let Some(page) = support::memory_report::low_memory_page(
             &sources,
             source_bytes,
             chunk_image_bytes,

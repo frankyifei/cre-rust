@@ -14,7 +14,7 @@ use cre_book::memory::MemoryPolicy;
 use cre_book::memory::memory_available_detail;
 use cre_book::memory::memory_total_bytes;
 
-use crate::{CHUNK_DOM_BYTES_PER_HTML_BYTE, ChunkSource, resident_bytes};
+use crate::{CHUNK_DOM_BYTES_PER_HTML_BYTE, ChunkSource, support::process_memory::resident_bytes};
 
 /// Bytes a page needs in the page index (line entries, page metadata and the
 /// first-line XPointer). A line entry is a node id, a byte offset and a page

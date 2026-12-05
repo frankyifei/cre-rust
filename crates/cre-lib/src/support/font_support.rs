@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use parley::FontContext;
 use parley::fontique::{Blob, Collection, CollectionOptions, FamilyId, GenericFamily, SourceCache};
 
-use crate::{DocumentOptions, open, style::normalize_family_name};
+use crate::{DocumentOptions, style::normalize_family_name, support::open};
 
 pub fn resolve_font_paths(options: &DocumentOptions) -> Result<Vec<PathBuf>> {
     let main_path = open::resolve_font_path(options)?;

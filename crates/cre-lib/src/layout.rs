@@ -11,7 +11,10 @@ use parley::FontContext;
 
 use cre_book::ResourceSource;
 
-use crate::{ChunkSource, DocumentOptions, FixedLayout, FontBlob, MemoryPolicy, PageMargins};
+use crate::{
+    ChunkSource, DocumentOptions, FixedLayout, MemoryPolicy, PageMargins,
+    support::font_support::FontBlob,
+};
 
 /// One layout pass over the book's chunks: the inputs every chunk layout
 /// needs, plus the two memory safeguards.
