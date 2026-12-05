@@ -403,7 +403,7 @@ fn rewrite_fragment(fragment: &str, metrics: MathMetrics) -> Option<String> {
         .replace("&ensp;", "&#8194;");
     let doc = Document::parse(&normalized).ok()?;
     let node = doc.root_element();
-    Some(dispatch_node(
+    Some(render_element(
         node,
         Ctx {
             display: false,
@@ -577,14 +577,14 @@ fn script_ctx(ctx: Ctx) -> Ctx {
     }
 }
 
-fn dispatch_node(node: Node<'_, '_>, ctx: Ctx) -> String {
+fn render_element(node: Node<'_, '_>, ctx: Ctx) -> String {
     if node.is_text() {
         return escape_html(node.text().unwrap_or_default());
     }
     if !node.is_element() {
         let mut out = String::new();
         for child in node.children() {
-            out.push_str(&dispatch_node(child, ctx));
+            out.push_str(&render_element(child, ctx));
         }
         return out;
     }
@@ -615,7 +615,7 @@ fn dispatch_node(node: Node<'_, '_>, ctx: Ctx) -> String {
         "semantics" => node
             .children()
             .find(|child| child.is_element())
-            .map(|child| dispatch_node(child, ctx))
+            .map(|child| render_element(child, ctx))
             .unwrap_or_default(),
         "annotation" | "annotation-xml" | "none" | "mprescripts" => String::new(),
         "mrow" => render_sequence(node, ctx),
@@ -659,21 +659,21 @@ fn dispatch_node(node: Node<'_, '_>, ctx: Ctx) -> String {
         "mtr" | "mtd" | "mth" => node
             .children()
             .filter(|c| c.is_element())
-            .map(|c| dispatch_node(c, ctx))
+            .map(|c| render_element(c, ctx))
             .collect::<String>(),
         "mstyle" => style_attributes(node, ctx),
         "merror" => format!(
             "<span class=\"cre-merror\">{}</span>",
             node.children()
                 .filter(|c| c.is_element())
-                .map(|c| dispatch_node(c, ctx))
+                .map(|c| render_element(c, ctx))
                 .collect::<String>()
         ),
         "mphantom" => format!(
             "<span class=\"cre-mphantom\">{}</span>",
             node.children()
                 .filter(|c| c.is_element())
-                .map(|c| dispatch_node(c, ctx))
+                .map(|c| render_element(c, ctx))
                 .collect::<String>()
         ),
         // MathML renders the selected child only (default: the first). The
@@ -689,7 +689,7 @@ fn dispatch_node(node: Node<'_, '_>, ctx: Ctx) -> String {
                 .filter(|child| child.is_element())
                 .nth(selection - 1)
                 .or_else(|| node.children().find(|child| child.is_element()))
-                .map(|child| dispatch_node(child, ctx))
+                .map(|child| render_element(child, ctx))
                 .unwrap_or_default()
         }
         "menclose" => layout_enclose(node, ctx),
@@ -697,7 +697,7 @@ fn dispatch_node(node: Node<'_, '_>, ctx: Ctx) -> String {
         _ => node
             .children()
             .filter(|c| c.is_element())
-            .map(|c| dispatch_node(c, ctx))
+            .map(|c| render_element(c, ctx))
             .collect::<String>(),
     }
 }
@@ -815,7 +815,7 @@ fn render_sequence(node: Node<'_, '_>, ctx: Ctx) -> String {
             operator_context = matches!(class, "cre-mo-bin" | "cre-mo-rel" | "cre-mo-invisible")
                 || is_open_fence(text);
         } else {
-            out.push_str(&dispatch_node(*child, ctx));
+            out.push_str(&render_element(*child, ctx));
             operator_context = false;
         }
         // The group closes after its closing fence, which is this child.
@@ -995,9 +995,9 @@ fn layout_script(node: Node<'_, '_>, ctx: Ctx, kind: ScriptKind) -> String {
         return String::new();
     };
     let script_node = children.next();
-    let base = dispatch_node(base_node, ctx);
+    let base = render_element(base_node, ctx);
     let script = script_node
-        .map(|child| dispatch_node(child, script_ctx(ctx)))
+        .map(|child| render_element(child, script_ctx(ctx)))
         .unwrap_or_default();
     let class = match kind {
         ScriptKind::Sup => "cre-sup",
@@ -1159,12 +1159,12 @@ fn layout_scripts(node: Node<'_, '_>, ctx: Ctx) -> String {
     };
     let sub_node = children.next();
     let sup_node = children.next();
-    let base = dispatch_node(base_node, ctx);
+    let base = render_element(base_node, ctx);
     let sub = sub_node
-        .map(|child| dispatch_node(child, script_ctx(ctx)))
+        .map(|child| render_element(child, script_ctx(ctx)))
         .unwrap_or_default();
     let sup = sup_node
-        .map(|child| dispatch_node(child, script_ctx(ctx)))
+        .map(|child| render_element(child, script_ctx(ctx)))
         .unwrap_or_default();
     // `msqrt`-style empty slots are common in hand-written MathML
     // (`<msubsup><mi>a</mi><mi>k</mi><mrow/></msubsup>` means `a_k`): they must
@@ -1314,17 +1314,17 @@ fn layout_limits(node: Node<'_, '_>, ctx: Ctx, over: bool, under: bool) -> Strin
     let Some(base_node) = children.next() else {
         return String::new();
     };
-    let base = dispatch_node(base_node, ctx);
+    let base = render_element(base_node, ctx);
     // MathML orders the scripts as base, underscript, overscript (unlike
     // `msubsup`, where the subscript comes first too, but `mover`/`munder`
     // carry only one of them).
     let under_node = under.then(|| children.next()).flatten();
     let over_node = over.then(|| children.next()).flatten();
     let under_html = under_node
-        .map(|child| dispatch_node(child, script_ctx(ctx)))
+        .map(|child| render_element(child, script_ctx(ctx)))
         .unwrap_or_default();
     let over_html = over_node
-        .map(|child| dispatch_node(child, script_ctx(ctx)))
+        .map(|child| render_element(child, script_ctx(ctx)))
         .unwrap_or_default();
     // A brace or arrow over/under an expression is stretched along x to the
     // base's width (MathML "horizontal stretch"), centred on it. The vertical
@@ -1472,7 +1472,7 @@ fn layout_padding(node: Node<'_, '_>, ctx: Ctx) -> String {
         &node
             .children()
             .filter(|c| c.is_element())
-            .map(|c| dispatch_node(c, ctx))
+            .map(|c| render_element(c, ctx))
             .collect::<String>(),
     )
 }
@@ -1481,11 +1481,11 @@ fn layout_fraction(node: Node<'_, '_>, ctx: Ctx) -> String {
     let mut children = element_children(node);
     let numerator = children
         .next()
-        .map(|child| dispatch_node(child, ctx))
+        .map(|child| render_element(child, ctx))
         .unwrap_or_default();
     let denominator = children
         .next()
-        .map(|child| dispatch_node(child, ctx))
+        .map(|child| render_element(child, ctx))
         .unwrap_or_default();
     format!(
         "<span class=\"cre-mfrac\"><span class=\"cre-mfrac-num\">{numerator}</span>\
@@ -1497,7 +1497,7 @@ fn layout_sqrt(node: Node<'_, '_>, ctx: Ctx) -> String {
     let body = node
         .children()
         .filter(|c| c.is_element())
-        .map(|c| dispatch_node(c, ctx))
+        .map(|c| render_element(c, ctx))
         .collect::<String>();
     let height = estimate_height(node, ctx.display);
     let (width, surd) = surd_markup(height);
@@ -1563,11 +1563,11 @@ fn layout_root(node: Node<'_, '_>, ctx: Ctx) -> String {
     let mut children = element_children(node);
     let base = children
         .next()
-        .map(|child| dispatch_node(child, ctx))
+        .map(|child| render_element(child, ctx))
         .unwrap_or_default();
     let index = children
         .next()
-        .map(|child| dispatch_node(child, ctx))
+        .map(|child| render_element(child, ctx))
         .unwrap_or_default();
     let height = estimate_height(node, ctx.display);
     let (width, surd) = surd_markup(height);
@@ -1642,7 +1642,7 @@ fn layout_fences(node: Node<'_, '_>, ctx: Ctx) -> String {
                 escape_html(&separator.to_string())
             ));
         }
-        out.push_str(&dispatch_node(*child, ctx));
+        out.push_str(&render_element(*child, ctx));
     }
     for _ in 0..bodies {
         out.push_str("</span>");
@@ -1844,7 +1844,7 @@ fn layout_table(node: Node<'_, '_>, ctx: Ctx) -> String {
             out.push_str(&format!("<td{cell_attrs}>{}</td>", {
                 let mut html = String::new();
                 for child in element_children(cell) {
-                    html.push_str(&dispatch_node(child, ctx));
+                    html.push_str(&render_element(child, ctx));
                 }
                 html
             }));
@@ -1888,7 +1888,7 @@ fn layout_enclose(node: Node<'_, '_>, ctx: Ctx) -> String {
     let body = node
         .children()
         .filter(|c| c.is_element())
-        .map(|c| dispatch_node(c, ctx))
+        .map(|c| render_element(c, ctx))
         .collect::<String>();
     let boxed = notation
         .split_whitespace()
@@ -1923,7 +1923,7 @@ fn layout_multiscripts(node: Node<'_, '_>, ctx: Ctx) -> String {
     let Some(base_node) = children.first().copied() else {
         return String::new();
     };
-    let base = dispatch_node(base_node, ctx);
+    let base = render_element(base_node, ctx);
     let mut post: Vec<(String, String)> = Vec::new();
     let mut pre: Vec<(String, String)> = Vec::new();
     let mut prescripts = false;
@@ -1935,12 +1935,12 @@ fn layout_multiscripts(node: Node<'_, '_>, ctx: Ctx) -> String {
             index += 1;
             continue;
         }
-        let sub = dispatch_node(child, ctx);
+        let sub = render_element(child, ctx);
         let mut sup = String::new();
         if let Some(next) = children.get(index + 1)
             && !next.tag_name().name().eq_ignore_ascii_case("mprescripts")
         {
-            sup = dispatch_node(*next, ctx);
+            sup = render_element(*next, ctx);
             index += 1;
         }
         if prescripts {
@@ -2029,7 +2029,7 @@ fn style_attributes(node: Node<'_, '_>, ctx: Ctx) -> String {
         &node
             .children()
             .filter(|c| c.is_element())
-            .map(|c| dispatch_node(c, ctx))
+            .map(|c| render_element(c, ctx))
             .collect::<String>(),
     )
 }
