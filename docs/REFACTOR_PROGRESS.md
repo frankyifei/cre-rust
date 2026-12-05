@@ -28,7 +28,7 @@ pending; `lib.rs` remains around 5 000 lines against a target of 1 000.
 
 ## Baseline at this run
 
-- HEAD: `bc7149e`, clean working tree.
+- HEAD at run end: the revert commit below, clean working tree.
 - `.deslop-please.allow`: 50 entries (down from 56).
 - `cre-lib/src/lib.rs`: about 5 000 lines (target < 1 000).
 - Open design questions (plan section 9): PageView borrow vs copy (Q2),
@@ -49,11 +49,14 @@ pending; `lib.rs` remains around 5 000 lines against a target of 1 000.
 - `6484361`: moved active-chunk installation from `render.rs` to
   `layout.rs`, breaking the `layout -> render` cycle leg.
 - `e4d1136`: made the view/geometry helpers layout functions, breaking the
-  `layout -> document` cycle leg.
-- `bc7149e`: kept font-context rebuild on `Document`, where its state lives,
-  avoiding the helper tangle created by the free function.
-- All six code commits were checked with fmt, clippy `-D warnings`, the
-  workspace tests and the 3.epub/juliet.epub golden and consistency tests.
+  `layout -> document` cycle leg. The final gate pass showed that this
+  introduced a new helper tangle, so it was reverted in a follow-up commit:
+- `3e268bb`: restore `Document::view_geometry` and
+  `Document::layout_params` while keeping the font-context rebuild on
+  `Document`; the module cycle is down to one entry and no new tangle is
+  reported.
+- All code commits were checked with fmt, clippy `-D warnings`, the workspace
+  tests and the 3.epub/juliet.epub golden and consistency tests.
 
 ## Next step
 
@@ -67,8 +70,8 @@ pagination checks after each commit.
 
 ## Blockers
 
-None that change behaviour. Free-function extraction of `ensure_layout` and
-`begin_lazy_open` creates a new deslop tangle between `Document` and the
-helper functions, so the final cycle needs a different seam (a settings
-value or a single orchestration module), not a mechanical move. Undecided
+None that change behaviour. Free-function extraction of `view_geometry` and
+`layout_params` creates a deslop tangle with `Document`, so it was reverted:
+the final cycle needs a different seam (a resolved settings value or a single
+orchestration module), not a mechanical method-to-function move. Undecided
 design questions above do not block this step.

@@ -33,25 +33,6 @@ use crate::{
     parse_text_position, prepare_inline_svgs, rendered_text_nodes, resident_bytes, trim_memory,
 };
 
-pub(crate) fn view_geometry(document: &Document) -> ViewGeometry {
-    ViewGeometry {
-        width: document.width,
-        height: document.height,
-        layout_height: document.layout_height,
-        page_margin: document.page_margin,
-        margins: document.margins,
-        viewport_scale: document.viewport_scale,
-    }
-}
-pub(crate) fn layout_params(document: &Document) -> LayoutParams {
-    LayoutParams::new(
-        view_geometry(document),
-        document.font_css_size,
-        document.font_family.clone(),
-        document.stylesheet.clone(),
-        document.embedded_styles_enabled,
-    )
-}
 /// Trims freed heap pages back to the OS, but only once the resident set has
 /// grown by `TRIM_GROWTH_BYTES` since the last trim.
 ///
@@ -584,7 +565,7 @@ impl Document {
             .fixed_layouts
             .get(chunk_index)
             .and_then(|fixed| *fixed)
-            .map(|fixed| view_geometry(self).fixed_size(fixed).1);
+            .map(|fixed| self.view_geometry().fixed_size(fixed).1);
         layout_chunk_html(
             &html,
             chunk_index,
@@ -592,7 +573,9 @@ impl Document {
             self.net.clone(),
             self.font_context.clone(),
             &self.font_blobs,
-            &layout_params(self).options_for_index(chunk_index, &self.fixed_layouts),
+            &self
+                .layout_params()
+                .options_for_index(chunk_index, &self.fixed_layouts),
             self.margins,
             fixed_height,
             &self.resources,

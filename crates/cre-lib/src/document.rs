@@ -5,6 +5,7 @@
 //! streaming its chunks, and applying the reader's settings.
 
 use super::*;
+use crate::layout::{LayoutParams, ViewGeometry};
 
 impl Document {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -972,6 +973,29 @@ impl Document {
         self.rebuild_font_context();
     }
 
+    /// The viewport geometry layout and rendering read from the document.
+    pub(crate) fn view_geometry(&self) -> ViewGeometry {
+        ViewGeometry {
+            width: self.width,
+            height: self.height,
+            layout_height: self.layout_height,
+            page_margin: self.page_margin,
+            margins: self.margins,
+            viewport_scale: self.viewport_scale,
+        }
+    }
+
+    /// The view and typography values a chunk layout pass reads.
+    pub(crate) fn layout_params(&self) -> LayoutParams {
+        LayoutParams::new(
+            self.view_geometry(),
+            self.font_css_size,
+            self.font_family.clone(),
+            self.stylesheet.clone(),
+            self.embedded_styles_enabled,
+        )
+    }
+
     /// Rebuilds the layout font context from the blobs already held.
     pub(crate) fn rebuild_font_context(&mut self) {
         self.font_context = Arc::new(build_font_ctx_with_fallbacks(
@@ -986,7 +1010,7 @@ impl Document {
     /// here, so it can run on a worker while the reader keeps using this
     /// document.
     pub(crate) fn layout_context(&self, count: usize) -> crate::layout::ChunkLayoutContext {
-        let params = crate::layout::layout_params(self);
+        let params = self.layout_params();
         let fixed_layout = |index: usize| self.fixed_layouts.get(index).and_then(|fixed| *fixed);
         crate::layout::ChunkLayoutContext::new(
             Arc::clone(&self.sources),

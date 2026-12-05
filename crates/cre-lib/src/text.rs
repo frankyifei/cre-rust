@@ -77,18 +77,18 @@ impl Document {
             let layout = node.unrounded_layout();
             let inset = layout.padding + layout.border;
             let origin = node.absolute_position(inset.left, inset.top);
-            let (position_x, position_y) =
-                if let Some(fixed) = self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed) {
-                    let (fit, offset_x, offset_y) =
-                        crate::layout::view_geometry(self).fixed_page_transform(fixed);
-                    let scale = self.viewport_scale.max(0.1);
-                    (
-                        (position.x / scale - offset_x) / fit,
-                        (position.y / scale - offset_y) / fit,
-                    )
-                } else {
-                    (position.x, position.y)
-                };
+            let (position_x, position_y) = if let Some(fixed) =
+                self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed)
+            {
+                let (fit, offset_x, offset_y) = self.view_geometry().fixed_page_transform(fixed);
+                let scale = self.viewport_scale.max(0.1);
+                (
+                    (position.x / scale - offset_x) / fit,
+                    (position.y / scale - offset_y) / fit,
+                )
+            } else {
+                (position.x, position.y)
+            };
             let local_x = position_x - origin.x;
             let local_y = position_y + page_top - origin.y;
 
@@ -1001,8 +1001,7 @@ impl Document {
             .map(|meta| meta.chunk())
             .context("page snapshot is missing")?;
         let fixed_layout = self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed);
-        let fixed = fixed_layout
-            .map(|fixed| crate::layout::view_geometry(self).fixed_page_transform(fixed));
+        let fixed = fixed_layout.map(|fixed| self.view_geometry().fixed_page_transform(fixed));
         Ok(snapshot
             .iter()
             .map(|line| {
