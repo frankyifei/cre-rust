@@ -5,9 +5,19 @@ use std::sync::Arc;
 
 mod chunk;
 mod document;
+#[allow(dead_code)]
+mod dom;
+#[allow(dead_code)]
+mod geometry;
+#[allow(dead_code)]
+mod hyperlinks;
+#[allow(dead_code)]
+mod image_boxes;
 mod layout;
 mod navigate;
 mod net;
+#[allow(dead_code)]
+mod page_boxes;
 mod page_table;
 #[cfg(test)]
 mod page_window_consistency;
@@ -1369,321 +1379,7 @@ fn resolve_font_path(options: &DocumentOptions) -> Result<PathBuf> {
     ))
 }
 
-fn collect_lines(root: &Node) -> Vec<LineBox> {
-    let mut lines = Vec::new();
-    collect_lines_inner(root, &mut lines);
-    // A formula's tokens are separate inline layouts whose tops differ by a few
-    // pixels, so sorting on their own top interleaves them (a subscript would
-    // read before its base). Fold every token onto the formula line that holds
-    // it, then keep that line's document order, which is the order the formula
-    // is written in: `Z = lim ... exp( ... )`.
-    let formula_lines: Vec<(f32, f32)> = lines
-        .iter()
-        .filter(|line| line.math_root)
-        .map(|line| (line.top, line.bottom))
-        .collect();
-    if !formula_lines.is_empty() {
-        for line in lines.iter_mut().filter(|line| line.math && !line.math_root) {
-            let center = (line.box_top + line.box_bottom) / 2.0;
-            if let Some((top, _)) = formula_lines
-                .iter()
-                .find(|(top, bottom)| center >= *top - 1.0 && center <= *bottom + 1.0)
-            {
-                line.sort_top = *top;
-            }
-        }
-    }
-    lines.sort_by(|a, b| a.sort_top.total_cmp(&b.sort_top));
-    lines
-}
-
-/// `class` attribute of an element.
-fn element_class(node: &Node) -> Option<&str> {
-    node.element_data()?.attrs().iter().find_map(|attr| {
-        let local: &str = attr.name.local.as_ref();
-        (local == "class").then_some(attr.value.as_str())
-    })
-}
-
-/// Text nodes that took part in a block's inline layout. Text outside every
-/// layout (a `display: none` subtree) is absent, so navigation and XPointer
-/// lookups stay on text that is actually rendered.
-fn rendered_text_nodes(doc: &HtmlDocument, lines: &[LineBox]) -> std::collections::HashSet<NodeId> {
-    let root = doc.root_element();
-    let mut seen = std::collections::HashSet::new();
-    let mut rendered = std::collections::HashSet::new();
-    for line in lines {
-        if !seen.insert(line.node_id) {
-            continue;
-        }
-        let block = root.with(line.node_id);
-        let Some(layout) = block
-            .element_data()
-            .and_then(|element| element.inline_layout_data.as_ref())
-        else {
-            continue;
-        };
-        if let Some(map) = xpointer::LayoutTextMap::new(block, layout) {
-            rendered.extend(map.source_nodes());
-        }
-    }
-    rendered
-}
-
-fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
-    if let Some(element) = node.element_data()
-        // A replaced element's own line box holds only the object replacement
-        // character; its rect is paginated as a content box instead.
-        && !is_replaced_element(element.name.local.as_ref())
-        && let Some(inline_layout) = element.inline_layout_data.as_ref()
-    {
-        let root_layout = node.unrounded_layout();
-        let inset = root_layout.padding + root_layout.border;
-        let origin_y = inset.top + inline_layout.block_offset;
-        let has_top_decoration = root_layout.border.top + root_layout.padding.top > 0.0;
-        let root_top = node.absolute_position(0.0, 0.0).y;
-        for (line_index, line) in inline_layout.layout.lines().enumerate() {
-            let metrics = line.metrics();
-            let line_x = metrics.offset + metrics.inline_min_coord;
-            let top = node
-                .absolute_position(inset.left, origin_y + metrics.block_min_coord)
-                .y;
-            let bottom = node
-                .absolute_position(inset.left, origin_y + metrics.block_max_coord)
-                .y;
-            // Parley's line box is quantized from the font's declared
-            // metrics, while the painter draws at the glyphs' real positions.
-            // The selection box uses one reference per font (`ink`), so it
-            // does not move with the glyphs a line happens to contain. The
-            // per-line glyph extent is still measured for the paint window: a
-            // text page starts at its first line's actual ink so the page
-            // above is not clipped through a descender.
-            let mut ink_top = f32::INFINITY;
-            let mut select_top = f32::INFINITY;
-            let mut select_bottom = f32::NEG_INFINITY;
-            for item in line.items() {
-                let parley::layout::PositionedLayoutItem::GlyphRun(run) = item else {
-                    continue;
-                };
-                let run_style = run.run();
-                let font = run_style.font();
-                let Some(font_ink) = ink::font_ink(font) else {
-                    continue;
-                };
-                let scale = run_style.font_size() / font_ink.units_per_em;
-                // The box is as tall as the line box and starts at the font's
-                // ink reference: adjacent boxes of one font meet exactly.
-                let baseline = node
-                    .absolute_position(inset.left, origin_y + run.baseline())
-                    .y;
-                let run_top = baseline - font_ink.top * scale;
-                select_top = select_top.min(run_top);
-                select_bottom = select_bottom.max(run_top + (bottom - top));
-                for glyph in run.positioned_glyphs() {
-                    let Some((_, y_max)) = ink::glyph_bounds(font, glyph.id as u16) else {
-                        continue;
-                    };
-                    // parley_engine stores glyph.y relative to the baseline
-                    // (its positioned_glyphs adds run.baseline), while
-                    // cre-paint places the outline there too. The outline's
-                    // y-down displacement is -font-space y, so a CFF/TrueType
-                    // bound above the baseline becomes a negative y-offset.
-                    let baseline = node.absolute_position(inset.left, origin_y + glyph.y).y;
-                    ink_top = ink_top.min(baseline - f32::from(y_max) * scale);
-                }
-            }
-            if !ink_top.is_finite() {
-                ink_top = top;
-            }
-            if !select_top.is_finite() {
-                select_top = top;
-                select_bottom = bottom;
-            }
-            let left = node
-                .absolute_position(inset.left + line_x, origin_y + metrics.block_min_coord)
-                .x;
-            let right = node
-                .absolute_position(
-                    inset.left + metrics.offset + metrics.inline_max_coord,
-                    origin_y + metrics.block_min_coord,
-                )
-                .x;
-            let source_element_id = line.runs().find_map(|run| {
-                run.clusters()
-                    .next()
-                    .map(|cluster| cluster.style().brush.id)
-            });
-            let visual_top = if line_index == 0 && has_top_decoration {
-                top.min(root_top)
-            } else {
-                top
-            };
-            let text_range = line.text_range();
-            // An inline replaced element (an `<img>`, an inline `<svg>`) is a
-            // line of its own that holds only the object replacement character
-            // U+FFFC. Blitz reports its rect through `collect_content_boxes`,
-            // which is what paginates it; keeping the placeholder line as well
-            // produced two page starts for one tall picture (a blank page
-            // followed by the picture). crengine has no text for it either.
-            //
-            // The line's node is the anonymous block that wraps the picture, so
-            // neither its tag nor its box says "image": the text is the only
-            // signal. TODO(upstream): drop this check once Blitz exposes a
-            // replaced line (or stops laying the placeholder out as text).
-            let placeholder = inline_layout
-                .text
-                .get(text_range.clone())
-                .is_some_and(|text| {
-                    text.contains('\u{FFFC}')
-                        && text
-                            .chars()
-                            .all(|ch| ch == '\u{FFFC}' || ch.is_whitespace())
-                });
-            if placeholder {
-                continue;
-            }
-            let class = element_class(node);
-            let math = class
-                .map(|value| {
-                    value
-                        .split_whitespace()
-                        .any(|name| name.starts_with("cre-m"))
-                })
-                .unwrap_or(false);
-            let math_root = class
-                .map(|value| value.split_whitespace().any(|name| name == "cre-math"))
-                .unwrap_or(false);
-            // A math token's own inline layout is as tall as the formula; the
-            // glyph box is what a selection should cover.
-            let own_top = node.absolute_position(0.0, 0.0).y;
-            let own_bottom = own_top + root_layout.size.height;
-            let (box_top, box_bottom) = if math && own_bottom > own_top && own_bottom < bottom {
-                (own_top.max(top), own_bottom.max(top))
-            } else {
-                (top, bottom)
-            };
-            out.push(LineBox {
-                node_id: node.id,
-                text_start: text_range.start,
-                text_end: text_range.end,
-                source_element_id,
-                left,
-                right,
-                top,
-                visual_top,
-                bottom,
-                ink_top,
-                select_top,
-                select_bottom,
-                box_top,
-                box_bottom,
-                math,
-                math_root,
-                sort_top: top,
-            });
-        }
-    }
-    if let Some(layout_children) = node.layout_children.borrow().as_ref() {
-        for child in layout_children.iter() {
-            collect_lines_inner(node.with(*child), out);
-        }
-    }
-}
-
 /// Dev-only stage timer for `layout_chunk`, enabled by `CRE_LAYOUT_PROFILE=1`.
-struct StageTimer {
-    enabled: bool,
-    stages: Vec<(&'static str, f64)>,
-    last: std::time::Instant,
-}
-
-impl StageTimer {
-    fn new() -> Self {
-        Self {
-            enabled: std::env::var_os("CRE_LAYOUT_PROFILE").is_some(),
-            stages: Vec::new(),
-            last: std::time::Instant::now(),
-        }
-    }
-
-    /// Start the timing window from now, independent of construction time.
-    fn reset(&mut self) {
-        self.last = std::time::Instant::now();
-    }
-
-    fn mark(&mut self, stage: &'static str) {
-        if !self.enabled {
-            return;
-        }
-        let now = std::time::Instant::now();
-        self.stages
-            .push((stage, now.duration_since(self.last).as_secs_f64() * 1000.0));
-        self.last = now;
-    }
-
-    fn report(&self, chunk: usize) {
-        if !self.enabled {
-            return;
-        }
-        let mut line = format!("profile chunk {chunk}:");
-        for (stage, ms) in &self.stages {
-            line.push_str(&format!(" {stage}={ms:.1}"));
-        }
-        eprintln!("{line}");
-    }
-}
-
-/// Vertical extent of the selection box for a line: its font-level ink
-/// reference grown to the metric line height (computed once in `collect_lines`).
-/// Shared by pagination and `snapshot_page_boxes` so the break decision uses
-/// exactly the box the reader sees.
-fn selection_box_span(line: &LineBox) -> (f32, f32) {
-    (line.select_top, line.select_bottom)
-}
-
-/// Paginates a chunk: maps the line boxes and image boxes into the pure
-/// spans `pagination` works on.
-fn paginate(
-    lines: &[LineBox],
-    boxes: &[ContentBox],
-    forced_breaks: &[f32],
-    page_height: f32,
-    margin_top: f32,
-    margin_bottom: f32,
-) -> Vec<PageWindow> {
-    let spans: Vec<pagination::LineSpan> = lines
-        .iter()
-        .map(|line| pagination::LineSpan {
-            top: line.top,
-            visual_top: line.visual_top,
-            bottom: line.bottom,
-            // Same full-height box snapshot_page_boxes uses for selections:
-            // painted ink grown to the metric line height. This keeps page
-            // breaks consistent with the boxes the reader sees.
-            full_box_bottom: selection_box_span(line).1,
-            ink_top: line.ink_top,
-            has_text: line.text_end > line.text_start,
-        })
-        .collect();
-    let blocks: Vec<pagination::BlockSpan> = boxes
-        .iter()
-        .map(|box_| pagination::BlockSpan {
-            top: box_.top,
-            bottom: box_.bottom,
-        })
-        .collect();
-    pagination::paginate(
-        &spans,
-        &blocks,
-        forced_breaks,
-        pagination::PageGeometry {
-            page_height,
-            margin_top,
-            margin_bottom,
-        },
-    )
-}
-
 fn collect_anchor_maps(root: &Node) -> HashMap<(String, Option<String>), NodeId> {
     let mut ids = Vec::new();
     collect_toc_anchors(root, None, &mut ids);
@@ -2182,25 +1878,6 @@ fn image_key_candidates(src: &str, base_url: &str) -> Vec<String> {
     keys
 }
 
-/// Visible device-pixel area of the images the renderer paints itself.
-///
-/// `paint_page` reports how much of the page an image covers, and KOReader uses
-/// that to dither image pages and to request a full refresh. A placeholder is
-/// not in the scene, so its area has to be added back.
-fn placed_image_area(images: &[cre_paint::PlacedImage], width: u32, height: u32) -> usize {
-    let mut area = 0.0f64;
-    for image in images {
-        let left = f64::from(image.x).max(0.0);
-        let top = f64::from(image.y).max(0.0);
-        let right = (f64::from(image.x) + f64::from(image.width)).min(f64::from(width));
-        let bottom = (f64::from(image.y) + f64::from(image.height)).min(f64::from(height));
-        if right > left && bottom > top {
-            area += (right - left) * (bottom - top);
-        }
-    }
-    area.ceil() as usize
-}
-
 /// Collects the images a page carries only as a size placeholder, with the
 /// page-local device rectangle each one occupies.
 ///
@@ -2591,6 +2268,13 @@ fn build_font_ctx_with_fallbacks(
 }
 
 mod style;
+pub(crate) use dom::*;
+pub(crate) use geometry::{StageTimer, collect_lines, paginate};
+pub(crate) use hyperlinks::*;
+pub(crate) use image_boxes::placed_image_area;
+pub(crate) use page_boxes::{
+    css_page_geometry, page_for_node, page_for_spine_node, selection_box_span,
+};
 pub(crate) use style::*;
 
 /// Position of the last case-insensitive occurrence of an ASCII needle.
@@ -3077,44 +2761,6 @@ fn remove_link_stylesheets(bytes: Vec<u8>) -> Vec<u8> {
 /// Whether a line carries non-whitespace text.
 ///
 /// `first_non_blank_line_flow` runs once per page over the chunk's whole line
-/// list; extracting every line's text and trimming it per page made page
-/// generation O(pages x lines) with a `String` allocation per line. Read the
-/// flag once per line instead, and only for the source slice.
-fn line_has_text(root: &Node, line: &LineBox) -> bool {
-    let node = root.with(line.node_id);
-    let Some(data) = node.element_data() else {
-        return false;
-    };
-    let Some(inline_layout) = data.inline_layout_data.as_ref() else {
-        return false;
-    };
-    inline_layout
-        .text
-        .get(line.text_start..line.text_end)
-        .is_some_and(|text| !text.trim().is_empty())
-}
-
-fn first_non_blank_line_flow(
-    lines: &[LineBox],
-    line_has_text: &[bool],
-    window: &PageWindow,
-    line_flows: &[i64],
-    previous_page_flow: i64,
-) -> i64 {
-    for (local_line, (line, has_text)) in lines.iter().zip(line_has_text).enumerate() {
-        if !window.owns_top(line.top) {
-            continue;
-        }
-        if *has_text {
-            return line_flows
-                .get(local_line)
-                .copied()
-                .unwrap_or(previous_page_flow);
-        }
-    }
-    previous_page_flow
-}
-
 #[cfg(test)]
 mod layout_plan_tests {
     use super::*;
@@ -3392,140 +3038,6 @@ fn line_text_from_root(root: &Node, line: &LineBox) -> Option<String> {
         .map(str::to_string)
 }
 
-fn css_page_geometry(
-    width: u32,
-    height: u32,
-    viewport_scale: f32,
-    page_margin: f32,
-) -> (u32, f32, f32) {
-    let viewport = Viewport::new(width, height, viewport_scale, ColorScheme::Light);
-    let (_css_width, css_height) = viewport.logical_size();
-    let css_height = css_height.max(1.0);
-    let css_margin = page_margin / viewport_scale;
-    let css_height_u32 = css_height as u32;
-    (css_height_u32, css_height, css_margin)
-}
-
-fn href_key(href: &str) -> (String, Option<String>) {
-    let (path, fragment) = split_toc_href(href);
-    let path = if path.contains("://") {
-        url::Url::parse(path)
-            .map(|url| {
-                percent_decode_str(url.path().trim_start_matches('/'))
-                    .decode_utf8_lossy()
-                    .into_owned()
-            })
-            .unwrap_or_else(|_| path.to_string())
-    } else {
-        percent_decode_str(path).decode_utf8_lossy().into_owned()
-    };
-    let path = normalize_path(&path);
-    let fragment = fragment.map(|fragment| {
-        percent_decode_str(fragment)
-            .decode_utf8_lossy()
-            .into_owned()
-    });
-    (path, fragment)
-}
-
-/// Y-position of the first laid-out node in document order at or after `target`.
-fn first_rect_after(doc: &HtmlDocument, target: NodeId) -> Option<f32> {
-    fn walk(doc: &HtmlDocument, node: &Node, target: NodeId, seen: &mut bool) -> Option<f32> {
-        if node.id == target {
-            *seen = true;
-        } else if *seen
-            // Only elements have layout data; text and comment nodes panic.
-            && node.element_data().is_some()
-            && let Some(rect) = doc.get_client_bounding_rect(node.id)
-            && rect.width > 0.0
-        {
-            return Some(rect.y as f32);
-        }
-        for child in node.children.iter() {
-            if let Some(top) = walk(doc, node.with(*child), target, seen) {
-                return Some(top);
-            }
-        }
-        None
-    }
-    let root = doc.root_element();
-    let mut seen = false;
-    walk(doc, root, target, &mut seen)
-}
-
-fn page_for_href(
-    href_pages: &HashMap<(String, Option<String>), usize>,
-    href: &str,
-) -> Result<usize> {
-    let (path, fragment) = href_key(href);
-    href_pages
-        .get(&(path.clone(), fragment))
-        .or_else(|| href_pages.get(&(path, None)))
-        .copied()
-        .context("navigation target was not found in the rendered document")
-}
-
-/// Stand-in page for a navigation target whose chunk has not been laid out yet:
-/// the first page of the chunk that holds its resource. Exact as soon as the
-/// chunk is laid out (lazy open, before the background pass reaches it).
-fn provisional_page_for_href(first_pages: &HashMap<String, usize>, href: &str) -> Option<usize> {
-    let (path, _fragment) = href_key(href);
-    first_pages.get(&path).copied()
-}
-
-/// Page of a spine document target.
-///
-/// `page-break-before: always` is deferred to the first line that carries text
-/// (see [`paginate`]). A title page with a large top margin therefore has its
-/// section top on the previous page, while its first content (the title line)
-/// is on the next page. Map the href to the page of the section's first
-/// content, not to the page that contains the section top edge.
-fn page_for_spine_node(
-    doc: &HtmlDocument,
-    node_id: NodeId,
-    lines: &[LineBox],
-    boxes: &[ContentBox],
-    windows: &[PageWindow],
-) -> Option<usize> {
-    let rect = doc.get_client_bounding_rect(node_id)?;
-    let top = rect.y as f32;
-    let bottom = (rect.y + rect.height) as f32 + 1.0;
-    let first_line = lines
-        .iter()
-        .filter(|line| line.text_end > line.text_start)
-        .map(|line| line.visual_top)
-        .filter(|y| *y + 1.0 >= top && *y <= bottom)
-        .min_by(f32::total_cmp);
-    let first_box = boxes
-        .iter()
-        .map(|box_| box_.top)
-        .filter(|y| *y + 1.0 >= top && *y <= bottom)
-        .min_by(f32::total_cmp);
-    // Use the first content of the section. `top` is only a fallback for an
-    // empty section: taking the minimum with it would select the section top
-    // again and bring back the previous-page mapping.
-    let target = match (first_line, first_box) {
-        (Some(line), Some(box_)) => line.min(box_),
-        (Some(line), None) => line,
-        (None, Some(box_)) => box_,
-        (None, None) => top,
-    };
-    Some(page_containing(windows, target))
-}
-
-fn page_for_node(doc: &HtmlDocument, node_id: NodeId, windows: &[PageWindow]) -> Result<usize> {
-    let top = match doc.get_client_bounding_rect(node_id) {
-        Some(rect) => rect.y as f32,
-        // Empty inline anchors (`<a id="fileposN"></a>`, which is what a MOBI
-        // link pointing into the middle of a text run becomes) get no layout
-        // box. The position they mean is the content that follows them, so use
-        // the first node after it that does have a box.
-        None => first_rect_after(doc, node_id).context("navigation target has no layout rect")?,
-    };
-    Ok(page_containing(windows, top))
-}
-
-/// CSS properties that only describe how an SVG drawing is painted.
 const SVG_PRESENTATION_PROPERTIES: &[&str] = &[
     "fill",
     "fill-opacity",
