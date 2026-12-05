@@ -64,7 +64,7 @@ pub(crate) fn snapshot_page_boxes(
     boxes
 }
 
-fn line_text_from_root(root: &Node, line: &LineBox) -> Option<String> {
+pub(crate) fn line_text_from_root(root: &Node, line: &LineBox) -> Option<String> {
     let node = root.with(line.node_id);
     let inline_layout = node.element_data()?.inline_layout_data.as_ref()?;
     inline_layout
@@ -101,7 +101,11 @@ pub(crate) fn collect_anchor_maps(root: &Node) -> HashMap<(String, Option<String
     anchors
 }
 
-fn collect_toc_anchors(node: &Node, current_resource: Option<String>, out: &mut Vec<TocAnchorId>) {
+pub(crate) fn collect_toc_anchors(
+    node: &Node,
+    current_resource: Option<String>,
+    out: &mut Vec<TocAnchorId>,
+) {
     let mut resource = current_resource;
 
     if let Some(href) = node_attr(node, "data-spine-href") {
@@ -198,7 +202,11 @@ pub(crate) fn collect_math_boxes(doc: &HtmlDocument, root: &Node) -> Vec<(f32, f
     boxes
 }
 
-fn collect_math_boxes_into(doc: &HtmlDocument, node: &Node, out: &mut Vec<(f32, f32, bool)>) {
+pub(crate) fn collect_math_boxes_into(
+    doc: &HtmlDocument,
+    node: &Node,
+    out: &mut Vec<(f32, f32, bool)>,
+) {
     if let Some(element) = node.element_data()
         && node_attr(node, "class")
             .is_some_and(|class| class.split_whitespace().any(|name| name == "cre-math"))
@@ -242,7 +250,11 @@ pub(crate) fn collect_content_boxes(doc: &HtmlDocument, root: &Node) -> Vec<Cont
     boxes
 }
 
-fn collect_content_boxes_into(doc: &HtmlDocument, node: &Node, out: &mut Vec<ContentBox>) {
+pub(crate) fn collect_content_boxes_into(
+    doc: &HtmlDocument,
+    node: &Node,
+    out: &mut Vec<ContentBox>,
+) {
     if let Some(element) = node.element_data() {
         let tag = element.name.local.to_string();
         if is_replaced_element(&tag) {
