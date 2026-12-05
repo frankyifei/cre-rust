@@ -3,4 +3,3 @@
 shallow-module cre_pdb
 long-file crates/cre-epub/src/lib.rs
 long-file crates/cre-paint/src/lib.rs
-long-file crates/cre-mathml/src/render.rs

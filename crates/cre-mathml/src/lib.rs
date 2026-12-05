@@ -36,6 +36,7 @@
 //! uses CSS margins by operator class.
 
 mod font;
+mod measure;
 mod metrics;
 mod render;
 
