@@ -872,3 +872,375 @@ pub(crate) fn prepare_page_images(
     svg.set_page_fit_images(page_fit);
     body
 }
+
+#[cfg(test)]
+mod map_page_image_tests {
+    use super::*;
+    use crate::{MapResources, ResourceSource};
+
+    fn jpeg(width: u32, height: u32) -> Vec<u8> {
+        let image = image::RgbImage::from_pixel(width, height, image::Rgb([16, 16, 16]));
+        let mut out = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80);
+        encoder
+            .encode(
+                image.as_raw(),
+                width,
+                height,
+                image::ExtendedColorType::Rgb8,
+            )
+            .expect("encode jpeg");
+        out
+    }
+
+    fn book_body(src: &str) -> String {
+        format!(
+            "<section class=\"cre-spine\" data-spine-index=\"0\" id=\"cre-sec-1\">\
+             <div class=\"fs\" id=\"k8-0-326\"><div><img src=\"{src}\" width=\"600\" \
+             height=\"800\"/></div></div>\
+             </section>\
+             <section class=\"cre-spine\" data-spine-index=\"1\" id=\"cre-sec-2\">\
+             <p>text</p></section>"
+        )
+    }
+
+    fn source_with(image: Vec<u8>) -> ResourceSource {
+        let mut map = HashMap::new();
+        map.insert("page.jpg".to_string(), image);
+        ResourceSource::map(MapResources::owned(map))
+    }
+
+    #[test]
+    fn a_picture_part_becomes_a_page_fit_plate() {
+        let resources = source_with(jpeg(600, 800));
+        let mut page_fit = HashMap::new();
+        let out = normalize_page_images(
+            book_body("page.jpg"),
+            &resources,
+            (600.0, 800.0),
+            &mut page_fit,
+        );
+        assert!(out.contains("src=\"cre-page-fit-0\""), "{out}");
+        // The picture itself is not copied into the document any more.
+        assert!(!out.contains("page.jpg"), "{out}");
+        // The part's TOC anchor stays: navigation entries point at `#k8-0-326`,
+        // so dropping the element would lose the page. It is re-emitted as an
+        // empty anchor, because the `<div class="fs">` around it also carries
+        // the book's page-box CSS.
+        assert!(out.contains("<a id=\"k8-0-326\"></a>"), "{out}");
+        assert!(!out.contains("class=\"fs\""), "{out}");
+        // A part with text is left alone.
+        assert!(out.contains("<p>text</p>"), "{out}");
+
+        let plate = page_fit.get("cre-page-fit-0").expect("plate");
+        assert_eq!(plate.source, "page.jpg");
+        assert_eq!((plate.width, plate.height), (600, 800));
+        assert!(
+            plate.contain,
+            "a plate keeps its aspect inside the page box"
+        );
+        // The wrapper is a generated resource, like every other resource kind:
+        // the painter and the net provider read it back through `get`.
+        let svg = String::from_utf8(resources.get("cre-page-fit-0").unwrap().to_vec()).unwrap();
+        assert!(svg.contains("viewBox=\"0 0 600 800\""), "{svg}");
+        assert!(!svg.contains("<image"), "{svg}");
+    }
+
+    #[test]
+    fn an_inlined_data_uri_becomes_a_plate() {
+        // A standalone HTML document can inline its pictures; the painter still
+        // needs bytes under a key, so the pass decodes them once.
+        let encoded = cre_book::base64_encode(&jpeg(300, 400));
+        let src = format!("data:image/jpeg;base64,{encoded}");
+        let resources = ResourceSource::empty();
+        let mut page_fit = HashMap::new();
+        let out = normalize_page_images(book_body(&src), &resources, (600.0, 800.0), &mut page_fit);
+        assert!(out.contains("src=\"cre-page-fit-0\""), "{out}");
+        assert!(!out.contains("base64"), "{out}");
+        let plate = page_fit.get("cre-page-fit-0").expect("plate");
+        assert_eq!((plate.width, plate.height), (300, 400));
+        // The decoded picture is readable through the same table.
+        let bytes = resources.get(&plate.source).expect("decoded picture");
+        assert_eq!(image_dimensions(&bytes), Some((300, 400)));
+    }
+
+    #[test]
+    fn plate_rewriting_is_idempotent() {
+        let resources = source_with(jpeg(600, 800));
+        let once = normalize_page_images(
+            book_body("page.jpg"),
+            &resources,
+            (600.0, 800.0),
+            &mut HashMap::new(),
+        );
+        let twice = normalize_page_images(
+            once.clone(),
+            &resources,
+            (600.0, 800.0),
+            &mut HashMap::new(),
+        );
+        assert_eq!(twice, once, "a generated plate must not be wrapped again");
+    }
+
+    #[test]
+    fn a_picture_with_unknown_size_is_left_as_it_is() {
+        let resources = ResourceSource::empty();
+        let out = normalize_page_images(
+            book_body("page.jpg"),
+            &resources,
+            (600.0, 800.0),
+            &mut HashMap::new(),
+        );
+        assert_eq!(out, book_body("page.jpg"));
+    }
+}
+
+#[cfg(test)]
+mod inline_svg_tests {
+    use super::*;
+    use std::path::Path;
+
+    use crate::{load_font_blob, svg_font_database, svg_view_box};
+
+    #[test]
+    fn only_painting_rules_are_copied_into_an_svg() {
+        let css = r#"[data-spine-id="ch1"] p { margin: 0; }
+[data-spine-id="ch1"] .fil0 { fill: url(#star); stroke: green; }
+body { font-size: 12px; }
+[data-spine-id="ch1"] .hint { color: red; }"#;
+        let rules = svg_presentation_rules(css);
+        assert!(rules.contains(".fil0{ fill: url(#star); stroke: green; }"));
+        assert!(rules.contains(".hint{ color: red; }"));
+        assert!(!rules.contains("margin"));
+        assert!(!rules.contains("data-spine-id"));
+    }
+
+    #[test]
+    fn svg_blocks_include_nested_svg_elements() {
+        let html =
+            r#"<svg viewBox="0 0 10 10"><svg viewBox="0 0 5 5"><path/></svg><path/></svg><p>x</p>"#;
+        let ranges = inline_svg_ranges(html);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(
+            &html[ranges[0].0..ranges[0].1],
+            &html[..html.find("<p>").unwrap()]
+        );
+    }
+
+    #[test]
+    fn document_rules_are_inserted_inside_the_svg_element() {
+        let html = r#"<p>text</p><svg viewBox="0 0 10 10"><rect class="fil0"/></svg>"#;
+        let rules = ".fil0{fill:url(#star)}";
+        let out = apply_document_css_to_inline_svgs(html, rules);
+        let svg_start = out.find("<svg").unwrap();
+        let style = out.find("<style type=\"text/css\">.fil0").unwrap();
+        let rect = out.find("<rect").unwrap();
+        assert!(svg_start < style && style < rect, "{out}");
+        // Nothing outside the element is touched.
+        assert!(out.starts_with("<p>text</p><svg"));
+    }
+
+    #[test]
+    fn patterns_are_rasterized_and_plain_drawings_are_not() {
+        let pattern = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+                 <defs><pattern id="p" width="10%" height="10%">
+                   <rect width="5" height="5" fill="green"/>
+                 </pattern></defs>
+                 <rect width="20" height="20" fill="url(#p)"/></svg>"#;
+        let out = rasterize_unsupported_inline_svgs(pattern, 600, &[]);
+        assert!(
+            out.contains("<image x=\"0\" y=\"0\" width=\"20\" height=\"20\""),
+            "{out}"
+        );
+        assert!(out.contains("data:image/png;base64,"));
+        assert!(!out.contains("<pattern"));
+
+        let plain = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="5" height="5" fill="green"/></svg>"#;
+        assert_eq!(rasterize_unsupported_inline_svgs(plain, 600, &[]), plain);
+
+        // A `<pattern>` nobody references still paints fine as vectors.
+        let unused = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><defs><pattern id="p" width="10%" height="10%"/></defs><rect width="5" height="5" fill="green"/></svg>"#;
+        assert_eq!(rasterize_unsupported_inline_svgs(unused, 600, &[]), unused);
+    }
+
+    /// Inline SVG text is rasterised before Blitz parses the chunk: Blitz's own
+    /// usvg has the system fonts only (none on a device), and our rasteriser
+    /// has the reader's. A drawing with image-map hotspots keeps its vectors,
+    /// because turning it into a picture would drop the links.
+    #[test]
+    fn inline_svg_text_becomes_a_picture_unless_it_has_hotspots() {
+        let plain = r##"<p>x</p><svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><text x="10" y="50" font-size="20">Hi</text></svg><p>y</p>"##;
+        let out = rasterize_unsupported_inline_svgs(plain, 600, &[]);
+        assert!(
+            !contains_ignore_ascii_case(&out, "<text"),
+            "the text should be part of the picture: {out}"
+        );
+        assert!(out.contains("<image"), "{out}");
+        assert!(out.contains("data:image/png;base64,"), "{out}");
+        assert!(
+            out.contains("<p>x</p>") && out.contains("<p>y</p>"),
+            "{out}"
+        );
+
+        let map = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><text x="10" y="50">Hi</text><a href="chapter2"><rect width="50" height="50" fill-opacity="0"/></a></svg>"##;
+        assert_eq!(
+            rasterize_unsupported_inline_svgs(map, 600, &[]),
+            map,
+            "an image map must keep its hotspots"
+        );
+    }
+
+    /// SVG `<text>` is converted to paths while parsing, using the fonts in
+    /// the database we build. On a device that database has no system fonts,
+    /// so the reader's font must be the one that draws the words - including
+    /// when the drawing asks for a family nobody has.
+    #[test]
+    fn svg_text_falls_back_to_the_reader_font() {
+        let font = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
+        let Some(blob) = load_font_blob(Path::new(font)) else {
+            return;
+        };
+        let fonts = svg_font_database(std::slice::from_ref(&blob));
+        assert_eq!(fonts.len(), 1, "only the reader font may be registered");
+        assert_eq!(
+            fonts.family_name(&resvg::usvg::fontdb::Family::Serif),
+            "DejaVu Serif",
+            "the generic families must resolve to the reader font"
+        );
+
+        // A 10x10 marker proves the drawing was rasterised; anything above its
+        // 100 pixels is the text.
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120" viewBox="0 0 300 120">
+  <rect x="0" y="0" width="10" height="10" fill="#000000"/>
+  <text x="10" y="80" font-size="40" font-family="No Such Family" fill="#000000">Cover</text>
+</svg>"##;
+        let (rgba, width, height) =
+            render_svg_scaled(svg, None, None, true, &fonts).expect("rasterised");
+        assert_eq!((width, height), (300, 120));
+        let dark = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[0] < 128 && pixel[3] > 0)
+            .count();
+        assert!(
+            dark > 200,
+            "SVG text did not use the reader font: {dark} dark pixels (marker alone is 100)"
+        );
+
+        // Control: the same font without the generic aliases draws nothing,
+        // because usvg only falls back to `serif` and that family is empty.
+        let mut raw = resvg::usvg::fontdb::Database::new();
+        raw.load_font_source(resvg::usvg::fontdb::Source::Binary(blob));
+        let raw = Arc::new(raw);
+        let (control, _, _) = render_svg_scaled(svg, None, None, true, &raw).expect("rasterised");
+        let control_dark = control
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[0] < 128 && pixel[3] > 0)
+            .count();
+        assert_eq!(
+            control_dark, 100,
+            "without the generic aliases the text must be dropped (marker only)"
+        );
+    }
+
+    #[test]
+    fn view_box_is_read_from_the_root_open_tag_only() {
+        assert_eq!(
+            svg_view_box(r#"<svg viewBox="0,0 100 50" xmlns="x">"#),
+            Some((0.0, 0.0, 100.0, 50.0))
+        );
+        assert_eq!(svg_view_box(r#"<svg width="10" height="10">"#), None);
+        assert_eq!(svg_view_box(r#"<svg viewBox="0 0 0 10">"#), None);
+    }
+}
+
+#[cfg(test)]
+mod image_placeholder_tests {
+    use super::*;
+
+    use crate::{ChunkSource, ImageRaster};
+
+    /// A valid RGBA PNG of the given size, all pixels transparent.
+    fn png_bytes(width: u32, height: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut out, width, height);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("png header");
+            writer
+                .write_image_data(&vec![0u8; (width * height * 4) as usize])
+                .expect("png data");
+        }
+        out
+    }
+
+    #[test]
+    fn oversized_content_image_becomes_a_size_placeholder() {
+        let images = ImageRaster::with_fonts(
+            600,
+            800,
+            &[],
+            cre_book::memory::WIDE.image_raster_cache_bytes,
+        );
+        let bytes = png_bytes(1200, 1600);
+        // A CSS background image has no other painter: it keeps its pixels.
+        assert!(images.placeholder("background.png", &bytes).is_none());
+
+        images.set_content_images(["photo.png".to_string()]);
+        let placeholder = images
+            .placeholder("photo.png", &bytes)
+            .expect("oversized content image becomes a placeholder");
+        let text = String::from_utf8(placeholder).expect("placeholder is SVG");
+        assert!(text.contains(r#"width="1200""#), "{text}");
+        assert!(text.contains(r#"height="1600""#), "{text}");
+        assert_eq!(images.placeheld_size("photo.png"), Some((1200, 1600)));
+    }
+
+    #[test]
+    fn chunk_html_survives_compression() {
+        let html = "<p>中文 mixed with emoji 📚 and 0 bytes</p>".repeat(200);
+        let source = ChunkSource::new(html.clone());
+        assert_eq!(source.text_len, html.len());
+        assert_eq!(source.text().expect("decompress"), html);
+    }
+
+    #[test]
+    fn an_empty_page_fit_svg_keeps_the_page_size() {
+        // The generated wrapper has no content; layout relies on usvg reading
+        // its width/height, so a parse failure would collapse the page.
+        let (rgba, width, height) = render_svg_image_fit(
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"520\" height=\"736\"></svg>",
+            520,
+            736,
+        )
+        .expect("an empty SVG with a size must parse");
+        assert_eq!((width, height), (520, 736));
+        assert_eq!(rgba.len(), 520 * 736 * 4);
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn small_content_images_keep_their_intrinsic_size() {
+        let images = ImageRaster::with_fonts(
+            600,
+            800,
+            &[],
+            cre_book::memory::WIDE.image_raster_cache_bytes,
+        );
+        images.set_content_images(["small.png".to_string()]);
+        let bytes = png_bytes(300, 400);
+        // The placeholder declares the raster's own size, so a small image is
+        // replaced too: layout still sees 300x400.
+        let placeholder = images
+            .placeholder("small.png", &bytes)
+            .expect("small content image becomes a placeholder");
+        let text = String::from_utf8(placeholder).expect("placeholder is SVG");
+        assert!(text.contains(r#"width="300""#), "{text}");
+        assert!(text.contains(r#"height="400""#), "{text}");
+        assert_eq!(images.placeheld_size("small.png"), Some((300, 400)));
+    }
+}
