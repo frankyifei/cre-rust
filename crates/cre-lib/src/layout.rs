@@ -484,6 +484,37 @@ fn layout_worker_count(
 }
 
 impl Document {
+    /// Forget the cached page bitmaps. Layout installs new pages, so the old
+    /// images cannot be reused; the orchestration calls this when it replaces
+    /// the active chunk.
+    pub(crate) fn clear_page_image_cache(&self) {
+        self.page_image_cache.borrow_mut().clear();
+        self.page_cache_order.borrow_mut().clear();
+    }
+
+    /// Installs an already parsed chunk as the active one, skipping the second
+    /// parse `ensure_chunk` would do.
+    pub(crate) fn install_active(
+        &self,
+        index: usize,
+        doc: HtmlDocument,
+        lines: Vec<LineBox>,
+        page_starts: Vec<PageWindow>,
+    ) {
+        let rendered_text_nodes = rendered_text_nodes(&doc, &lines);
+        let mut image_nodes = Vec::new();
+        collect_image_nodes(doc.root_element(), &mut image_nodes);
+        *self.active.borrow_mut() = Some(ActiveChunk {
+            index,
+            image_nodes,
+            rendered_text_nodes,
+            doc,
+            lines,
+            page_starts,
+            layout_maps: xpointer::TextMapCache::default(),
+        });
+    }
+
     fn apply_options(&mut self, options: &DocumentOptions) {
         self.width = options.width;
         self.height = options.height;

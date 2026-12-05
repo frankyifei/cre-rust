@@ -352,34 +352,6 @@ impl Document {
         cache.insert(page, image);
     }
 
-    pub(crate) fn clear_page_image_cache(&self) {
-        self.page_image_cache.borrow_mut().clear();
-        self.page_cache_order.borrow_mut().clear();
-    }
-
-    /// Installs an already parsed chunk as the active one, skipping the second
-    /// parse `ensure_chunk` would do.
-    pub(crate) fn install_active(
-        &self,
-        index: usize,
-        doc: HtmlDocument,
-        lines: Vec<LineBox>,
-        page_starts: Vec<PageWindow>,
-    ) {
-        let rendered_text_nodes = rendered_text_nodes(&doc, &lines);
-        let mut image_nodes = Vec::new();
-        collect_image_nodes(doc.root_element(), &mut image_nodes);
-        *self.active.borrow_mut() = Some(ActiveChunk {
-            index,
-            image_nodes,
-            rendered_text_nodes,
-            doc,
-            lines,
-            page_starts,
-            layout_maps: xpointer::TextMapCache::default(),
-        });
-    }
-
     fn ensure_chunk(&self, index: usize) -> Result<()> {
         if self
             .active
