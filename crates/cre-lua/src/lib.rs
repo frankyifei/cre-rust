@@ -49,6 +49,9 @@ struct Doc {
     font_path: Option<PathBuf>,
     font_size: i32,
     path: Option<PathBuf>,
+    /// Error text of the last failed `open`, consumed by `doc_load` after the
+    /// temporary borrow ends so Lua callbacks can re-enter document methods.
+    open_error: Option<String>,
     last_range: Option<(String, String)>,
     last_boxes: Vec<cre_lib::TextBox>,
     properties: HashMap<String, String>,
@@ -115,6 +118,7 @@ impl Doc {
             font_path: None,
             font_size: 22,
             path: None,
+            open_error: None,
             last_range: None,
             last_boxes: Vec::new(),
             properties: HashMap::new(),
@@ -490,6 +494,12 @@ impl Doc {
     }
 
     fn open(&mut self, path: PathBuf) -> anyhow::Result<()> {
+        let result = self.open_inner(path);
+        self.open_error = result.as_ref().err().map(|error| error.to_string());
+        result
+    }
+
+    fn open_inner(&mut self, path: PathBuf) -> anyhow::Result<()> {
         let snapshot = self.render_state_snapshot(path.clone());
         if self.inner.is_some() && self.render_state_snapshot == snapshot {
             return Ok(());
@@ -842,23 +852,39 @@ fn assign_font_face(doc: &mut Doc, face: String) {
     }
 }
 
+/// Returns argument 1 only when it is a `credocument` userdata.
+///
+/// Document methods can be borrowed by Lua and called with any value as the
+/// self argument. Comparing metatable identity before the cast keeps an
+/// unrelated buffer from being read as a `Doc` (R2).
+unsafe fn doc_userdata<'a>(l: *mut lua_State) -> Option<&'a mut Doc> {
+    // SAFETY: `l` is the active Lua state and index 1 is the method's self.
+    unsafe {
+        let ptr = lua::lua_touserdata(l, 1).cast::<Doc>();
+        if ptr.is_null() || lua::lua_getmetatable(l, 1) == 0 {
+            return None;
+        }
+        lua::luaL_getmetatable(l, CREDOC.as_ptr().cast());
+        let matches = lua::lua_rawequal(l, -1, -2) != 0;
+        lua::lua_pop(l, 2);
+        if !matches {
+            return None;
+        }
+        // SAFETY: metatable identity proves the userdata came from
+        // `new_doc_view`, and no other reference is alive during a method.
+        ptr.as_mut()
+    }
+}
+
 /// Mutable access to the document, for calls that may have to lay a chunk out.
 unsafe fn doc_ref_mut<'a>(l: *mut lua_State) -> Option<&'a mut Doc> {
-    // SAFETY: methods registered in the `credocument` metatable always receive our userdata.
-    let ptr = unsafe { lua::lua_touserdata(l, 1) }.cast::<Doc>();
-    // SAFETY: the userdata was initialized by `new_doc_view`, and nothing else
-    // holds a reference to it while a method runs.
-    let doc = unsafe { ptr.as_mut() }?;
+    let doc = unsafe { doc_userdata(l) }?;
     doc.sync_layout();
     Some(doc)
 }
 
 unsafe fn doc_ref<'a>(l: *mut lua_State) -> Option<&'a Doc> {
-    // SAFETY: methods registered in the `credocument` metatable always receive our userdata.
-    let ptr = unsafe { lua::lua_touserdata(l, 1) }.cast::<Doc>();
-    // SAFETY: the userdata was initialized by `new_doc_view`, and nothing else
-    // holds a reference to it while a method runs.
-    let doc = unsafe { ptr.as_mut() }?;
+    let doc = unsafe { doc_userdata(l) }?;
     // Readers must never see a layout that predates a pending setting change.
     doc.sync_layout();
     Some(doc)
@@ -869,17 +895,12 @@ unsafe fn doc_ref<'a>(l: *mut lua_State) -> Option<&'a Doc> {
 /// margins, current property values). Anything that touches pages must use
 /// `doc_ref`/`doc_mut_synced` instead, which lay the book out on demand.
 unsafe fn doc_lazy_ref<'a>(l: *mut lua_State) -> Option<&'a Doc> {
-    // SAFETY: methods registered in the `credocument` metatable always receive our userdata.
-    let ptr = unsafe { lua::lua_touserdata(l, 1) }.cast::<Doc>();
-    // SAFETY: the userdata was initialized by `new_doc_view`.
-    unsafe { ptr.as_ref() }
+    let doc = unsafe { doc_userdata(l) }?;
+    Some(doc)
 }
 
 unsafe fn doc_mut<'a>(l: *mut lua_State) -> Option<&'a mut Doc> {
-    // SAFETY: methods registered in the `credocument` metatable always receive our userdata.
-    let ptr = unsafe { lua::lua_touserdata(l, 1) }.cast::<Doc>();
-    // SAFETY: the userdata was initialized by `new_doc_view`.
-    unsafe { ptr.as_mut() }
+    unsafe { doc_userdata(l) }
 }
 
 /// Mutable access for methods that read the laid out document and then change

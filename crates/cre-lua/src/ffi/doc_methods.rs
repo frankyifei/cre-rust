@@ -209,15 +209,33 @@ pub(crate) unsafe extern "C-unwind" fn doc_gc(l: *mut lua_State) -> c_int {
     0
 }
 
-unsafe fn call_document_callback(l: *mut lua_State, event: &str) {
-    // SAFETY: `l` is the active Lua state.
+/// Runs a registered Lua callback with an event name and optional argument.
+///
+/// The registry reference is copied before Lua runs and no `Doc` borrow is
+/// kept across the call: a callback may re-enter any document method (R3).
+unsafe fn call_document_callback(
+    l: *mut lua_State,
+    event: &str,
+    value: Option<&str>,
+    int: Option<i64>,
+) {
+    // SAFETY: `l` is the active Lua state and the reference names our callback.
     unsafe {
         let Some(reference) = doc_lazy_ref(l).and_then(|doc| doc.callback) else {
             return;
         };
         lua::lua_rawgeti(l, lua::LUA_REGISTRYINDEX, lua::lua_Integer::from(reference));
         push_str(l, event);
-        if lua::lua_pcall(l, 1, 0, 0) != 0 {
+        let arg_count = if let Some(value) = value {
+            push_str(l, value);
+            2
+        } else if let Some(int) = int {
+            push_int(l, int);
+            2
+        } else {
+            1
+        };
+        if lua::lua_pcall(l, arg_count, 0, 0) != 0 {
             lua::lua_pop(l, 1);
         }
     }
@@ -225,63 +243,43 @@ unsafe fn call_document_callback(l: *mut lua_State, event: &str) {
 
 unsafe fn call_document_callback_str(l: *mut lua_State, event: &str, value: &str) {
     // SAFETY: `l` is the active Lua state.
-    unsafe {
-        let Some(reference) = doc_lazy_ref(l).and_then(|doc| doc.callback) else {
-            return;
-        };
-        lua::lua_rawgeti(l, lua::LUA_REGISTRYINDEX, lua::lua_Integer::from(reference));
-        push_str(l, event);
-        push_str(l, value);
-        if lua::lua_pcall(l, 2, 0, 0) != 0 {
-            lua::lua_pop(l, 1);
-        }
-    }
+    unsafe { call_document_callback(l, event, Some(value), None) }
 }
 
 unsafe fn call_document_callback_int(l: *mut lua_State, event: &str, value: i64) {
     // SAFETY: `l` is the active Lua state.
-    unsafe {
-        let Some(reference) = doc_lazy_ref(l).and_then(|doc| doc.callback) else {
-            return;
-        };
-        lua::lua_rawgeti(l, lua::LUA_REGISTRYINDEX, lua::lua_Integer::from(reference));
-        push_str(l, event);
-        push_int(l, value);
-        if lua::lua_pcall(l, 2, 0, 0) != 0 {
-            lua::lua_pop(l, 1);
-        }
-    }
+    unsafe { call_document_callback(l, event, None, Some(value)) }
 }
 
 pub(crate) unsafe extern "C-unwind" fn doc_load(l: *mut lua_State) -> c_int {
     let loaded = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: `l` is the active Lua state.
         unsafe {
-            let Some(doc) = doc_mut(l) else {
-                return false;
-            };
             let Some(path) = arg_str(l, 2) else {
                 return false;
             };
             call_document_callback_str(l, "OnLoadFileStart", &path);
-            let opened = doc.open(PathBuf::from(path));
-            if opened.is_ok() {
-                doc.record_history();
+            // R3: callbacks may re-enter document methods, so no `Doc` borrow
+            // may be alive while Lua runs. Keep only the outcome/error here.
+            let opened = doc_mut(l).and_then(|doc| doc.open(PathBuf::from(&path)).ok());
+            if opened.is_some() {
+                if let Some(doc) = doc_mut(l) {
+                    doc.record_history();
+                }
                 let format = doc_lazy_ref(l)
                     .and_then(|doc| doc.inner.as_ref())
                     .map(|inner| format_name(inner.metadata().format))
                     .unwrap_or("TXT");
                 call_document_callback_str(l, "OnLoadFileFormatDetected", format);
                 call_document_callback_int(l, "OnLoadFileProgress", 100);
-                call_document_callback(l, "OnLoadFileEnd");
-                call_document_callback(l, "OnFormatStart");
-                call_document_callback(l, "OnFormatEnd");
-                call_document_callback(l, "OnDocumentReady");
+                call_document_callback(l, "OnLoadFileEnd", None, None);
+                call_document_callback(l, "OnFormatStart", None, None);
+                call_document_callback(l, "OnFormatEnd", None, None);
+                call_document_callback(l, "OnDocumentReady", None, None);
                 true
             } else {
-                let message = opened
-                    .err()
-                    .map(|err| err.to_string())
+                let message = doc_mut(l)
+                    .and_then(|doc| doc.open_error.take())
                     .unwrap_or_else(|| "document load failed".to_string());
                 call_document_callback_str(l, "OnLoadFileError", &message);
                 false

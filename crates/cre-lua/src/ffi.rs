@@ -393,13 +393,41 @@ unsafe extern "C-unwind" fn module_render_image_data(l: *mut lua_State) -> c_int
     3
 }
 
+/// One panic boundary for every Lua method and module function.
+///
+/// A Rust panic must never unwind through LuaJIT's `setjmp`/`longjmp` frames.
+/// The wrapper catches it, restores the stack to the entry height and returns
+/// a single `nil`, the neutral result every registered entry understands (R1).
+unsafe extern "C-unwind" fn guarded(
+    l: *mut lua_State,
+    func: unsafe extern "C-unwind" fn(*mut lua_State) -> c_int,
+) -> c_int {
+    // SAFETY: `l` is the active Lua state supplied by the caller.
+    let top = unsafe { lua::lua_gettop(l) };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { func(l) }));
+    match result {
+        Ok(count) => count,
+        Err(_) => {
+            // SAFETY: `l` is the active Lua state and `top` was read above.
+            unsafe {
+                lua::lua_settop(l, top);
+                lua::lua_pushnil(l);
+            }
+            1
+        }
+    }
+}
+
 macro_rules! reg {
-    ($name:literal, $func:path) => {
+    ($name:literal, $func:path) => {{
+        unsafe extern "C-unwind" fn entry(l: *mut lua_State) -> c_int {
+            unsafe { guarded(l, $func) }
+        }
         lua::luaL_Reg {
             name: concat!($name, "\0").as_ptr().cast::<c_char>(),
-            func: $func,
+            func: entry,
         }
-    };
+    }};
 }
 
 macro_rules! regs {
