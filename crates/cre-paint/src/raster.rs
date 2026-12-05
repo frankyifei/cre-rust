@@ -14,16 +14,16 @@ use anyrender::recording::{
     BoxShadowCommand, ClipCommand, LayerCommand, MaskLayerCommand, RenderCommand,
 };
 use kurbo::{Affine, BezPath, Shape};
-use peniko::{BlendMode, Color, Compose, Fill, Mix};
+use peniko::{BlendMode, Color, Compose, Mix};
 use tiny_skia::{
-    BlendMode as SkBlendMode, FillRule, FilterQuality, IntRect, Mask, PathBuilder, Pixmap,
-    PixmapPaint, Rect as SkRect, Transform,
+    BlendMode as SkBlendMode, FillRule, FilterQuality, IntRect, Mask, Pixmap, PixmapPaint,
+    Transform,
 };
 
 use super::{
-    AnyFill, ImageCache, Scene, covers_page, draw_fill, draw_fill_shader, draw_glyphs,
-    draw_glyphs_with_brush, draw_image_fill, draw_stroke, gradient_shader, image_draw_stats,
-    skia_paint, solid_color, to_skia_path,
+    AnyFill, ImageCache, Scene, covers_page, crop_mask, draw_fill, draw_fill_shader, draw_glyphs,
+    draw_glyphs_with_brush, draw_image_fill, draw_stroke, full_page_path, gradient_shader,
+    image_draw_stats, intersect_optional, shape_mask, skia_paint, solid_color,
 };
 
 struct LayerFrame {
@@ -515,7 +515,7 @@ impl<'a> Rasterizer<'a> {
         } else {
             geometry.shadow.to_path(0.1)
         };
-        let Some(sk_path) = to_skia_path(&path, transform) else {
+        let Some(sk_path) = crate::masks::to_skia_path(&path, transform) else {
             return;
         };
         let Some(region) = shadow_region(&path, transform, cmd.std_dev as f32, width, height)
@@ -602,114 +602,9 @@ fn pixmap_mut<'a>(base: &'a mut Pixmap, layers: &'a mut [LayerFrame]) -> &'a mut
     base
 }
 
-pub(crate) fn shape_mask(
-    path: &BezPath,
-    transform: Affine,
-    fill: Fill,
-    width: u32,
-    height: u32,
-) -> Option<Mask> {
-    // A plain axis-aligned rectangle covering the whole page clips nothing.
-    // Skipping it avoids allocating a full-page coverage mask for the very
-    // common "clip an overflow box that happens to fill the page" case.
-    if is_full_page_rect(path, width, height) {
-        return None;
-    }
-    let sk_path = to_skia_path(path, transform)?;
-    let mut mask = Mask::new(width, height)?;
-    let rule = match fill {
-        AnyFill::NonZero => FillRule::Winding,
-        AnyFill::EvenOdd => FillRule::EvenOdd,
-    };
-    mask.fill_path(&sk_path, rule, true, Transform::identity());
-    Some(mask)
-}
-
 /// True when the path is a closed polygon whose vertices are all corners of a
 /// rectangle that covers the whole page. Straight-line-only is required so a
 /// curve cannot bulge outside the bounding box.
-fn is_full_page_rect(path: &BezPath, width: u32, height: u32) -> bool {
-    let bbox = path.bounding_box();
-    let (x0, y0, x1, y1) = (bbox.x0, bbox.y0, bbox.x1, bbox.y1);
-    if x0 > 0.0 || y0 > 0.0 || x1 < width as f64 || y1 < height as f64 {
-        return false;
-    }
-    let corner = |x: f64, y: f64| {
-        ((x - x0).abs() < 0.01 || (x - x1).abs() < 0.01)
-            && ((y - y0).abs() < 0.01 || (y - y1).abs() < 0.01)
-    };
-    let mut vertices = 0;
-    let mut seen = [false; 4];
-    let mut area: f64 = 0.0;
-    let mut first: Option<kurbo::Point> = None;
-    let mut previous: Option<kurbo::Point> = None;
-    for el in path.elements() {
-        match el {
-            kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) => {
-                if !corner(p.x, p.y) {
-                    return false;
-                }
-                vertices += 1;
-                let bits = [
-                    (p.x - x0).abs() < 0.01,
-                    (p.x - x1).abs() < 0.01,
-                    (p.y - y0).abs() < 0.01,
-                    (p.y - y1).abs() < 0.01,
-                ];
-                if bits[0] && bits[2] {
-                    seen[0] = true;
-                }
-                if bits[1] && bits[2] {
-                    seen[1] = true;
-                }
-                if bits[1] && bits[3] {
-                    seen[2] = true;
-                }
-                if bits[0] && bits[3] {
-                    seen[3] = true;
-                }
-                first.get_or_insert(*p);
-                if let Some(prev) = previous {
-                    area += prev.x * p.y - p.x * prev.y;
-                }
-                previous = Some(*p);
-            }
-            kurbo::PathEl::ClosePath => {
-                if let (Some(start), Some(prev)) = (first, previous) {
-                    area += prev.x * start.y - start.x * prev.y;
-                }
-            }
-            _ => return false,
-        }
-    }
-    // Requiring all four corners plus the full rectangle area rules out
-    // triangles and self-intersecting polygons whose bounding box happens to
-    // fill the page.
-    let page_area = (x1 - x0) * (y1 - y0);
-    vertices >= 4
-        && seen.iter().all(|flag| *flag)
-        && (area.abs() - page_area).abs() <= page_area * 0.01 + 1.0
-}
-
-/// Intersects the current clip with a new mask, keeping the clip in an `Arc`
-/// so restoring a layer is a pointer clone instead of a full-page copy.
-/// Copies `rect` out of a page-sized mask, so a tile has the parent clip in
-/// its own coordinates.
-fn crop_mask(mask: &Mask, rect: IntRect) -> Option<Arc<Mask>> {
-    let mut out = Mask::new(rect.width(), rect.height())?;
-    let source = mask.data();
-    let source_width = mask.width() as usize;
-    let width = rect.width() as usize;
-    let x = rect.x() as usize;
-    let y = rect.y() as usize;
-    let destination = out.data_mut();
-    for row in 0..rect.height() as usize {
-        let start = (y + row) * source_width + x;
-        destination[row * width..(row + 1) * width].copy_from_slice(&source[start..start + width]);
-    }
-    Some(Arc::new(out))
-}
-
 fn push_clip_mask(current: Option<Arc<Mask>>, new: Option<Mask>) -> Option<Arc<Mask>> {
     match (current, new) {
         (Some(current), Some(mut new)) => {
@@ -721,19 +616,6 @@ fn push_clip_mask(current: Option<Arc<Mask>>, new: Option<Mask>) -> Option<Arc<M
         (Some(current), None) => Some(current),
         (None, Some(new)) => Some(Arc::new(new)),
         (None, None) => None,
-    }
-}
-
-pub(crate) fn intersect_optional(current: Option<&Mask>, new: Option<Mask>) -> Option<Mask> {
-    match (current, new) {
-        (None, new) => new,
-        (Some(current), None) => Some(current.clone()),
-        (Some(current), Some(mut new)) => {
-            for (dst, src) in new.data_mut().iter_mut().zip(current.data()) {
-                *dst = ((u16::from(*dst) * u16::from(*src)) / 255) as u8;
-            }
-            Some(new)
-        }
     }
 }
 
@@ -773,12 +655,6 @@ fn shadow_region(
         return None;
     }
     IntRect::from_ltrb(left, top, right, bottom)
-}
-
-pub(crate) fn full_page_path(width: u32, height: u32) -> Option<tiny_skia::Path> {
-    let mut builder = PathBuilder::new();
-    builder.push_rect(SkRect::from_ltrb(0.0, 0.0, width as f32, height as f32)?);
-    builder.finish()
 }
 
 fn map_blend(blend: BlendMode) -> SkBlendMode {

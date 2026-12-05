@@ -2,4 +2,3 @@
 # Fixing an entry here never fails CI; new issues not listed here fail.
 shallow-module cre_pdb
 long-file crates/cre-epub/src/lib.rs
-long-file crates/cre-paint/src/lib.rs
