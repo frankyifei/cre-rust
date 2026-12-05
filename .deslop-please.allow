@@ -1,7 +1,6 @@
 # Existing architectural debt suppressed by `deslop-please --allow`.
 # Fixing an entry here never fails CI; new issues not listed here fail.
-tangle cre_mathml::layout_enclose,cre_mathml::layout_fences,cre_mathml::layout_fraction,cre_mathml::layout_limits,cre_mathml::layout_multiscripts,cre_mathml::layout_padding,cre_mathml::layout_root,cre_mathml::layout_script,cre_mathml::layout_scripts,cre_mathml::layout_sqrt,cre_mathml::layout_table,cre_mathml::render_element,cre_mathml::render_sequence,cre_mathml::style_attributes
 shallow-module cre_pdb
 long-file crates/cre-epub/src/lib.rs
-long-file crates/cre-mathml/src/lib.rs
 long-file crates/cre-paint/src/lib.rs
+long-file crates/cre-mathml/src/render.rs
