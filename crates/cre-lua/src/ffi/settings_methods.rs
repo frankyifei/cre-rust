@@ -52,7 +52,7 @@ pub(crate) unsafe extern "C-unwind" fn doc_set_font_face(l: *mut lua_State) -> c
     unsafe {
         if let Some(doc) = doc_mut(l) {
             let face = arg_str(l, 2).unwrap_or_default();
-            assign_font_face(doc, face);
+            doc.assign_font_face(face);
         }
     }
     0
@@ -178,7 +178,7 @@ pub(crate) unsafe extern "C-unwind" fn doc_set_string_property(l: *mut lua_State
         doc.properties.insert(name.clone(), value.clone());
         match name.as_str() {
             "font.face.default" | "font.face" => {
-                assign_font_face(doc, value.clone());
+                doc.assign_font_face(value.clone());
             }
             "crengine.highlight.selection.color" => {}
             "crengine.font.fallback.faces" | "crengine.font.family.faces"

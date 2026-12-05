@@ -158,6 +158,27 @@ impl Doc {
         }
     }
 
+    /// Points the document at the face a name resolves to (or just at the
+    /// name, so a later family match can pick it up), and relayouts when that
+    /// changed.
+    fn assign_font_face(&mut self, face: String) {
+        let selected = find_font_face(&face, false, false);
+        let font_path = selected.as_ref().map(|font| font.path.clone());
+        let font_family = selected
+            .as_ref()
+            .map(|font| font.family.clone())
+            .or_else(|| (!face.trim().is_empty()).then(|| face.clone()));
+        let changed = self.font_face != face
+            || self.font_path != font_path
+            || self.font_family != font_family;
+        self.font_face = face;
+        self.font_path = font_path;
+        self.font_family = font_family;
+        if changed && self.inner.is_some() {
+            self.relayout();
+        }
+    }
+
     fn render_viewport_scale(&self) -> f32 {
         if self.render_dpi == 0 || self.render_dpi == 96 {
             1.0
@@ -597,6 +618,14 @@ impl Doc {
         }
     }
 
+    /// Real EPUB spine index behind a position read from an XPointer. Equal
+    /// to the slot unless a spine item was split into parts (CFI use).
+    fn real_spine_index(&self, slot: u32) -> u32 {
+        self.inner
+            .as_ref()
+            .map_or(slot, |inner| inner.real_spine_index(slot))
+    }
+
     /// Marks the built document stale instead of rebuilding it. Successive
     /// setting changes coalesce into a single rebuild in [`Self::sync_layout`].
     fn relayout(&mut self) {
@@ -833,25 +862,6 @@ impl CreImage {
     }
 }
 
-/// Points the document at the face a name resolves to (or just at the name, so
-/// a later family match can pick it up), and relayouts when that changed.
-fn assign_font_face(doc: &mut Doc, face: String) {
-    let selected = find_font_face(&face, false, false);
-    let font_path = selected.as_ref().map(|font| font.path.clone());
-    let font_family = selected
-        .as_ref()
-        .map(|font| font.family.clone())
-        .or_else(|| (!face.trim().is_empty()).then(|| face.clone()));
-    let changed =
-        doc.font_face != face || doc.font_path != font_path || doc.font_family != font_family;
-    doc.font_face = face;
-    doc.font_path = font_path;
-    doc.font_family = font_family;
-    if changed && doc.inner.is_some() {
-        doc.relayout();
-    }
-}
-
 /// Returns argument 1 only when it is a `credocument` userdata.
 ///
 /// Document methods can be borrowed by Lua and called with any value as the
@@ -917,12 +927,7 @@ unsafe fn doc_mut_synced<'a>(l: *mut lua_State) -> Option<&'a mut Doc> {
 /// when a spine item was split into parts).
 pub(crate) fn spine_index_for_position(l: *mut lua_State, slot: u32) -> u32 {
     // SAFETY: `l` is the active Lua state, and this only reads the userdata.
-    unsafe {
-        doc_ref(l)
-            .and_then(|doc| doc.inner.as_ref())
-            .map(|inner| inner.real_spine_index(slot))
-            .unwrap_or(slot)
-    }
+    unsafe { doc_ref(l).map_or(slot, |doc| doc.real_spine_index(slot)) }
 }
 
 pub(crate) unsafe fn push_str(l: *mut lua_State, value: &str) {
