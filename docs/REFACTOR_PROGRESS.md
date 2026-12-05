@@ -19,18 +19,16 @@ derived from the code, the allowlist and the test suite, not from plan wording.
 
 ## Current phase
 
-**Phase 2 — `Document` cycle and the cre-lib facade.** The
-`Document/ChunkLayoutPass/ChunkLayoutWork` tangle, the `layout <-> render`
-leg and the `layout -> document` leg are already resolved (allowlist
-56 -> 50). What remains is one `document <-> layout` module cycle:
-`document.rs` calls `layout::Document::ensure_layout`, while `layout.rs`
-uses the `Document` methods `prefers_lazy_open`, `view_geometry`,
-`layout_params`, `rebuild_font_context` and `layout_context`. Free-function
-extraction of the geometry helpers was attempted and reverted (`3e268bb`,
-`bc7149e`, `04026ca`) because it created a deslop tangle; the final seam
-must move an orchestration boundary, not just move methods. Splitting
-`lib.rs` into a `document/` module tree is still pending: it is 5 051
-lines against a target of < 1 000.
+**Phase 2 — `Document` cycle and the cre-lib facade.** All three sides
+of the `document <-> layout <-> render` cycle are now gone: `cedce62`
+moved the pass, worker, pagination and all `Document` layout
+orchestration into `document.rs`, leaving `layout.rs` with only the
+resolved geometry and settings snapshot. The
+`Document/ChunkLayoutPass/ChunkLayoutWork` tangle was resolved earlier
+(`176f239`). The remaining Phase 2 work is the facade split:
+`lib.rs` is still 5 051 lines (target < 1 000) and `document.rs` grew
+to 2 190 lines, so both need a `document/` / facade module tree;
+`cre-lib/src/` still has 18 entries (target < 15).
 
 ## Baseline at this run
 
@@ -46,24 +44,28 @@ lines against a target of < 1 000.
 
 ## This run
 
-- Refreshed this progress record from the actual code, allowlist and
-  `deslop-please` output before making any code change.
+- `242cba3`: refreshed the progress record from the actual code,
+  allowlist and deslop output.
+- `cedce62`: moved the layout pass, worker, pagination and all layout
+  orchestration from `layout.rs` into `document.rs`. The last
+  `module-cycle` diagnostic is gone (raw 50 diagnostics, now 50
+  allowlist entries: the cycle entry was removed and a new
+  `document.rs` long-file entry was added for the moved code).
+- Final gates: fmt, clippy `-D warnings`, workspace tests (with 3.epub
+  golden page counts and 3.epub/juliet.epub consumer consistency),
+  deslop allow mode all green; working tree clean.
 
 ## Next step
 
-Break the remaining `document <-> layout` cycle by making `document` the
-single orchestration layer: move the `Document` impl blocks still in
-`layout.rs` (lazy open, relayout, background layout, `ensure_layout`) into
-`document.rs`, leaving `layout.rs` with only free layout functions and
-`ChunkLayoutPass`. Verify that deslop reports no cycle or new tangle;
-lower the ratchet entry if the cycle disappears. Then split `lib.rs` by
-the existing seams and lower the remaining ratchet entries as they are
-fixed. Real-book pagination checks after each commit.
+Split the facade: group `lib.rs` and the now 2 190-line `document.rs`
+into `document/open`, `document/query`, `document/settings`,
+`document/render`, `document/nav` plus a thin `lib.rs` re-export
+facade, aiming at < 1 000 lines for `lib.rs` and < 15 entries in
+`cre-lib/src/`. Update the long-file allowlist entries only when a
+split actually removes them. Real-book pagination checks after each
+commit.
 
 ## Blockers
 
-None that change behaviour. Free-function extraction of `view_geometry`
-and `layout_params` creates a deslop tangle with `Document`, so it was
-reverted: the final cycle needs an orchestration move, not a mechanical
-method-to-function move. Undecided design questions above do not block
-this step.
+None that change behaviour. Undecided design questions in plan section
+9 do not block the facade split.
