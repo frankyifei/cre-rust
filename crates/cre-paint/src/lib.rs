@@ -361,8 +361,13 @@ impl PaintCache {
         }
     }
 
-    fn put_scratch(&mut self, pixmap: Pixmap) {
+    /// Convert the rendered page to gray and park its pixmap for the next
+    /// render. Keeping both steps here means callers never touch the scratch
+    /// buffer, and the pixels still go through the same compositing path.
+    fn finish_gray_scratch(&mut self, pixmap: Pixmap, width: u32, height: u32) -> Vec<u8> {
+        let data = rgba_to_gray(pixmap.data(), (width * height) as usize);
         self.scratch = Some(pixmap);
+        data
     }
 
     pub fn cached_bytes(&self) -> usize {
@@ -632,9 +637,7 @@ pub fn render_page_cached(
     let raster_ms = raster_started.elapsed().as_secs_f64() * 1000.0;
 
     let convert_started = std::time::Instant::now();
-    let data = rgba_to_gray(pixmap.data(), (width * height) as usize);
-    // Park the page bitmap for the next render instead of freeing it.
-    cache.put_scratch(pixmap);
+    let data = cache.finish_gray_scratch(pixmap, width, height);
     if profile {
         eprintln!(
             "  paint parts: setup={:.2}ms raster={raster_ms:.2}ms convert={:.2}ms glyphs={} bytes={}",
