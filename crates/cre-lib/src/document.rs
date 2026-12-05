@@ -948,29 +948,6 @@ impl Document {
         }
     }
 
-    /// The viewport geometry layout and rendering read from the document.
-    pub(crate) fn view_geometry(&self) -> ViewGeometry {
-        ViewGeometry {
-            width: self.width,
-            height: self.height,
-            layout_height: self.layout_height,
-            page_margin: self.page_margin,
-            margins: self.margins,
-            viewport_scale: self.viewport_scale,
-        }
-    }
-
-    /// The view and typography values a chunk layout pass reads.
-    pub(crate) fn layout_params(&self) -> LayoutParams {
-        LayoutParams::new(
-            self.view_geometry(),
-            self.font_css_size,
-            self.font_family.clone(),
-            self.stylesheet.clone(),
-            self.embedded_styles_enabled,
-        )
-    }
-
     /// The margins a chunk is laid out with.
     /// Sets the four page margins (device pixels) for the next layout.
     ///
@@ -992,14 +969,14 @@ impl Document {
     /// keep their own copy until they are laid out again.
     pub fn set_fonts(&mut self, font_datas: &[FontBlob]) {
         self.font_blobs = font_datas.to_vec();
-        self.rebuild_font_context();
+        crate::layout::rebuild_font_context(self);
     }
 
     /// Snapshot of the inputs a layout pass needs. The pass owns everything
     /// here, so it can run on a worker while the reader keeps using this
     /// document.
     pub(crate) fn layout_context(&self, count: usize) -> crate::layout::ChunkLayoutContext {
-        let params = self.layout_params();
+        let params = crate::layout::layout_params(self);
         let fixed_layout = |index: usize| self.fixed_layouts.get(index).and_then(|fixed| *fixed);
         crate::layout::ChunkLayoutContext::new(
             Arc::clone(&self.sources),
@@ -1021,18 +998,5 @@ impl Document {
                 .collect(),
             self.memory,
         )
-    }
-
-    /// Rebuilds the layout font context from the blobs it already holds, for
-    /// when the selected family changed but the files did not (a collection
-    /// holds several families in one file).
-    pub(crate) fn rebuild_font_context(&mut self) {
-        self.font_context = Arc::new(build_font_ctx_with_fallbacks(
-            &self.font_blobs,
-            self.font_family.as_deref(),
-        ));
-        *self.active.borrow_mut() = None;
-        // The cached glyph masks came from the previous faces.
-        self.paint_cache.borrow_mut().clear();
     }
 }

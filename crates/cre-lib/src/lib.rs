@@ -367,7 +367,6 @@ pub(crate) struct LineBox {
 pub(crate) use chunk::scan_spine_sections;
 /// Where a page starts; defined by the pagination module, which owns the rules.
 pub(crate) use chunk::{ChunkLayout, ChunkSource, LineEntry, LocalPage};
-pub(crate) use layout::{LayoutParams, ViewGeometry};
 pub(crate) use pagination::{PageWindow, page_containing};
 
 struct TocAnchorId {
@@ -949,7 +948,7 @@ impl Document {
         // fonts of a document, so this relies on the context being rebuilt.
         // Drop the rebuild once the font registry can be told to forget a
         // document's faces.
-        self.rebuild_font_context();
+        crate::layout::rebuild_font_context(self);
     }
 
     pub fn embedded_fonts_enabled(&self) -> bool {
@@ -1170,7 +1169,8 @@ impl Document {
             // this page, so long-press opens an image instead of selecting.
             let scale = self.viewport_scale.max(0.1);
             let (position_x, position_y) = if let Some(fixed) = fixed_layout {
-                let (fit, offset_x, offset_y) = self.view_geometry().fixed_page_transform(fixed);
+                let (fit, offset_x, offset_y) =
+                    crate::layout::view_geometry(self).fixed_page_transform(fixed);
                 (
                     (position.x / scale - offset_x) / fit,
                     (position.y / scale - offset_y) / fit,

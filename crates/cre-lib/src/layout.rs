@@ -26,13 +26,42 @@ use crate::xpointer;
 use crate::{
     ActiveChunk, BackgroundLayout, ChunkLayout, ChunkSource, ContentBox, Document, DocumentOptions,
     FixedLayout, FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, MemoryPolicy, PageMargins,
-    PageWindow, StageTimer, collect_anchor_maps, collect_content_boxes, collect_image_nodes,
-    collect_line_flows, collect_lines, collect_math_boxes, contains_ignore_ascii_case,
-    create_document, css_page_geometry, document_css_for_svg, extend_lines_for_math,
-    first_non_blank_line_flow, line_has_text, page_for_node, page_for_spine_node, paginate,
-    parse_text_position, prepare_inline_svgs, rendered_text_nodes, resident_bytes, trim_memory,
+    PageWindow, StageTimer, build_font_ctx_with_fallbacks, collect_anchor_maps,
+    collect_content_boxes, collect_image_nodes, collect_line_flows, collect_lines,
+    collect_math_boxes, contains_ignore_ascii_case, create_document, css_page_geometry,
+    document_css_for_svg, extend_lines_for_math, first_non_blank_line_flow, line_has_text,
+    page_for_node, page_for_spine_node, paginate, parse_text_position, prepare_inline_svgs,
+    rendered_text_nodes, resident_bytes, trim_memory,
 };
 
+pub(crate) fn view_geometry(document: &Document) -> ViewGeometry {
+    ViewGeometry {
+        width: document.width,
+        height: document.height,
+        layout_height: document.layout_height,
+        page_margin: document.page_margin,
+        margins: document.margins,
+        viewport_scale: document.viewport_scale,
+    }
+}
+pub(crate) fn layout_params(document: &Document) -> LayoutParams {
+    LayoutParams::new(
+        view_geometry(document),
+        document.font_css_size,
+        document.font_family.clone(),
+        document.stylesheet.clone(),
+        document.embedded_styles_enabled,
+    )
+}
+pub(crate) fn rebuild_font_context(document: &mut Document) {
+    document.font_context = Arc::new(build_font_ctx_with_fallbacks(
+        &document.font_blobs,
+        document.font_family.as_deref(),
+    ));
+    *document.active.borrow_mut() = None;
+    // The cached glyph masks came from the previous faces.
+    document.paint_cache.borrow_mut().clear();
+}
 /// Trims freed heap pages back to the OS, but only once the resident set has
 /// grown by `TRIM_GROWTH_BYTES` since the last trim.
 ///
@@ -532,7 +561,7 @@ impl Document {
         );
         if self.font_family != options.font_family {
             self.font_family = options.font_family.clone();
-            self.rebuild_font_context();
+            rebuild_font_context(self);
         }
         self.stylesheet = options.stylesheet.clone();
         self.embedded_styles_enabled = options.embedded_styles_enabled;
@@ -565,7 +594,7 @@ impl Document {
             .fixed_layouts
             .get(chunk_index)
             .and_then(|fixed| *fixed)
-            .map(|fixed| self.view_geometry().fixed_size(fixed).1);
+            .map(|fixed| view_geometry(self).fixed_size(fixed).1);
         layout_chunk_html(
             &html,
             chunk_index,
@@ -573,9 +602,7 @@ impl Document {
             self.net.clone(),
             self.font_context.clone(),
             &self.font_blobs,
-            &self
-                .layout_params()
-                .options_for_index(chunk_index, &self.fixed_layouts),
+            &layout_params(self).options_for_index(chunk_index, &self.fixed_layouts),
             self.margins,
             fixed_height,
             &self.resources,
