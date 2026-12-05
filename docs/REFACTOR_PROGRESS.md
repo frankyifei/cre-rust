@@ -1,6 +1,6 @@
 # Refactor progress
 
-Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 6 start).
+Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 6 completed).
 
 Authoritative plan: REFACTOR_PLAN.md. Status below is derived from the code,
 the allowlist and the test suite, not from plan wording.
@@ -29,17 +29,27 @@ the allowlist and the test suite, not from plan wording.
 
 ## Current phase
 
-Phase 6 (cre-paint split), not started this run. Goal: split the 3,830-line
-lib.rs into raster/glyph/image modules behind a facade, move PaintCache scratch
-behind methods, keep pixel tests unchanged and remove the long-file allowlist
-entry. Phase 4 shallow-module and cre-epub long-file issues remain for Phase 8.
+Phase 6 (cre-paint) completed. The 3,830-line lib.rs is now a 1,907-line facade
+plus raster.rs, glyphs.rs, images.rs and masks.rs; PaintCache keeps its scratch
+pixmap behind methods; the module graph stays acyclic (no new deslop cycle).
+The public API is unchanged through facade re-exports.
+
+## This run
+
+- 2323403 - docs: record phase 6 start and baseline gates.
+- 4b6aedd - refactor(paint): split facade into glyph, image and mask modules;
+  long-file diagnostic removed, allowlist 3 -> 2.
+
+End-of-run gates at HEAD 4b6aedd, all green: fmt --check, clippy
+--workspace --all-targets -D warnings, test --workspace, deslop-please
+--allow (2 remaining entries). The 34 cre-paint pixel tests and the
+configured real-EPUB consistency/golden tests pass; the working tree is clean.
 
 ## Next step
 
-Create a paint/image module with a purely mechanical move of a self-contained
-block (image decoding/fitting first), leaving the public API intact. Verify with
-the full gates, then remove the paint allowlist entry once lib.rs is under
-2,000 lines.
+Phase 4 leftovers and then Phase 8: deepen cre-pdb so the shallow-module
+diagnostic clears, split the 4,227-line cre-epub/src/lib.rs below 2,000 lines,
+then regenerate the allowlist and check the Section 8 target table.
 
 ## Blockers
 
