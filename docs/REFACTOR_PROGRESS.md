@@ -1,6 +1,6 @@
 # Refactor progress
 
-Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 2 completed).
+Last updated: 2026-12-06 (automated cre-rust-refactor-p8-monitor run, Phase 5 start).
 
 Authoritative plan: REFACTOR_PLAN.md. Status below is derived from the code,
 the allowlist and the test suite, not from plan wording.
@@ -19,85 +19,51 @@ the allowlist and the test suite, not from plan wording.
   toc and document_page_map return owned snapshots (2524152); document queries,
   open, lifecycle and layout passes live in document/ (1bc2a5c, 05d416a);
   sibling modules are grouped under document/, paint/, pagination/, reading/
-  and support/ (03e9643, db90f8a). This run resolved the P1 view geometry once
-  through LayoutParams::geometry, with render/text/query/layout_pass consuming
-  a single value (9b1dec5), and grouped cre-lib/tests into eight entries
-  behind one explicit target (3b98b8d). lib.rs is 891 lines, cre-lib/src has
-  14 entries, cre-lib/tests has 8; golden page counts and the configured EPUB
-  consistency check are unchanged. All Phase 2 acceptance criteria hold.
-- Phase 4 (mostly complete). Both cre-book cycles were closed ahead of
-  Phase 2 (5edb770, 821bf81). Container leaks fixed: Pdb::name, EPUB
-  manifest/resource-provider/cache entries and PaintCache::scratch behind
-  methods (6423996, c5e53f0, 8561a52, 428804b). Remaining: cre-pdb
-  shallow-module (33/65 functions exposed) and the cre-epub long file.
-- Phase 3 (in progress). The module-level FFI surface moved into an ffi/
-  module tree (6e24b2f); registries, function tables and luaopen_cre live in
-  ffi.rs, document adapters split by concern into doc_methods.rs,
-  text_methods.rs and settings_methods.rs. All 239 function bodies and the
-  release nm symbol list are identical to the pre-split HEAD. This removed
-  27 cre_lua::Doc field leaks; four remain (inner, font_face, font_family,
-  font_path). Allowlist tightened from 41 to 12 (b268cc4).
-- Phase 3 FFI safety (2026-12-06): b3feefd adds one catch_unwind shim at the
-  registration macro (R1), metatable-identity validation in the shared
-  doc_userdata accessor used by all five Doc accessors (R2), and releases
-  every Doc borrow before running OnLoad* Lua callbacks (R3). The original
-  error text is preserved on Doc::open_error after the borrow ends. Release
-  nm still exports only luaopen_cre; no handler body or normal return value
-  changed.
+  and support/ (03e9643, db90f8a); ViewGeometry is resolved once per reading
+  pass (9b1dec5); the 19 integration tests are grouped under eight entries
+  (3b98b8d). lib.rs is 891 lines and cre-lib/src has 14 entries.
+- Phase 3 (mostly complete). The FFI surface moved into ffi/ with one
+  catch_unwind shim, metatable validation and callback borrow release
+  (6e24b2f, b3feefd); registries and adapters split by concern (6e24b2f);
+  Doc field-writing helpers moved onto Doc (54dc5be). 34 -> 4 field leaks;
+  allowlist 41 -> 12 (b268cc4). Remaining: four cre-lua field leaks
+  (inner, font_face, font_family, font_path) and long file at 1,209 lines
+  (the 1,000-line goal is not met).
+- Phase 4 (mostly complete). Both cre-book cycles were closed (5edb770,
+  821bf81); Pdb::name, EPUB manifest/resource-provider/cache entries and
+  PaintCache::scratch are behind methods (6423996, c5e53f0, 8561a52,
+  428804b). Remaining: cre-pdb shallow-module (33/65) and the cre-epub
+  4,227-line file.
+- Phase 7 (completed early with Phase 2). cre-lib/tests has eight entries
+  after grouping (3b98b8d).
 
 ## Current phase
 
-Phase 2 is finished. The first unfinished phase is now Phase 5: make
-`render_node` the only dispatcher in `cre-mathml/src/lib.rs`, so no sibling
-`render_*` handler calls another and the 15-handler tangle dissolves. This
-needs a genuine star-shaped rewrite (a `MathRenderer` context whose handlers
-return fragments), not a rename. Phase 3's remaining cre-lua field leaks,
-Phase 4's cre-pdb shallow module and the cre-epub/cre-mathml/cre-paint long
-files remain open as well.
+Phase 5: dissolve the 15-handler MathML tangle. deslop-please still reports
+the full clique; the target is a star with `render_node` as the only dispatcher.
+File is still 2,919 lines; the < 2,000-line goal remains open as well.
 
 ## Baseline at the start of this run
 
-- Working tree clean at start; HEAD d597e50.
-- .deslop-please.allow: 6 diagnostics (1 tangle, 1 shallow-module, 1
-  wide-directory, 3 long-file); deslop-please --allow was green.
-- cre-lib/src/lib.rs: 891 lines; cre-lib/src/: 14 entries;
-  cre-lib/tests/: 19 entries.
-- Real books available: ~/ebooks/3.epub (golden 234/519 pages) and
-  ~/ebooks/jk.epub (consistency check).
+- Working tree clean, HEAD fd88a69.
+- .deslop-please.allow: 5 diagnostics (1 MathML tangle, cre-pdb shallow-module,
+  three long files: cre-epub 4,227; cre-mathml 2,919; cre-paint 3,830).
+- deslop-please --allow is green; all previous phase gates were green at HEAD.
 
 ## This run
 
-Three focused commits advanced and completed Phase 2:
-
-- c21e109 - reset the progress record from the code, allowlist and tests.
-- 9b1dec5 - ViewGeometry construction moved into layout.rs; LayoutParams::geometry
-  hands out the resolved snapshot; render, text, query and the synchronous
-  layout pass use one value instead of rebuilding it from Document.
-- 3b98b8d - the 19 integration-test files moved under api/, fonts/, formats/,
-  layout/, render/ and fixtures_data/, compiled from one all.rs target;
-  fixture paths stay anchored at CARGO_MANIFEST_DIR. The wide-directory
-  allowlist entry was removed (6 -> 5 diagnostics).
-
-Final gates at HEAD 3b98b8d, all green:
-- cargo fmt --check
-- cargo clippy --workspace --all-targets -- -D warnings
-- cargo test --workspace, with CRE_GOLDEN_EPUB=~/ebooks/3.epub and
-  CRE_CONSISTENCY_EPUB=~/ebooks/jk.epub: 54 cre-lib unit tests and 106 cre-lib
-  integration tests pass; golden page counts stay at 234 (font 14) / 519
-  (font 22) pages; jk.epub consumers agree on every page.
-- deslop-please --allow .deslop-please.allow: ok.
+Review and progress update; first MathML implementation step follows in the
+same run. Verification commands and results will be appended here.
 
 ## Next step
 
-Start Phase 5: introduce a renderer context with a single `render_node`
-dispatch, convert sibling handlers one at a time to return fragments instead
-of calling each other, and keep the MathML fixture tests unchanged. After
-the tangle is gone, tighten the allowlist and split the 2,919-line file below
-2,000 lines.
+Convert MathML handlers to return fragments through a renderer context so
+only `render_node` dispatches and no `render_*` handler calls a sibling.
+Then tighten the allowlist by the tangle entry and split the long file.
 
 ## Blockers
 
-None that change behaviour. Undecided design questions in plan section 9 do
-not block the facade work. The MathML tangle needs a genuine star-shaped rewrite
-before its allowlist entry can be removed; cre-pdb needs a deeper API before
-its shallow-module entry can go.
+No code blockers. Undecided questions in plan section 9 do not block Phase 5.
+Phase 5 needs a real rewrite rather than a rename: `render_children` is called
+from six handlers and `render_node` from eight, so the recursive descent must be
+funnelled through the dispatcher to break the clique.
