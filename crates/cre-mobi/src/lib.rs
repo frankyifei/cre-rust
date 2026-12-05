@@ -17,11 +17,11 @@ use cre_book::html::{escape_html, extract_body, heading_of, strip_tags};
 use std::collections::HashMap;
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use cre_pdb::html::{self, AnchorTarget, Tag};
 use cre_pdb::{
-    BookResources, Encoding, MobiHeader, NULL_INDEX, Pdb, ResourceRange, extract_text,
-    image_extension, read_index,
+    BookResources, Encoding, MobiHeader, NULL_INDEX, Pdb, ResourceRange, image_extension,
+    read_index,
 };
 
 /// One table of contents entry. `href` is a fragment in the generated document.
@@ -86,9 +86,8 @@ impl MobiBook {
             let (book_type, creator) = pdb.identity();
             bail!("not a MOBI file (type {book_type} creator {creator})");
         }
-        let record0 = pdb.record(0).context("MOBI record 0 is missing")?;
-        let header = MobiHeader::parse(record0)?;
-        if header.magic != *b"MOBI" && &header.magic != b"\0\0\0\0" {
+        let header = pdb.mobi_header()?;
+        if !header.has_known_signature() {
             bail!("MOBI header has an unknown signature");
         }
         if header.encryption != 0 {
@@ -97,7 +96,7 @@ impl MobiBook {
         if header.is_kf8() {
             bail!("this file is KF8/AZW3; use the KF8 reader");
         }
-        let raw = extract_text(&pdb, &header, 1, header.text_record_count)?;
+        let raw = pdb.extract_text(&header, 1, header.text_record_count)?;
         let raw = clean_text(raw, header.encoding);
 
         // 1. Resolve every filepos target to an id and inject the anchors.

@@ -20,8 +20,8 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use cre_pdb::html::{self, AnchorTarget, Tag};
 use cre_pdb::{
-    BookResources, Index, MobiHeader, NULL_INDEX, Pdb, ResourceRange, extract_text,
-    image_extension, is_font_record, is_known_non_image_record, read_index,
+    BookResources, Index, MobiHeader, NULL_INDEX, Pdb, ResourceRange, image_extension,
+    is_font_record, is_known_non_image_record, read_index,
 };
 
 /// One table of contents entry; `href` is a fragment in the generated document.
@@ -95,8 +95,7 @@ impl Kf8Book {
             let (book_type, creator) = pdb.identity();
             bail!("not a MOBI/KF8 file (type {book_type} creator {creator})");
         }
-        let record0 = pdb.record(0).context("KF8 record 0 is missing")?;
-        let header = MobiHeader::parse(record0)?;
+        let header = pdb.mobi_header()?;
         if header.encryption != 0 {
             bail!("DRM-protected KF8 files are not supported");
         }
@@ -104,12 +103,12 @@ impl Kf8Book {
             bail!("this file is MOBI 6, not KF8/AZW3");
         }
 
-        let raw = extract_text(&pdb, &header, 1, header.text_record_count)?;
+        let raw = pdb.extract_text(&header, 1, header.text_record_count)?;
         let flows = split_flows(&pdb, &header, &raw)?;
         let text = flows.first().cloned().unwrap_or_default();
 
-        let skeleton_index = read_index(&pdb, header.skel_index as usize, header.encoding)?;
-        let fragment_index = read_index(&pdb, header.frag_index as usize, header.encoding)?;
+        let skeleton_index = pdb.index(header.skel_index as usize, header.encoding)?;
+        let fragment_index = pdb.index(header.frag_index as usize, header.encoding)?;
         let skeletons = skeletons(&skeleton_index);
         let fragments = fragments(&fragment_index);
         if skeletons.is_empty() {
