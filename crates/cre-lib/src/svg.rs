@@ -1,0 +1,733 @@
+//! SVG rasterisation, inline-SVG compatibility and image caches.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use percent_encoding::percent_decode_str;
+
+use cre_book::ResourceSource;
+
+use crate::{FontBlob, normalize_path, style::contains_ignore_ascii_case};
+
+/// Rasterizes an SVG document into premultiplied RGBA bytes on a white background.
+///
+/// When `target_width`/`target_height` are provided the intrinsic size is scaled
+/// proportionally to fit inside that box. Returns `None` when the data is not a
+/// valid scalable SVG document.
+pub fn render_svg_image(
+    data: &[u8],
+    target_width: Option<u32>,
+    target_height: Option<u32>,
+) -> Option<(Vec<u8>, u32, u32)> {
+    render_svg_scaled(
+        data,
+        target_width,
+        target_height,
+        true,
+        &default_svg_fonts(),
+    )
+}
+/// Rasterizes an SVG so it fits within `max_width` x `max_height` without ever
+/// enlarging it. Used for page resources: a small icon must stay small, while a
+/// cover taller than the page is scaled down to fit.
+pub fn render_svg_image_fit(
+    data: &[u8],
+    max_width: u32,
+    max_height: u32,
+) -> Option<(Vec<u8>, u32, u32)> {
+    render_svg_scaled(
+        data,
+        Some(max_width),
+        Some(max_height),
+        false,
+        &default_svg_fonts(),
+    )
+}
+/// Font database used to rasterise SVG text.
+///
+/// `usvg` turns `<text>` into paths while parsing and reads the fonts from
+/// `usvg::Options::fontdb`. A Kindle has no system fonts, so the reader's fonts
+/// are registered here and every generic family is pointed at them: usvg falls
+/// back to `serif` for a family it cannot find, and that fallback must not be
+/// empty or a cover whose `<text font-family="Arial">` loses its title.
+///
+/// TODO(upstream): Blitz keeps its SVG font database private
+/// (`blitz-dom/src/util.rs`, `load_system_fonts()` only), so the reader fonts
+/// cannot be handed to it; if it grows an API for that, our inline-SVG
+/// rasterisation below can go.
+pub(crate) fn svg_font_database(fonts: &[FontBlob]) -> Arc<resvg::usvg::fontdb::Database> {
+    let mut database = resvg::usvg::fontdb::Database::new();
+    for font in fonts {
+        database.load_font_source(resvg::usvg::fontdb::Source::Binary(font.clone()));
+    }
+    if database.is_empty() {
+        // No reader font configured (tests, tools): use the host's fonts.
+        database.load_system_fonts();
+        return Arc::new(database);
+    }
+    let main = database
+        .faces()
+        .find_map(|face| face.families.first().map(|(name, _)| name.clone()));
+    if let Some(family) = main {
+        database.set_serif_family(&family);
+        database.set_sans_serif_family(&family);
+        database.set_monospace_family(&family);
+        database.set_cursive_family(&family);
+        database.set_fantasy_family(&family);
+    }
+    Arc::new(database)
+}
+/// The process-wide database used by the public SVG API, which has no reader
+/// fonts to work with.
+pub(crate) fn default_svg_fonts() -> Arc<resvg::usvg::fontdb::Database> {
+    static FONTS: std::sync::OnceLock<Arc<resvg::usvg::fontdb::Database>> =
+        std::sync::OnceLock::new();
+    FONTS.get_or_init(|| svg_font_database(&[])).clone()
+}
+pub(crate) fn render_svg_scaled(
+    data: &[u8],
+    target_width: Option<u32>,
+    target_height: Option<u32>,
+    allow_upscale: bool,
+    fonts: &Arc<resvg::usvg::fontdb::Database>,
+) -> Option<(Vec<u8>, u32, u32)> {
+    let options = resvg::usvg::Options {
+        font_family: fonts
+            .family_name(&resvg::usvg::fontdb::Family::Serif)
+            .to_string(),
+        fontdb: Arc::clone(fonts),
+        ..Default::default()
+    };
+
+    let tree = resvg::usvg::Tree::from_data(data, &options).ok()?;
+    let size = tree.size();
+    let (src_width, src_height) = (size.width(), size.height());
+    if !(src_width > 0.0 && src_height > 0.0) {
+        return None;
+    }
+
+    let mut scale = match (target_width, target_height) {
+        (Some(width), Some(height)) => (width as f32 / src_width).min(height as f32 / src_height),
+        (Some(width), None) => width as f32 / src_width,
+        (None, Some(height)) => height as f32 / src_height,
+        (None, None) => 1.0,
+    };
+    if !allow_upscale {
+        scale = scale.min(1.0);
+    }
+    let out_width = ((src_width * scale).round() as u32).max(1);
+    let out_height = ((src_height * scale).round() as u32).max(1);
+
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(out_width, out_height)?;
+    pixmap.fill(resvg::tiny_skia::Color::WHITE);
+    let transform = resvg::tiny_skia::Transform::from_scale(
+        out_width as f32 / src_width,
+        out_height as f32 / src_height,
+    );
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+
+    Some((pixmap.take(), out_width, out_height))
+}
+pub(crate) const SVG_PRESENTATION_PROPERTIES: &[&str] = &[
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-opacity",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stop-color",
+    "stop-opacity",
+    "flood-color",
+    "flood-opacity",
+    "lighting-color",
+    "paint-order",
+    "marker",
+    "clip-rule",
+    "shape-rendering",
+    "text-rendering",
+    "image-rendering",
+    "color-rendering",
+    "dominant-baseline",
+    "text-anchor",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "letter-spacing",
+    "word-spacing",
+    "visibility",
+    "opacity",
+    "color",
+];
+/// Prepares the inline `<svg>` elements of one chunk for Blitz.
+///
+/// Blitz hands an inline `<svg>` to `usvg` as a standalone image
+/// (`BaseDocument::svg_source` -> `SpecialElementData::Image`), so the drawing
+/// never sees the HTML document's stylesheets: `.fil0 { fill: green }` in the
+/// page `<head>` is ignored and the element keeps the SVG defaults. Rules that
+/// describe painting are copied into each element, where `usvg` reads them.
+///
+/// `anyrender_svg`, which blitz-paint uses to paint the element, has no
+/// `<pattern>` support: `usvg::Paint::Pattern` becomes `None` and its error
+/// handler paints a translucent red box over the shape. Those drawings are
+/// rasterized with resvg instead (which does support patterns) and put back as
+/// one `<image>` inside the same `<svg>`, so the element keeps its size.
+///
+/// TODO(upstream): drop both halves once Blitz passes the document's cascaded
+/// `fill`/`stroke` into the inline SVG and `anyrender_svg` renders patterns.
+pub(crate) fn prepare_inline_svgs(
+    html: &str,
+    css: &str,
+    width_hint: u32,
+    fonts: &[FontBlob],
+) -> String {
+    let styled = apply_document_css_to_inline_svgs(html, &svg_presentation_rules(css));
+    rasterize_unsupported_inline_svgs(&styled, width_hint, fonts)
+}
+/// Copies the SVG presentation rules of a document into every inline `<svg>`.
+pub(crate) fn apply_document_css_to_inline_svgs(html: &str, rules: &str) -> String {
+    if rules.is_empty() {
+        return html.to_string();
+    }
+    let ranges = inline_svg_ranges(html);
+    if ranges.is_empty() {
+        return html.to_string();
+    }
+    let style = format!("<style type=\"text/css\">{rules}</style>");
+    let mut out = String::with_capacity(html.len() + ranges.len() * style.len());
+    let mut cursor = 0usize;
+    for (start, _end) in ranges {
+        let Some(open_end) = html[start..].find('>').map(|end| start + end + 1) else {
+            continue;
+        };
+        out.push_str(&html[cursor..open_end]);
+        out.push_str(&style);
+        cursor = open_end;
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+/// Keeps only the rules whose declarations paint SVG content, with the
+/// `[data-spine-id]` scoping prefix stripped (usvg does not understand
+/// attribute selectors, and inside the SVG the rules are already local).
+pub(crate) fn svg_presentation_rules(css: &str) -> String {
+    if !contains_ignore_ascii_case(css, "fill") && !contains_ignore_ascii_case(css, "stroke") {
+        return String::new();
+    }
+    static RULE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static SCOPE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let rule = RULE.get_or_init(|| {
+        regex::Regex::new(r"(?is)([^{}]+)\{([^{}]*)\}").expect("CSS rule regex is valid")
+    });
+    let scope = SCOPE.get_or_init(|| {
+        regex::Regex::new(r#"(?i)\[data-spine-id\s*=\s*"[^"]*"\]\s*"#)
+            .expect("CSS scope regex is valid")
+    });
+    let mut out = String::new();
+    for captures in rule.captures_iter(css) {
+        let selectors = captures[1].trim_start();
+        if selectors.starts_with('@') {
+            continue;
+        }
+        let declarations = &captures[2];
+        if !svg_declarations_paint(declarations) {
+            continue;
+        }
+        let selectors = scope.replace_all(&captures[1], "");
+        out.push_str(selectors.trim());
+        out.push('{');
+        out.push_str(declarations);
+        out.push('}');
+    }
+    out
+}
+pub(crate) fn svg_declarations_paint(declarations: &str) -> bool {
+    declarations.split(';').any(|declaration| {
+        let name = declaration
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        SVG_PRESENTATION_PROPERTIES.contains(&name.as_str())
+    })
+}
+/// Byte ranges of the outermost `<svg>...</svg>` elements.
+pub(crate) fn inline_svg_ranges(html: &str) -> Vec<(usize, usize)> {
+    let lower = html.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut ranges = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(pos) = lower[cursor..].find("<svg") {
+        let start = cursor + pos;
+        // `<svgfoo>` is not an svg element.
+        if !svg_tag_boundary(bytes.get(start + 4).copied()) {
+            cursor = start + 4;
+            continue;
+        }
+        let Some(open_end) = html[start..].find('>').map(|end| start + end + 1) else {
+            break;
+        };
+        let mut depth = 1usize;
+        let mut scan = open_end;
+        let mut end = html.len();
+        while depth > 0 {
+            let next_open = lower[scan..].find("<svg").map(|pos| scan + pos);
+            let next_close = lower[scan..].find("</svg").map(|pos| scan + pos);
+            match (next_open, next_close) {
+                (Some(open), Some(close)) if open < close => {
+                    if svg_tag_boundary(bytes.get(open + 4).copied()) {
+                        depth += 1;
+                    }
+                    scan = open + 4;
+                }
+                (_, Some(close)) => {
+                    depth -= 1;
+                    let close_end = lower[close..]
+                        .find('>')
+                        .map(|end| close + end + 1)
+                        .unwrap_or(html.len());
+                    scan = close_end;
+                    if depth == 0 {
+                        end = close_end;
+                    }
+                }
+                _ => return ranges,
+            }
+        }
+        ranges.push((start, end));
+        cursor = end;
+    }
+    ranges
+}
+pub(crate) fn svg_tag_boundary(byte: Option<u8>) -> bool {
+    matches!(byte, Some(b'>') | Some(b'/')) || byte.is_some_and(|b| b.is_ascii_whitespace())
+}
+/// Rasterizes the inline SVG blocks that Blitz cannot draw correctly and swaps
+/// the drawing for the resulting picture:
+///
+/// * a `<pattern>` fill, because our tiny-skia backend has no pattern shader
+///   yet (anyrender parses it, we do not paint `Paint::Pattern`);
+/// * `<text>`, because usvg inside Blitz reads the system font database, which
+///   is empty on a device — the words would be dropped. Blocking drawings with
+///   `<a>` hotspots are left as vectors when only the text is the problem, so
+///   an image map keeps its links.
+///
+/// TODO(upstream): delete the text half once Blitz can be given the document's
+/// fonts for SVG parsing (see `svg_font_database`).
+pub(crate) fn rasterize_unsupported_inline_svgs(
+    html: &str,
+    width_hint: u32,
+    fonts: &[FontBlob],
+) -> String {
+    let patterns = contains_ignore_ascii_case(html, "<pattern");
+    let text = contains_ignore_ascii_case(html, "<text");
+    if !patterns && !text {
+        return html.to_string();
+    }
+    let ranges = inline_svg_ranges(html);
+    if ranges.is_empty() {
+        return html.to_string();
+    }
+    // Only built when something actually has to be rasterised: registering a
+    // CJK font is cheap but not free, and most chunks have no such SVG.
+    let mut database: Option<Arc<resvg::usvg::fontdb::Database>> = None;
+    let mut out = String::with_capacity(html.len());
+    let mut cursor = 0usize;
+    for (start, end) in ranges {
+        let block = &html[start..end];
+        let pattern = contains_ignore_ascii_case(block, "<pattern") && pattern_is_referenced(block);
+        let text = contains_ignore_ascii_case(block, "<text");
+        if !pattern && !text {
+            continue;
+        }
+        if text && !pattern && contains_svg_anchor(block) {
+            continue;
+        }
+        let Some(open_end) = html[start..].find('>').map(|pos| start + pos + 1) else {
+            continue;
+        };
+        let open_tag = &html[start..open_end];
+        let Some((x, y, width, height)) = svg_view_box(open_tag) else {
+            continue;
+        };
+        // Twice the CSS size of the drawing keeps it sharp on screen without
+        // holding a full-page bitmap per picture.
+        let target = (width * 2.0).clamp(240.0, width_hint.max(240) as f32 * 2.0);
+        let database = database.get_or_insert_with(|| svg_font_database(fonts));
+        let Some((rgba, raster_width, raster_height)) =
+            render_svg_scaled(block.as_bytes(), Some(target as u32), None, true, database)
+        else {
+            continue;
+        };
+        let Some(png) = encode_png(&rgba, raster_width, raster_height) else {
+            continue;
+        };
+        let encoded = cre_book::base64_encode(&png);
+        out.push_str(&html[cursor..open_end]);
+        out.push_str(&format!(
+            "<image x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" \
+             href=\"data:image/png;base64,{encoded}\"/></svg>"
+        ));
+        cursor = end;
+    }
+    out.push_str(&html[cursor..]);
+    out
+}
+/// True when the drawing contains an `<a>` element (an image-map hotspot).
+pub(crate) fn contains_svg_anchor(block: &str) -> bool {
+    let lower = block.to_ascii_lowercase();
+    let bytes = lower.as_bytes();
+    let mut from = 0usize;
+    while let Some(pos) = lower[from..].find("<a") {
+        let index = from + pos + 2;
+        if bytes
+            .get(index)
+            .is_none_or(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'>'))
+        {
+            return true;
+        }
+        from = index;
+    }
+    false
+}
+/// True when the drawing references one of its own `<pattern>` elements.
+pub(crate) fn pattern_is_referenced(block: &str) -> bool {
+    static PATTERN_ID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let pattern_id = PATTERN_ID.get_or_init(|| {
+        regex::Regex::new(r#"(?is)<pattern\b[^>]*\bid\s*=\s*(?:"([^"]+)"|'([^']+)')"#)
+            .expect("pattern id regex is valid")
+    });
+    let lower = block.to_ascii_lowercase();
+    pattern_id.captures_iter(block).any(|captures| {
+        let id = captures
+            .get(1)
+            .or_else(|| captures.get(2))
+            .map_or("", |id| id.as_str());
+        !id.is_empty() && lower.contains(&format!("url(#{})", id.to_ascii_lowercase()))
+    })
+}
+/// The `viewBox` of the root `<svg>` open tag.
+pub(crate) fn svg_view_box(open_tag: &str) -> Option<(f32, f32, f32, f32)> {
+    static VIEW_BOX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let view_box = VIEW_BOX.get_or_init(|| {
+        regex::Regex::new(r#"(?i)\bviewBox\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+            .expect("viewBox regex is valid")
+    });
+    let captures = view_box.captures(open_tag)?;
+    let value = captures.get(1).or_else(|| captures.get(2))?.as_str();
+    let numbers: Vec<f32> = value
+        .split(|character: char| character.is_whitespace() || character == ',')
+        .filter(|part| !part.is_empty())
+        .filter_map(|part| part.parse::<f32>().ok())
+        .collect();
+    let [x, y, width, height] = numbers.as_slice() else {
+        return None;
+    };
+    (width.is_finite() && height.is_finite() && *width > 0.0 && *height > 0.0)
+        .then_some((*x, *y, *width, *height))
+}
+/// The document's CSS, from its `<style>` blocks and linked stylesheets.
+pub(crate) fn document_css_for_svg(html: &str, resources: &ResourceSource) -> String {
+    if !contains_ignore_ascii_case(html, "<style") && resources.is_empty() {
+        return String::new();
+    }
+    let lower = html.to_ascii_lowercase();
+    let head_end = lower.find("</head").unwrap_or(lower.len());
+    let head = &html[..head_end];
+    let lower_head = &lower[..head_end];
+    let mut css = String::new();
+
+    let mut cursor = 0usize;
+    while let Some(pos) = lower_head[cursor..].find("<style") {
+        let start = cursor + pos;
+        let Some(text_start) = lower_head[start..].find('>').map(|end| start + end + 1) else {
+            break;
+        };
+        let Some(close) = lower_head[text_start..].find("</style") else {
+            break;
+        };
+        css.push_str(&head[text_start..text_start + close]);
+        css.push('\n');
+        cursor = text_start + close + "</style".len();
+    }
+
+    static LINK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static HREF: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static REL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let link = LINK
+        .get_or_init(|| regex::Regex::new(r"(?is)<link\b[^>]*>").expect("link tag regex is valid"));
+    let href = HREF.get_or_init(|| {
+        regex::Regex::new(r#"(?is)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+            .expect("href regex is valid")
+    });
+    let rel = REL.get_or_init(|| {
+        regex::Regex::new(r#"(?is)\brel\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+            .expect("rel regex is valid")
+    });
+    for tag in link.find_iter(head) {
+        let tag = tag.as_str();
+        let Some(rel_value) = rel
+            .captures(tag)
+            .and_then(|captures| captures.get(1).or_else(|| captures.get(2)))
+        else {
+            continue;
+        };
+        if !rel_value
+            .as_str()
+            .split_ascii_whitespace()
+            .any(|value| value.eq_ignore_ascii_case("stylesheet"))
+        {
+            continue;
+        }
+        let Some(href_value) = href
+            .captures(tag)
+            .and_then(|captures| captures.get(1).or_else(|| captures.get(2)))
+        else {
+            continue;
+        };
+        let href_value = href_value.as_str().trim();
+        // EPUB chunks point at `cre://book/...`; a standalone document keeps
+        // the link relative to its own directory.
+        let key = if let Some(path) = href_value.strip_prefix("cre://book/") {
+            normalize_path(&percent_decode_str(path).decode_utf8_lossy())
+        } else if href_value.contains("://") {
+            continue;
+        } else {
+            normalize_path(&percent_decode_str(href_value).decode_utf8_lossy())
+        };
+        if let Some(bytes) = resources.get(&key) {
+            css.push_str(&String::from_utf8_lossy(&bytes));
+            css.push('\n');
+        }
+    }
+    css
+}
+/// Transparent SVG placeholders, by intrinsic size.
+pub(crate) type PlaceholderCache = HashMap<(u32, u32), Arc<Vec<u8>>>;
+
+/// Rasterizes SVG resources once, at page size, and keeps the PNGs in a
+/// byte-bounded cache; also replaces oversized raster images with a size
+/// placeholder (see [`ImageRaster::placeholder`]).
+pub(crate) struct ImageRaster {
+    max_width: u32,
+    max_height: u32,
+    /// Reader fonts for SVG `<text>`; see `svg_font_database`.
+    svg_fonts: Arc<resvg::usvg::fontdb::Database>,
+    cache: std::sync::Mutex<ImageRasterCache>,
+    /// Resource keys referenced by `<img>` elements. Only those may become a
+    /// placeholder: a CSS `background-image` has no other painter, so it must
+    /// keep its pixels.
+    content: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Keys replaced by a placeholder, with the image's real intrinsic size.
+    placeheld: std::sync::Mutex<HashMap<String, (u32, u32)>>,
+    /// Transparent SVG of a given intrinsic size, used as a layout placeholder.
+    placeholders: std::sync::Mutex<PlaceholderCache>,
+    /// Generated page-fit wrappers and the original image each stands for.
+    page_fit: std::sync::Mutex<HashMap<String, cre_book::images::PageFitImage>>,
+}
+
+#[derive(Default)]
+pub(crate) struct ImageRasterCache {
+    entries: HashMap<String, Arc<Vec<u8>>>,
+    order: std::collections::VecDeque<String>,
+    bytes: usize,
+    limit: usize,
+}
+
+impl ImageRaster {
+    pub(crate) fn with_fonts(
+        width: u32,
+        height: u32,
+        fonts: &[FontBlob],
+        cache_bytes: usize,
+    ) -> Self {
+        Self {
+            max_width: width.max(1),
+            max_height: height.max(1),
+            svg_fonts: svg_font_database(fonts),
+            cache: std::sync::Mutex::new(ImageRasterCache {
+                limit: cache_bytes,
+                ..ImageRasterCache::default()
+            }),
+            content: std::sync::Mutex::new(std::collections::HashSet::new()),
+            placeheld: std::sync::Mutex::new(HashMap::new()),
+            placeholders: std::sync::Mutex::new(HashMap::new()),
+            page_fit: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Notes which resources `<img>` elements reference.
+    pub(crate) fn set_content_images(&self, keys: impl IntoIterator<Item = String>) {
+        if let Ok(mut content) = self.content.lock() {
+            content.clear();
+            content.extend(keys);
+        }
+    }
+
+    /// Whether this resource is an `<img>` the layout may replace with a size
+    /// placeholder, i.e. one whose pixels the painter reads again.
+    ///
+    /// The net providers use it to read only an image header while laying a
+    /// chunk out: a stylesheet, a font or a CSS `background-image` keeps its
+    /// whole bytes, a content picture does not need them.
+    pub(crate) fn is_content_image(&self, key: &str) -> bool {
+        self.content
+            .lock()
+            .map(|content| content.contains(key))
+            .unwrap_or(false)
+    }
+
+    /// Images the renderer paints itself from the original resource.
+    pub(crate) fn placeheld_count(&self) -> usize {
+        self.placeheld.lock().map(|held| held.len()).unwrap_or(0)
+    }
+
+    /// Bytes held by the page-sized SVG raster cache.
+    pub(crate) fn cached_bytes(&self) -> usize {
+        self.cache.lock().map(|cache| cache.bytes).unwrap_or(0)
+    }
+
+    /// Records the transparent page-fit wrappers generated at open.
+    pub(crate) fn set_page_fit_images(
+        &self,
+        images: HashMap<String, cre_book::images::PageFitImage>,
+    ) {
+        if let Ok(mut page_fit) = self.page_fit.lock() {
+            page_fit.extend(images);
+        }
+    }
+
+    /// The original image a page-fit wrapper paints, with its real size.
+    pub(crate) fn page_fit_image(&self, key: &str) -> Option<cre_book::images::PageFitImage> {
+        self.page_fit.lock().ok()?.get(key).cloned()
+    }
+
+    /// The intrinsic size recorded when `key` was replaced by a placeholder.
+    pub(crate) fn placeheld_size(&self, key: &str) -> Option<(u32, u32)> {
+        self.placeheld.lock().ok()?.get(key).copied()
+    }
+
+    /// Replaces an oversized raster image with a transparent SVG of the same
+    /// intrinsic size.
+    ///
+    /// Layout only needs the image's size and aspect ratio, and the placeholder
+    /// declares the exact intrinsic size the raster had, so the element box is
+    /// unchanged. blitz therefore holds no natural-size RGBA copy (a 1443x2048
+    /// photo is 11 MB decoded) and a page with many small images stops keeping
+    /// one decoded copy per image. The pixels are painted from the original
+    /// resource in `cre_paint::draw_placed_images`.
+    ///
+    /// TODO(upstream): blitz's `NetHandler` only accepts bytes and decodes them
+    /// privately (`ImageHandler::parse`), so an image's intrinsic size and its
+    /// pixels cannot be supplied separately. crengine's `LVImageSource` does
+    /// exactly that (declared size + row-by-row decode into the target buffer);
+    /// with a similar API this placeholder/draw pair would collapse into one
+    /// image source and painting would not need `PlacedImage` at all.
+    pub(crate) fn placeholder(&self, key: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+        if bytes.is_empty() || looks_like_svg(bytes) {
+            return None;
+        }
+        // A vector resource has already been rasterized at page size by
+        // `rasterize`, so its bytes are a small PNG now; it must keep them.
+        let lower = key.to_ascii_lowercase();
+        if lower.ends_with(".svg") || lower.ends_with(".svgz") {
+            return None;
+        }
+        if !self.content.lock().ok()?.contains(key) {
+            return None;
+        }
+        let (width, height) = image_dimensions(bytes)?;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        if let Ok(mut held) = self.placeheld.lock() {
+            held.insert(key.to_string(), (width, height));
+        }
+        let mut placeholders = self.placeholders.lock().ok()?;
+        if let Some(cached) = placeholders.get(&(width, height)) {
+            return Some((**cached).clone());
+        }
+        let svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\"></svg>"
+        )
+        .into_bytes();
+        let svg = Arc::new(svg);
+        if placeholders.len() >= 64 {
+            placeholders.clear();
+        }
+        placeholders.insert((width, height), svg.clone());
+        Some((*svg).clone())
+    }
+
+    pub(crate) fn rasterize(&self, key: &str, bytes: &[u8]) -> Option<Vec<u8>> {
+        // A page-fit wrapper is already a transparent vector of the page's
+        // size; rasterizing it would just cache a blank page.
+        if key.starts_with("cre-page-fit-") {
+            return None;
+        }
+        if !looks_like_svg(bytes) {
+            return None;
+        }
+        if let Ok(cache) = self.cache.lock()
+            && let Some(hit) = cache.entries.get(key)
+        {
+            return Some((**hit).clone());
+        }
+        let (rgba, width, height) = render_svg_scaled(
+            bytes,
+            Some(self.max_width),
+            Some(self.max_height),
+            false,
+            &self.svg_fonts,
+        )?;
+        let png = encode_png(&rgba, width, height)?;
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.bytes += png.len();
+            cache.entries.insert(key.to_string(), Arc::new(png.clone()));
+            cache.order.push_back(key.to_string());
+            while cache.bytes > cache.limit {
+                let Some(oldest) = cache.order.pop_front() else {
+                    break;
+                };
+                if let Some(removed) = cache.entries.remove(&oldest) {
+                    cache.bytes = cache.bytes.saturating_sub(removed.len());
+                }
+            }
+        }
+        Some(png)
+    }
+}
+
+pub(crate) fn looks_like_svg(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(512)];
+    let text = String::from_utf8_lossy(head);
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    text.starts_with("<svg") || (text.starts_with("<?xml") && text.contains("<svg"))
+}
+
+/// Intrinsic pixel size of a raster image, read from its header. The pixels are
+/// not decoded (a large photo's header alone gives the layout size).
+pub(crate) fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
+pub(crate) fn encode_png(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().ok()?;
+        writer.write_image_data(rgba).ok()?;
+    }
+    Some(out)
+}
