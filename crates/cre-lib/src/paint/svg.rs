@@ -5,12 +5,11 @@ use std::sync::Arc;
 
 use percent_encoding::percent_decode_str;
 
-use cre_book::ResourceSource;
-use cre_book::plate::normalize_page_images;
+use cre_book::{ResourceSource, plate::normalize_page_images};
 
 use crate::{
-    DocumentOptions, FontBlob, HtmlDocument, Node, NodeId, dom::node_attr, href_key,
-    normalize_path, style::contains_ignore_ascii_case,
+    DocumentOptions, FontBlob, HtmlDocument, Node, NodeId, href_key, normalize_path,
+    paint::page_boxes::node_attr, style::contains_ignore_ascii_case,
 };
 
 /// Rasterizes an SVG document into premultiplied RGBA bytes on a white background.
@@ -624,7 +623,7 @@ impl ImageRaster {
     /// unchanged. blitz therefore holds no natural-size RGBA copy (a 1443x2048
     /// photo is 11 MB decoded) and a page with many small images stops keeping
     /// one decoded copy per image. The pixels are painted from the original
-    /// resource in `cre_paint::draw_placed_images`.
+    /// resource in `super::draw_placed_images`.
     ///
     /// TODO(upstream): blitz's `NetHandler` only accepts bytes and decodes them
     /// privately (`ImageHandler::parse`), so an image's intrinsic size and its

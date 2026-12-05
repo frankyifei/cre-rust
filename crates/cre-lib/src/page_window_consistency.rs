@@ -1,7 +1,7 @@
 //! Cross-consumer page-window consistency guard (T1).
 //!
 //! A page window is consumed in several places: the layout's line→page table,
-//! `snapshot_page_boxes`, `xpointer::line_for_page`, `page_containing_top` and
+//! `snapshot_page_boxes`, `crate::reading::xpointer::line_for_page`, `page_containing_top` and
 //! the geometric XPointer fallback. Each has its own copy of the membership
 //! rule, so a change to one can silently leave another behind - the regression
 //! that put `page_for_text_node` on the ink clip (see `1929768`) was exactly
@@ -145,7 +145,7 @@ fn check_page(doc: &Document, page: usize) {
 
             // (b) `line_for_page` names a line that is on the page.
             if !snapshot_set.is_empty() {
-                let picked = xpointer::line_for_page(&active.lines, &active.page_starts, local_page + 1)
+                let picked = crate::reading::xpointer::line_for_page(&active.lines, &active.page_starts, local_page + 1)
                     .unwrap_or_else(|error| panic!("page {page}: line_for_page failed: {error}"));
                 if picked.text_end > picked.text_start {
                     let picked_index = active
@@ -166,7 +166,7 @@ fn check_page(doc: &Document, page: usize) {
             // the geometric path that bookmarks and jumps use when the stored
             // page-start map has no entry (a chunk laid out after the jump).
             if let Some(xpointer_text) = doc.page_xpointer(page) {
-                let resolved = xpointer::page_from_xpointer(
+                let resolved = crate::reading::xpointer::page_from_xpointer(
                     &active.doc,
                     &active.lines,
                     &active.layout_maps,
@@ -205,12 +205,12 @@ fn check_page(doc: &Document, page: usize) {
             for &line_index in &snapshot_set {
                 let line = &active.lines[line_index];
                 let Ok(position) =
-                    xpointer::position_for_line_offset(root, &active.layout_maps, line, 0)
+                    crate::reading::xpointer::position_for_line_offset(root, &active.layout_maps, line, 0)
                 else {
                     continue;
                 };
                 let xpointer_text = position.to_xpointer();
-                let resolved = xpointer::page_from_xpointer(
+                let resolved = crate::reading::xpointer::page_from_xpointer(
                     &active.doc,
                     &active.lines,
                     &active.layout_maps,

@@ -5,7 +5,10 @@
 //! repaint. Everything here is about the pixels: the page *numbers* live in
 //! `page_table.rs`, the page *text* in `text.rs`.
 
-use super::*;
+use super::xpointer;
+use crate::reading::xpointer::rendered_text_nodes;
+use crate::*;
+use anyhow::bail;
 
 impl Document {
     pub fn render_page_with_stats(
@@ -387,7 +390,8 @@ impl Document {
         let mut lines = collect_lines(doc.root_element());
         let math_boxes = collect_math_boxes(&doc, doc.root_element());
         extend_lines_for_math(&mut lines, &math_boxes);
-        let forced_breaks = page_breaks::collect_forced_breaks(&doc, doc.root_element());
+        let forced_breaks =
+            crate::pagination::page_breaks::collect_forced_breaks(&doc, doc.root_element());
         let mut boxes = collect_content_boxes(&doc, doc.root_element());
         for (top, bottom, display) in &math_boxes {
             if *display {

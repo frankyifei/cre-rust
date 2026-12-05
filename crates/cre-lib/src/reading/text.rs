@@ -4,7 +4,9 @@
 //! "what word is here", "where is this word", "what is selected between these
 //! two points". They all run against the same per-page snapshot of line boxes.
 
-use super::*;
+use super::xpointer;
+use crate::*;
+use anyhow::bail;
 
 impl Document {
     pub fn page_text_boxes(&self, page: usize) -> Result<Vec<TextBox>> {
@@ -116,11 +118,15 @@ impl Document {
                 let end = range.end.min(line_end).saturating_sub(line_start);
                 (start < end).then_some((start, end))
             };
-            let text_position =
-                xpointer::position_for_line_offset(root, &active.layout_maps, line, byte_offset)
-                    .or_else(|_| {
-                        xpointer::position_for_line_offset(root, &active.layout_maps, line, 0)
-                    })?;
+            let text_position = super::xpointer::position_for_line_offset(
+                root,
+                &active.layout_maps,
+                line,
+                byte_offset,
+            )
+            .or_else(|_| {
+                super::xpointer::position_for_line_offset(root, &active.layout_maps, line, 0)
+            })?;
             let source_id = source_element_at_line_offset(root, line, byte_offset)
                 .or(line.source_element_id)
                 .unwrap_or(line.node_id);
@@ -249,8 +255,12 @@ impl Document {
                 .get(local_line)
                 .context("line snapshot is missing")?;
             let root = active.doc.root_element();
-            let start =
-                xpointer::position_for_line_offset(root, &active.layout_maps, line, start_byte)?;
+            let start = super::xpointer::position_for_line_offset(
+                root,
+                &active.layout_maps,
+                line,
+                start_byte,
+            )?;
             // The end byte is the boundary after the word. Map it to the
             // position just after the word's own last character, not to the
             // first character of the next text node: a word ending at a link
@@ -379,7 +389,7 @@ impl Document {
                             line.text_start.saturating_add(end_byte),
                         )
                         .or_else(|| {
-                            xpointer::position_for_line_offset(
+                            super::xpointer::position_for_line_offset(
                                 root,
                                 &active.layout_maps,
                                 line,
@@ -787,7 +797,7 @@ impl Document {
                         }
                         Some(_) => {
                             let start_text =
-                                xpointer::resolve_text_position(root, &start_position).ok();
+                                super::xpointer::resolve_text_position(root, &start_position).ok();
                             if matches!((start_text, line_first), (Some(start), Some(first)) if start > first)
                             {
                                 continue;
@@ -805,7 +815,7 @@ impl Document {
                         }
                         Some(_) => {
                             let end_text =
-                                xpointer::resolve_text_position(root, &end_position).ok();
+                                super::xpointer::resolve_text_position(root, &end_position).ok();
                             if matches!((end_text, line_first), (Some(end), Some(first)) if end < first)
                             {
                                 continue;
@@ -870,9 +880,12 @@ impl Document {
                 return Ok(None);
             }
             let line_chars = layout.text[start..end].chars().count();
-            let Some(byte) =
-                xpointer::layout_offset_in_block(root, &active.layout_maps, inline_root, target)
-            else {
+            let Some(byte) = super::xpointer::layout_offset_in_block(
+                root,
+                &active.layout_maps,
+                inline_root,
+                target,
+            ) else {
                 return Ok(None);
             };
             if byte < start || byte > end {

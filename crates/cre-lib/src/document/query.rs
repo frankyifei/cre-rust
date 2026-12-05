@@ -430,7 +430,7 @@ impl Document {
         let chunk_index = self.chunk_for_spine(position.spine_index)?;
         self.with_active_chunk(chunk_index, |active| {
             let root = active.doc.root_element();
-            let node_id = xpointer::resolve_element_position(root, &position)?;
+            let node_id = crate::reading::xpointer::resolve_element_position(root, &position)?;
             Ok(Some(root.with(node_id).outer_html()))
         })
     }
@@ -444,9 +444,11 @@ impl Document {
         let chunk_index = self.chunk_for_spine(start_position.spine_index)?;
         self.with_active_chunk(chunk_index, |active| {
             let root = active.doc.root_element();
-            let start_id = xpointer::resolve_element_position(root, &start_position)?;
-            let end_id = xpointer::resolve_element_position(root, &end_position)?;
-            let ancestor = text::common_ancestor(root, start_id, end_id).unwrap_or(start_id);
+            let start_id =
+                crate::reading::xpointer::resolve_element_position(root, &start_position)?;
+            let end_id = crate::reading::xpointer::resolve_element_position(root, &end_position)?;
+            let ancestor =
+                crate::reading::text::common_ancestor(root, start_id, end_id).unwrap_or(start_id);
             Ok(Some(root.with(ancestor).outer_html()))
         })
     }
@@ -465,7 +467,7 @@ impl Document {
             .get(&spine_index)
             .copied()
             .or_else(|| {
-                text::sorted_spine_chunks(&self.spine_to_chunk)
+                crate::reading::text::sorted_spine_chunks(&self.spine_to_chunk)
                     .into_iter()
                     .filter(|(index, _)| *index <= spine_index)
                     .max_by_key(|(index, _)| *index)

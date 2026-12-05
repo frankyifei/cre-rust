@@ -4,7 +4,9 @@
 //! A page number is only a view of the chunk states (see `page_table.rs`); an
 //! XPointer is what actually pins a position, so every jump here ends in one.
 
-use super::*;
+use super::xpointer;
+use crate::*;
+use anyhow::bail;
 
 impl Document {
     pub fn go_to_page(&mut self, page: usize) -> Result<usize> {
@@ -101,7 +103,7 @@ impl Document {
         let chunk_index = snapshot.chunk();
         let local_page = page - self.page_table.first_page(chunk_index) + 1;
         self.with_active_chunk(chunk_index, |active| {
-            xpointer::xpointer_from_page(
+            super::xpointer::xpointer_from_page(
                 &active.doc,
                 &active.lines,
                 &active.page_starts,
@@ -158,7 +160,7 @@ impl Document {
         }
 
         let local_page = self.with_active_chunk(chunk_index, |active| {
-            xpointer::page_from_xpointer(
+            super::xpointer::page_from_xpointer(
                 &active.doc,
                 &active.lines,
                 &active.layout_maps,
@@ -323,7 +325,8 @@ impl Document {
                 return Ok(None);
             };
             Ok(Some(
-                xpointer::position_for_text_node(root, entry.node, entry.offset)?.to_xpointer(),
+                super::xpointer::position_for_text_node(root, entry.node, entry.offset)?
+                    .to_xpointer(),
             ))
         })
     }

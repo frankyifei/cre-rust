@@ -1,6 +1,7 @@
 //! Document layout_pass.
 
 use super::*;
+use crate::reading::xpointer::rendered_text_nodes;
 
 impl Document {
     /// Forget the cached page bitmaps. Layout installs new pages, so the old
@@ -30,7 +31,7 @@ impl Document {
             doc,
             lines,
             page_starts,
-            layout_maps: xpointer::TextMapCache::default(),
+            layout_maps: crate::reading::xpointer::TextMapCache::default(),
         });
     }
 

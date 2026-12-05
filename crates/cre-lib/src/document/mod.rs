@@ -340,7 +340,7 @@ fn layout_chunk_html(
         collect_line_flows(root, 0, &mut max_flow, &line_indices, &mut line_flows);
         let line_has_text: Vec<bool> = lines.iter().map(|line| line_has_text(root, line)).collect();
         timer.mark("flows");
-        let forced_breaks = page_breaks::collect_forced_breaks(&doc, root);
+        let forced_breaks = crate::pagination::page_breaks::collect_forced_breaks(&doc, root);
         let mut boxes = collect_content_boxes(&doc, root);
         timer.mark("boxes");
         for (top, bottom, display) in &math_boxes {
@@ -433,7 +433,7 @@ fn layout_chunk_html(
             .collect();
         // One map per block instead of one per entry: the entries are sorted
         // by block, so each block's map is built once and reused.
-        let text_maps = xpointer::TextMapCache::default();
+        let text_maps = crate::reading::xpointer::TextMapCache::default();
         for entry in line_positions.iter() {
             let Some(slot) = page_positions.get_mut(entry.page) else {
                 continue;
@@ -441,7 +441,7 @@ fn layout_chunk_html(
             if slot.is_some() || !text_line_starts.contains(&(entry.block, entry.offset as usize)) {
                 continue;
             }
-            *slot = xpointer::position_for_layout_offset(
+            *slot = crate::reading::xpointer::position_for_layout_offset(
                 root,
                 &text_maps,
                 root.with(entry.block),
@@ -454,8 +454,12 @@ fn layout_chunk_html(
         // page table, so `xpointer_from_page` and `page_from_xpointer` agree.
         for (index, slot) in page_positions.iter_mut().enumerate() {
             if slot.is_none()
-                && let Ok(xpointer) =
-                    xpointer::xpointer_from_page(&doc, &lines, &page_starts, index + 1)
+                && let Ok(xpointer) = crate::reading::xpointer::xpointer_from_page(
+                    &doc,
+                    &lines,
+                    &page_starts,
+                    index + 1,
+                )
             {
                 *slot = Some(xpointer);
             }

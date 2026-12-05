@@ -600,7 +600,7 @@ mod layout_plan_tests {
 
     use cre_book::chunk::plan_chunk_bytes;
 
-    use crate::chunk::scan_spine_sections;
+    use crate::pagination::chunk::scan_spine_sections;
 
     #[test]
     fn parses_fixed_layout_chunk_marker() {

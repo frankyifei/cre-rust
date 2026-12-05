@@ -15,8 +15,8 @@
 
 use std::collections::HashMap;
 
-use crate::chunk::{ChunkLayout, ChunkSource};
-use crate::pagination::PageWindow;
+use super::chunk::{ChunkLayout, ChunkSource};
+use crate::pagination::windows::PageWindow;
 
 /// Where a chunk starts in the page list.
 struct ChunkMeta {
@@ -391,8 +391,8 @@ impl PageTable {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::LocalPage;
+    use crate::*;
 
     /// A chunk layout with `count` pages, each 10px tall, and no lines.
     fn layout_with_pages(count: usize) -> ChunkLayout {

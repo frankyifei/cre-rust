@@ -5,8 +5,11 @@ use blitz_dom::node::TextLayout;
 use blitz_dom::{Node, NodeId};
 use blitz_html::HtmlDocument;
 
-use crate::position::{PathSegment, TextPosition, parse_text_position};
-use crate::{LineBox, PageWindow, page_containing};
+use crate::pagination::position::{PathSegment, TextPosition, parse_text_position};
+use crate::{
+    LineBox,
+    pagination::windows::{PageWindow, page_containing},
+};
 
 pub(crate) fn xpointer_from_page(
     doc: &HtmlDocument,
@@ -931,6 +934,31 @@ fn line_for_layout_offset(lines: &[LineBox], block: NodeId, offset: usize) -> Op
         .iter()
         .rev()
         .find(|line| line.node_id == block && line.text_start <= offset)
+}
+
+pub(crate) fn rendered_text_nodes(
+    doc: &HtmlDocument,
+    lines: &[LineBox],
+) -> std::collections::HashSet<NodeId> {
+    let root = doc.root_element();
+    let mut seen = std::collections::HashSet::new();
+    let mut rendered = std::collections::HashSet::new();
+    for line in lines {
+        if !seen.insert(line.node_id) {
+            continue;
+        }
+        let block = root.with(line.node_id);
+        let Some(layout) = block
+            .element_data()
+            .and_then(|element| element.inline_layout_data.as_ref())
+        else {
+            continue;
+        };
+        if let Some(map) = crate::reading::xpointer::LayoutTextMap::new(block, layout) {
+            rendered.extend(map.source_nodes());
+        }
+    }
+    rendered
 }
 
 #[cfg(test)]

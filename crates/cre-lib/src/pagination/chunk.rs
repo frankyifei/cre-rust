@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use anyhow::Context;
 use blitz_dom::NodeId;
 
-use crate::pagination::PageWindow;
+use crate::pagination::windows::PageWindow;
 use cre_book::html::attr_value;
 
 /// The DOM node a stored line belongs to.
@@ -44,7 +44,7 @@ pub(crate) struct LineEntry {
 #[derive(Clone, Debug)]
 pub(crate) struct SpineSection {
     /// XPointer section number (`data-spine-index + 1`, see
-    /// `xpointer::spine_index_for_node`).
+    /// `reading::xpointer::spine_index_for_node`).
     pub(crate) slot: u32,
     /// Value the XPointer text uses for this section.
     pub(crate) real: u32,

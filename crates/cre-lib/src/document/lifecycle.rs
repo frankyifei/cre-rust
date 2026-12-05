@@ -1,6 +1,7 @@
 //! Document lifecycle.
 
 use super::*;
+use crate::reading::xpointer::rendered_text_nodes;
 
 impl Document {
     /// Opens a big book with only its first chunk laid out.
@@ -91,7 +92,7 @@ impl Document {
             doc,
             lines,
             page_starts,
-            layout_maps: xpointer::TextMapCache::default(),
+            layout_maps: crate::reading::xpointer::TextMapCache::default(),
         });
         *self.page_boxes_cache.borrow_mut() = None;
         self.clear_page_image_cache();

@@ -8,13 +8,21 @@
 
 use std::collections::HashMap;
 
+use crate::paint::page_boxes::node_attr;
+
 use blitz_dom::{Node, NodeId};
 use blitz_html::HtmlDocument;
 use percent_encoding::percent_decode_str;
 
-use crate::{ContentBox, LineBox, PageWindow, SnapshotLine, TocAnchorId, normalize_path};
+use crate::{
+    ContentBox, LineBox, SnapshotLine, TocAnchorId, normalize_path, pagination::windows::PageWindow,
+};
 
 /// Turns the line boxes of a laid-out chunk into page box snapshots.
+pub(crate) fn selection_box_span(line: &LineBox) -> (f32, f32) {
+    (line.select_top, line.select_bottom)
+}
+
 pub(crate) fn snapshot_page_boxes(
     root: &Node,
     lines: &[LineBox],
@@ -38,7 +46,7 @@ pub(crate) fn snapshot_page_boxes(
         let (raw_top, raw_bottom) = if line.math {
             (line.box_top, line.box_bottom)
         } else {
-            crate::selection_box_span(line)
+            selection_box_span(line)
         };
         let box_top = raw_top.max(window_top);
         let box_bottom = raw_bottom.min(window_bottom);
@@ -74,13 +82,6 @@ pub(crate) fn line_text_from_root(root: &Node, line: &LineBox) -> Option<String>
 }
 
 /// Attribute value of an element, by local name.
-pub(crate) fn node_attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
-    node.attrs()?.iter().find_map(|attr| {
-        let local: &str = attr.name.local.as_ref();
-        (local == name).then_some(attr.value.as_str())
-    })
-}
-
 /// The `id` of an element as an owned string.
 pub(crate) fn element_id(node: &Node) -> Option<String> {
     node.element_data()
@@ -399,31 +400,6 @@ pub(crate) fn line_has_text(root: &Node, line: &LineBox) -> bool {
 }
 
 /// The text nodes that took part in a block's inline layout.
-pub(crate) fn rendered_text_nodes(
-    doc: &HtmlDocument,
-    lines: &[LineBox],
-) -> std::collections::HashSet<NodeId> {
-    let root = doc.root_element();
-    let mut seen = std::collections::HashSet::new();
-    let mut rendered = std::collections::HashSet::new();
-    for line in lines {
-        if !seen.insert(line.node_id) {
-            continue;
-        }
-        let block = root.with(line.node_id);
-        let Some(layout) = block
-            .element_data()
-            .and_then(|element| element.inline_layout_data.as_ref())
-        else {
-            continue;
-        };
-        if let Some(map) = crate::xpointer::LayoutTextMap::new(block, layout) {
-            rendered.extend(map.source_nodes());
-        }
-    }
-    rendered
-}
-
 /// Nearest ancestor element and its `href`, for link hit testing.
 pub(crate) fn nearest_link(root: &Node, start_id: NodeId) -> Option<String> {
     let mut current = Some(start_id);

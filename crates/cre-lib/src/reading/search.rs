@@ -4,7 +4,9 @@
 //! per match, sorted and optionally filtered by direction from the reader's
 //! position. It needs the whole book laid out (see `ensure_layout_complete`).
 
-use super::*;
+use super::xpointer;
+use crate::*;
+use anyhow::bail;
 
 impl Document {
     pub fn find_text(&self, query: &str) -> Result<Vec<SearchHit>> {

@@ -5,11 +5,9 @@ use blitz_dom::{Node, NodeId};
 use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
 
-use crate::{ContentBox, LineBox, PageWindow, pagination::page_containing};
-
-pub(crate) fn selection_box_span(line: &LineBox) -> (f32, f32) {
-    (line.select_top, line.select_bottom)
-}
+use crate::{
+    ContentBox, LineBox, pagination::windows::PageWindow, pagination::windows::page_containing,
+};
 
 pub(crate) fn css_page_geometry(
     width: u32,
@@ -97,4 +95,11 @@ pub(crate) fn page_for_node(
         None => first_rect_after(doc, node_id).context("navigation target has no layout rect")?,
     };
     Ok(page_containing(windows, top))
+}
+
+pub(crate) fn node_attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
+    node.attrs()?.iter().find_map(|attr| {
+        let local: &str = attr.name.local.as_ref();
+        (local == name).then_some(attr.value.as_str())
+    })
 }

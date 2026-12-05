@@ -1,9 +1,8 @@
 //! Line collection, pagination mapping and the dev stage timer.
 
-use blitz_dom::{Node, NodeId};
-use blitz_html::HtmlDocument;
+use blitz_dom::Node;
 
-use crate::{ContentBox, LineBox, PageWindow, dom::is_replaced_element, ink, pagination, xpointer};
+use crate::{ContentBox, LineBox, dom::is_replaced_element, pagination::windows::PageWindow};
 
 pub(crate) fn collect_lines(root: &Node) -> Vec<LineBox> {
     let mut lines = Vec::new();
@@ -39,31 +38,6 @@ fn element_class(node: &Node) -> Option<&str> {
         let local: &str = attr.name.local.as_ref();
         (local == "class").then_some(attr.value.as_str())
     })
-}
-
-/// Text nodes that took part in a block's inline layout. Text outside every
-/// layout (a `display: none` subtree) is absent, so navigation and XPointer
-/// lookups stay on text that is actually rendered.
-fn rendered_text_nodes(doc: &HtmlDocument, lines: &[LineBox]) -> std::collections::HashSet<NodeId> {
-    let root = doc.root_element();
-    let mut seen = std::collections::HashSet::new();
-    let mut rendered = std::collections::HashSet::new();
-    for line in lines {
-        if !seen.insert(line.node_id) {
-            continue;
-        }
-        let block = root.with(line.node_id);
-        let Some(layout) = block
-            .element_data()
-            .and_then(|element| element.inline_layout_data.as_ref())
-        else {
-            continue;
-        };
-        if let Some(map) = xpointer::LayoutTextMap::new(block, layout) {
-            rendered.extend(map.source_nodes());
-        }
-    }
-    rendered
 }
 
 fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
@@ -103,7 +77,7 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
                 };
                 let run_style = run.run();
                 let font = run_style.font();
-                let Some(font_ink) = ink::font_ink(font) else {
+                let Some(font_ink) = crate::paint::ink::font_ink(font) else {
                     continue;
                 };
                 let scale = run_style.font_size() / font_ink.units_per_em;
@@ -116,7 +90,8 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
                 select_top = select_top.min(run_top);
                 select_bottom = select_bottom.max(run_top + (bottom - top));
                 for glyph in run.positioned_glyphs() {
-                    let Some((_, y_max)) = ink::glyph_bounds(font, glyph.id as u16) else {
+                    let Some((_, y_max)) = crate::paint::ink::glyph_bounds(font, glyph.id as u16)
+                    else {
                         continue;
                     };
                     // parley_engine stores glyph.y relative to the baseline
@@ -285,9 +260,9 @@ pub(crate) fn paginate(
     margin_top: f32,
     margin_bottom: f32,
 ) -> Vec<PageWindow> {
-    let spans: Vec<pagination::LineSpan> = lines
+    let spans: Vec<crate::pagination::windows::LineSpan> = lines
         .iter()
-        .map(|line| pagination::LineSpan {
+        .map(|line| crate::pagination::windows::LineSpan {
             top: line.top,
             visual_top: line.visual_top,
             bottom: line.bottom,
@@ -299,18 +274,18 @@ pub(crate) fn paginate(
             has_text: line.text_end > line.text_start,
         })
         .collect();
-    let blocks: Vec<pagination::BlockSpan> = boxes
+    let blocks: Vec<crate::pagination::windows::BlockSpan> = boxes
         .iter()
-        .map(|box_| pagination::BlockSpan {
+        .map(|box_| crate::pagination::windows::BlockSpan {
             top: box_.top,
             bottom: box_.bottom,
         })
         .collect();
-    pagination::paginate(
+    crate::pagination::windows::paginate(
         &spans,
         &blocks,
         forced_breaks,
-        pagination::PageGeometry {
+        crate::pagination::windows::PageGeometry {
             page_height,
             margin_top,
             margin_bottom,

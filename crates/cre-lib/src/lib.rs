@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-mod chunk;
 mod document;
 #[allow(dead_code)]
 mod dom;
@@ -11,24 +10,18 @@ mod dom;
 mod geometry;
 #[allow(dead_code)]
 mod hyperlinks;
-#[allow(dead_code)]
-mod image_boxes;
 mod layout;
 mod mathml;
-mod navigate;
 mod net;
 mod open;
-#[allow(dead_code)]
-mod page_boxes;
-mod page_table;
 #[cfg(test)]
 mod page_window_consistency;
+mod pagination;
+mod paint;
 mod process_memory;
-mod render;
-mod search;
-mod svg;
-mod text;
+mod reading;
 
+use crate::pagination::page_table::{PageMeta, PageTable};
 use anyhow::{Context, Result, bail};
 use anyrender::Scene;
 use blitz_dom::{DocumentConfig, Node, NodeId, Point, StyleThreading};
@@ -48,7 +41,6 @@ use cre_paint::render_page as paint_page;
 use cre_paint::render_page_cached as paint_page_cached;
 use cre_paint::render_page_rgba as paint_page_rgba;
 use net::{EmptyNet, EpubNet, FileNet, MapNet};
-use page_table::{PageMeta, PageTable};
 
 pub use cre_paint::ColorPageBitmap;
 pub use cre_paint::PageBitmap;
@@ -63,17 +55,14 @@ use percent_encoding::percent_decode_str;
 
 mod font_support;
 pub mod fonts;
-mod ink;
 
 mod memory_report;
-mod page_breaks;
-mod pagination;
-mod position;
-mod xpointer;
 
 pub use memory_report::LowMemory;
 
-pub use position::{PathSegment, TextPosition, XPointerRange, parse_text_position};
+pub use crate::pagination::position::{
+    PathSegment, TextPosition, XPointerRange, parse_text_position,
+};
 
 const SEARCH_FLAGS_CASE_INSENSITIVE: i32 = 1 << 1;
 const SEARCH_FLAGS_COMMENTS: i32 = 1 << 2;
@@ -356,8 +345,8 @@ pub(crate) struct LineBox {
 }
 
 /// Where a page starts; defined by the pagination module, which owns the rules.
-pub(crate) use chunk::{ChunkLayout, ChunkSource, LineEntry, LocalPage};
-pub(crate) use pagination::{PageWindow, page_containing};
+pub(crate) use crate::pagination::chunk::{ChunkLayout, ChunkSource, LineEntry, LocalPage};
+pub(crate) use crate::pagination::windows::PageWindow;
 
 struct TocAnchorId {
     resource: String,
@@ -443,8 +432,8 @@ struct ActiveChunk {
     image_nodes: Vec<NodeId>,
     lines: Vec<LineBox>,
     page_starts: Vec<PageWindow>,
-    /// Layout maps of recently queried blocks; see `xpointer::TextMapCache`.
-    layout_maps: xpointer::TextMapCache,
+    /// Layout maps of recently queried blocks; see `crate::reading::xpointer::TextMapCache`.
+    layout_maps: crate::reading::xpointer::TextMapCache,
     /// Text nodes that took part in a block's inline layout. Hidden nodes
     /// (`display: none`) are not in here, so text navigation never moves into
     /// text that is not rendered.
@@ -681,20 +670,18 @@ impl Drop for Document {
 }
 
 mod style;
+pub(crate) use crate::paint::image_boxes::placed_image_area;
+pub(crate) use crate::paint::page_boxes::{css_page_geometry, page_for_node, page_for_spine_node};
+pub(crate) use crate::paint::svg::*;
+pub use crate::paint::svg::{render_svg_image, render_svg_image_fit};
+pub(crate) use crate::reading::render::{render_length_to_i64, render_length_to_u64};
 pub(crate) use dom::*;
 pub(crate) use geometry::{StageTimer, collect_lines, paginate};
 pub(crate) use hyperlinks::*;
-pub(crate) use image_boxes::placed_image_area;
 pub(crate) use mathml::fit_stretched_fences;
 pub(crate) use open::{detect_format, epub_cover_image, validate_options};
-pub(crate) use page_boxes::{
-    css_page_geometry, page_for_node, page_for_spine_node, selection_box_span,
-};
 pub(crate) use process_memory::{resident_bytes, trim_memory};
-pub(crate) use render::{render_length_to_i64, render_length_to_u64};
 pub(crate) use style::*;
-pub(crate) use svg::*;
-pub use svg::{render_svg_image, render_svg_image_fit};
 
 pub use font_support::{FontBlob, load_font_blob, load_font_datas, resolve_font_paths};
 pub(crate) use font_support::{build_font_ctx_with_fallbacks, collect_font_datas};
