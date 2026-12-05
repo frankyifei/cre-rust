@@ -1,10 +1,10 @@
-//! The image placeholder path must find and paint an image whatever form its
-//! `src` takes, and must never blank a page when it cannot.
-//!
-//! Each case builds a tiny EPUB whose chapter holds one `<img>`, paints page 1
-//! and checks that the picture is on the page. A blank page (or a panic) is the
-//! failure mode that matters: the placeholder is only visible to layout as a
-//! transparent SVG, so a key that does not match leaves nothing to paint.
+// The image placeholder path must find and paint an image whatever form its
+// `src` takes, and must never blank a page when it cannot.
+//
+// Each case builds a tiny EPUB whose chapter holds one `<img>`, paints page 1
+// and checks that the picture is on the page. A blank page (or a panic) is the
+// failure mode that matters: the placeholder is only visible to layout as a
+// transparent SVG, so a key that does not match leaves nothing to paint.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

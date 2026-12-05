@@ -1,14 +1,14 @@
-//! Highlights must work on every page, not just the first.
-//!
-//! `juliet.epub` broke exactly that: it repeats the same sentence in several
-//! paragraphs, the line -> source-position mapping attributed one page's first
-//! line to a body-level whitespace text node, and that page start then sorted
-//! before the previous page. A word on page 1 resolved to page 2, so the boxes
-//! for its highlight were computed for the wrong page and came back empty (the
-//! dictionary still worked, because hit-testing uses the page's own lines).
-//!
-//! This reproduces the shape of that book without shipping it: repeated
-//! paragraphs, an SVG and an image between them, at the PW2 viewport.
+// Highlights must work on every page, not just the first.
+//
+// `juliet.epub` broke exactly that: it repeats the same sentence in several
+// paragraphs, the line -> source-position mapping attributed one page's first
+// line to a body-level whitespace text node, and that page start then sorted
+// before the previous page. A word on page 1 resolved to page 2, so the boxes
+// for its highlight were computed for the wrong page and came back empty (the
+// dictionary still worked, because hit-testing uses the page's own lines).
+//
+// This reproduces the shape of that book without shipping it: repeated
+// paragraphs, an SVG and an image between them, at the PW2 viewport.
 
 use std::path::PathBuf;
 

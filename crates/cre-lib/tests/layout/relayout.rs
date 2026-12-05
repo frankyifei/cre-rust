@@ -1,10 +1,10 @@
-//! A settings change must reuse the chunks the document already has.
-//!
-//! `cre_lib::Document::relayout` lays out only the chunk holding the current
-//! position and keeps every other chunk's pages as a provisional page list,
-//! which is how crengine's partial rerendering makes a font change instant on a
-//! large book. These tests pin down that the book still ends up with exactly the
-//! pages a full layout would produce.
+// A settings change must reuse the chunks the document already has.
+//
+// `cre_lib::Document::relayout` lays out only the chunk holding the current
+// position and keeps every other chunk's pages as a provisional page list,
+// which is how crengine's partial rerendering makes a font change instant on a
+// large book. These tests pin down that the book still ends up with exactly the
+// pages a full layout would produce.
 
 use std::path::{Path, PathBuf};
 

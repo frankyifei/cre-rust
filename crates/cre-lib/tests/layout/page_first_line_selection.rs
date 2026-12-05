@@ -1,21 +1,21 @@
-//! Regression guard: the first line of every page must stay selectable.
-//!
-//! Text pages now start at the first line's ink top, which sits below the
-//! line's metric top. The per-page snapshot used to test `line.top >=
-//! clip_top` for membership, so the first line of every page fell below the
-//! ink-based clip and was dropped from the page: no text box, no hit test,
-//! nothing to select. Membership is defined by the page's `content_top` now,
-//! and the paint clip by `clip_top`.
-//!
-//! Reported against 3.epub and jk.epub: the first line of every page could not
-//! be selected while the rest of the page worked. This test reproduces the
-//! engine-side flow: render the page, find the first row of glyph ink (the
-//! line a reader taps), and run the hit test / word query there.
-//!
-//! The document must be one wrapped paragraph: a page that starts on an
-//! inter-block line box (a paragraph gap, a `<br>` newline) starts above the
-//! first text line and hides the bug, exactly like it does in a real book
-//! between chapters but not inside a chapter.
+// Regression guard: the first line of every page must stay selectable.
+//
+// Text pages now start at the first line's ink top, which sits below the
+// line's metric top. The per-page snapshot used to test `line.top >=
+// clip_top` for membership, so the first line of every page fell below the
+// ink-based clip and was dropped from the page: no text box, no hit test,
+// nothing to select. Membership is defined by the page's `content_top` now,
+// and the paint clip by `clip_top`.
+//
+// Reported against 3.epub and jk.epub: the first line of every page could not
+// be selected while the rest of the page worked. This test reproduces the
+// engine-side flow: render the page, find the first row of glyph ink (the
+// line a reader taps), and run the hit test / word query there.
+//
+// The document must be one wrapped paragraph: a page that starts on an
+// inter-block line box (a paragraph gap, a `<br>` newline) starts above the
+// first text line and hides the bug, exactly like it does in a real book
+// between chapters but not inside a chapter.
 
 use std::path::{Path, PathBuf};
 

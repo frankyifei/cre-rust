@@ -1,10 +1,10 @@
-//! SVG `<text>` must be drawn with the reader's font.
-//!
-//! usvg converts text to paths while parsing, using the font database in its
-//! options. A Kindle has no system fonts, so the only fonts available are the
-//! reader's; a drawing that names a family nobody ships still has to fall back
-//! to that font (usvg falls back to `serif`, and we point `serif` at the
-//! reader's family).
+// SVG `<text>` must be drawn with the reader's font.
+//
+// usvg converts text to paths while parsing, using the font database in its
+// options. A Kindle has no system fonts, so the only fonts available are the
+// reader's; a drawing that names a family nobody ships still has to fall back
+// to that font (usvg falls back to `serif`, and we point `serif` at the
+// reader's family).
 
 use std::path::{Path, PathBuf};
 

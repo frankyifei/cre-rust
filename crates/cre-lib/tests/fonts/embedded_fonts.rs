@@ -1,17 +1,17 @@
-//! A book's own fonts are loaded by Blitz from its `@font-face` rules, so the
-//! engine has to (a) tell the reader which families the book provides and (b)
-//! be able to ignore them. Ignoring them must work on an open document:
-//! KOReader toggles the setting from the typeset menu, and a reopen of a large
-//! book for it would be a multi-second freeze.
-//!
-//! The synthetic book embeds a monospace font, which is the clearest possible
-//! signal: with the book's font a page holds fewer characters than with the
-//! reader's proportional font, so both the page count and the first page's text
-//! change.
-//!
-//! The rules live in a *linked* stylesheet, because that is what Calibre and
-//! most publishers produce: the `@font-face` is not in the chapter HTML at all,
-//! it is fetched by `EpubNet` when Blitz parses the stylesheet.
+// A book's own fonts are loaded by Blitz from its `@font-face` rules, so the
+// engine has to (a) tell the reader which families the book provides and (b)
+// be able to ignore them. Ignoring them must work on an open document:
+// KOReader toggles the setting from the typeset menu, and a reopen of a large
+// book for it would be a multi-second freeze.
+//
+// The synthetic book embeds a monospace font, which is the clearest possible
+// signal: with the book's font a page holds fewer characters than with the
+// reader's proportional font, so both the page count and the first page's text
+// change.
+//
+// The rules live in a *linked* stylesheet, because that is what Calibre and
+// most publishers produce: the `@font-face` is not in the chapter HTML at all,
+// it is fetched by `EpubNet` when Blitz parses the stylesheet.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

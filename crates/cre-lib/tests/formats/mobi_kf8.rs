@@ -1,9 +1,9 @@
-//! MOBI 6 and KF8/AZW3 integration tests.
-//!
-//! These need a real book of each kind and no such fixture is committed (the
-//! ones we test with are copyrighted), so each test skips when the file is not
-//! there. Point `CRE_MOBI_TEST_FILE` / `CRE_KF8_TEST_FILE` at one, or rely on
-//! `$HOME/can.mobi` and `$HOME/yuan.azw3`.
+// MOBI 6 and KF8/AZW3 integration tests.
+//
+// These need a real book of each kind and no such fixture is committed (the
+// ones we test with are copyrighted), so each test skips when the file is not
+// there. Point `CRE_MOBI_TEST_FILE` / `CRE_KF8_TEST_FILE` at one, or rely on
+// `$HOME/can.mobi` and `$HOME/yuan.azw3`.
 
 use std::path::{Path, PathBuf};
 

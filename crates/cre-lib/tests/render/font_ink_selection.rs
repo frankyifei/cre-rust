@@ -1,11 +1,11 @@
-//! Regression guard: selection boxes must follow the glyph ink that is
-//! actually painted, not parley's quantized line box. For fonts whose outlines
-//! sit below their typographic metrics, the old box started several pixels
-//! above the visible text (reported as 3px on 3.epub).
-//!
-//! This test builds a font whose declared ascent/descent are much smaller than
-//! its glyph outlines, then compares the reported text box with the dark rows
-//! on the rendered page.
+// Regression guard: selection boxes must follow the glyph ink that is
+// actually painted, not parley's quantized line box. For fonts whose outlines
+// sit below their typographic metrics, the old box started several pixels
+// above the visible text (reported as 3px on 3.epub).
+//
+// This test builds a font whose declared ascent/descent are much smaller than
+// its glyph outlines, then compares the reported text box with the dark rows
+// on the rendered page.
 
 use std::path::Path;
 

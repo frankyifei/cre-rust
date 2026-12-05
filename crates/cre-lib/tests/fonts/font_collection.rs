@@ -1,18 +1,18 @@
-//! Font collections (TTC/OTC): the selected family must be the one used.
-//!
-//! A collection holds several families in one file, and every generator asks for
-//! the *generic* family (`serif`). The generic lists used to be in registration
-//! order, so a collection always resolved to its first face: KOReader listed the
-//! faces (FreeType does that) but picking one changed nothing, because only the
-//! file path was passed down.
-//!
-//! `DocumentOptions::font_family` now puts the chosen family first. These tests
-//! build a two-face collection out of two system fonts and check that
-//!
-//! * each family renders exactly like the standalone font it came from, and
-//! * changing the family on an open document (`relayout`, which is what an EPUB
-//!   does when only the face changes) rebuilds the font context even though the
-//!   file path stays the same.
+// Font collections (TTC/OTC): the selected family must be the one used.
+//
+// A collection holds several families in one file, and every generator asks for
+// the *generic* family (`serif`). The generic lists used to be in registration
+// order, so a collection always resolved to its first face: KOReader listed the
+// faces (FreeType does that) but picking one changed nothing, because only the
+// file path was passed down.
+//
+// `DocumentOptions::font_family` now puts the chosen family first. These tests
+// build a two-face collection out of two system fonts and check that
+//
+// * each family renders exactly like the standalone font it came from, and
+// * changing the family on an open document (`relayout`, which is what an EPUB
+//   does when only the face changes) rebuilds the font context even though the
+//   file path stays the same.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

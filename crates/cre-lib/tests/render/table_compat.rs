@@ -1,16 +1,16 @@
-//! The table compatibility rewrites: declared cell sizes are floors, and a
-//! `<caption>` must survive.
-//!
-//! Both were written for Blitz 0.3.0-beta.4: it treated `td { width }`/`height`
-//! as the row's exact size (cells collapsed, rows painted over each other) and
-//! its table layout dropped `<caption>` entirely.
-//!
-//! The equivalence test below is the guard: for the same document, CSS that
-//! declares `width`/`height` on a cell must lay out exactly like the same CSS
-//! written as `min-width`/`min-height` (what a browser does). It fails while
-//! upstream treats the declaration as exact and the rewrite is missing, and it
-//! still passes (without the rewrite) once upstream treats it as a floor - that
-//! is the signal to delete the rewrite.
+// The table compatibility rewrites: declared cell sizes are floors, and a
+// `<caption>` must survive.
+//
+// Both were written for Blitz 0.3.0-beta.4: it treated `td { width }`/`height`
+// as the row's exact size (cells collapsed, rows painted over each other) and
+// its table layout dropped `<caption>` entirely.
+//
+// The equivalence test below is the guard: for the same document, CSS that
+// declares `width`/`height` on a cell must lay out exactly like the same CSS
+// written as `min-width`/`min-height` (what a browser does). It fails while
+// upstream treats the declaration as exact and the rewrite is missing, and it
+// still passes (without the rewrite) once upstream treats it as a floor - that
+// is the signal to delete the rewrite.
 use std::path::{Path, PathBuf};
 
 use cre_lib::{Document, DocumentOptions};

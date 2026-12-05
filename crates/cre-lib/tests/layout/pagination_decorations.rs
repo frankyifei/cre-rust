@@ -1,14 +1,14 @@
-//! A page break must keep a block's own top padding and border.
-//!
-//! Line boxes are converted with the block's `padding + border` inset, and the
-//! first line's `visual_top` reaches up to the block's border-box top, so a
-//! break at that block starts the page at the decoration and the text sits
-//! `padding + border` below the page margin. This is engine behaviour that the
-//! pure paginator only sees as geometry, so it is tested here.
-//!
-//! Also pins that a chunk whose only content is a picture is one page with the
-//! picture on it (an image-only page), which the block branch of the paginator
-//! exists for.
+// A page break must keep a block's own top padding and border.
+//
+// Line boxes are converted with the block's `padding + border` inset, and the
+// first line's `visual_top` reaches up to the block's border-box top, so a
+// break at that block starts the page at the decoration and the text sits
+// `padding + border` below the page margin. This is engine behaviour that the
+// pure paginator only sees as geometry, so it is tested here.
+//
+// Also pins that a chunk whose only content is a picture is one page with the
+// picture on it (an image-only page), which the block branch of the paginator
+// exists for.
 
 use std::path::{Path, PathBuf};
 

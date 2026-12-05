@@ -1,9 +1,9 @@
-//! Pagination must keep images whole.
-//!
-//! Pagination used to walk only text line boxes, so a block image taller than
-//! the remaining page space was painted once and clipped: the rest of the
-//! image never appeared on any page. Images are now pagination units, and an
-//! image taller than a page is scaled to fit one (as crengine does).
+// Pagination must keep images whole.
+//
+// Pagination used to walk only text line boxes, so a block image taller than
+// the remaining page space was painted once and clipped: the rest of the
+// image never appeared on any page. Images are now pagination units, and an
+// image taller than a page is scaled to fit one (as crengine does).
 
 use std::path::{Path, PathBuf};
 

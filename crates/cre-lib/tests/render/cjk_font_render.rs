@@ -1,14 +1,14 @@
-//! Regression guard for glyph rasterization cost.
-//!
-//! The rasterizer used to be `fontdue::Font::from_bytes`, which outlines every
-//! glyph in the font while parsing it. For a CJK font (NotoSansCJKsc: 16 MB,
-//! ~65k glyphs) that measured 307 MB of RSS and 0.63 s for a single page,
-//! which is an instant OOM on a 256 MB Kindle PW2 — the device showed
-//! `Out of memory: Kill process ... (reader.lua)` right after the first page
-//! that used the CJK fallback font.
-//!
-//! Rasterization now goes through `ttf-parser` (table directory only, glyphs
-//! outlined on demand), so a page of Chinese text must stay far below that.
+// Regression guard for glyph rasterization cost.
+//
+// The rasterizer used to be `fontdue::Font::from_bytes`, which outlines every
+// glyph in the font while parsing it. For a CJK font (NotoSansCJKsc: 16 MB,
+// ~65k glyphs) that measured 307 MB of RSS and 0.63 s for a single page,
+// which is an instant OOM on a 256 MB Kindle PW2 — the device showed
+// `Out of memory: Kill process ... (reader.lua)` right after the first page
+// that used the CJK fallback font.
+//
+// Rasterization now goes through `ttf-parser` (table directory only, glyphs
+// outlined on demand), so a page of Chinese text must stay far below that.
 
 use std::path::{Path, PathBuf};
 
