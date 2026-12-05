@@ -25,8 +25,8 @@ use crate::page_breaks;
 use crate::xpointer;
 use crate::{
     ActiveChunk, BackgroundLayout, ChunkLayout, ChunkSource, ContentBox, Document, DocumentOptions,
-    FixedLayout, FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, PageMargins, PageWindow,
-    StageTimer, collect_anchor_maps, collect_content_boxes, collect_image_nodes,
+    FixedLayout, FontBlob, LayoutPhase, LineBox, LineEntry, LocalPage, MemoryPolicy, PageMargins,
+    PageWindow, StageTimer, collect_anchor_maps, collect_content_boxes, collect_image_nodes,
     collect_line_flows, collect_lines, collect_math_boxes, contains_ignore_ascii_case,
     create_document, css_page_geometry, document_css_for_svg, extend_lines_for_math,
     first_non_blank_line_flow, line_has_text, page_for_node, page_for_spine_node, paginate,
@@ -249,28 +249,27 @@ impl LayoutParams {
     }
 }
 
-struct ChunkLayoutPass {
+/// Everything a layout worker needs from the document, without borrowing it.
+/// `Document` owns `RefCell` caches and is not `Send`, so a pass snapshots the
+/// immutable inputs once and the worker owns the snapshot.
+#[derive(Clone)]
+pub(crate) struct ChunkLayoutContext {
     sources: Arc<[ChunkSource]>,
     base_url: String,
     net: Arc<dyn NetProvider>,
     font_context: Arc<FontContext>,
     font_blobs: Vec<FontBlob>,
     resources: ResourceSource,
-    /// Whether the book's own `@font-face` fonts may be used.
     embedded_fonts: bool,
-    /// Per-chunk settings, resolved once: a fixed-layout chunk zeroes its page
-    /// margin and has its own page height.
     options: Vec<DocumentOptions>,
     margins: Vec<PageMargins>,
     fixed_heights: Vec<Option<f32>>,
-    /// Keeps concurrent layouts inside the memory the chunk planner assumed.
-    gate: LayoutMemoryGate,
-    trim: std::sync::Mutex<TrimGuard>,
+    memory: MemoryPolicy,
 }
 
-impl ChunkLayoutPass {
-    /// Resolves everything a pass needs from the document, once.
-    fn new(document: &Document, count: usize) -> Self {
+impl ChunkLayoutContext {
+    /// Resolves everything a pass needs, once.
+    pub(crate) fn resolve(document: &Document, count: usize) -> Self {
         let params = document.layout_params();
         let fixed_layout =
             |index: usize| document.fixed_layouts.get(index).and_then(|fixed| *fixed);
@@ -293,8 +292,24 @@ impl ChunkLayoutPass {
             fixed_heights: (0..count)
                 .map(|index| fixed_layout(index).map(|fixed| params.fixed_height(fixed)))
                 .collect(),
-            gate: LayoutMemoryGate::new(document.memory.layout_gate_limit()),
+            memory: document.memory,
+        }
+    }
+}
+
+struct ChunkLayoutPass {
+    context: ChunkLayoutContext,
+    /// Keeps concurrent layouts inside the memory the chunk planner assumed.
+    gate: LayoutMemoryGate,
+    trim: std::sync::Mutex<TrimGuard>,
+}
+
+impl ChunkLayoutPass {
+    fn new(context: ChunkLayoutContext) -> Self {
+        Self {
+            gate: LayoutMemoryGate::new(context.memory.layout_gate_limit()),
             trim: std::sync::Mutex::new(TrimGuard::new()),
+            context,
         }
     }
 
@@ -304,17 +319,17 @@ impl ChunkLayoutPass {
         index: usize,
     ) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageWindow>)> {
         layout_chunk_html(
-            &self.sources[index].text()?,
+            &self.context.sources[index].text()?,
             index,
-            &self.base_url,
-            self.net.clone(),
-            self.font_context.clone(),
-            &self.font_blobs,
-            &self.options[index],
-            self.margins[index],
-            self.fixed_heights[index],
-            &self.resources,
-            self.embedded_fonts,
+            &self.context.base_url,
+            self.context.net.clone(),
+            self.context.font_context.clone(),
+            &self.context.font_blobs,
+            &self.context.options[index],
+            self.context.margins[index],
+            self.context.fixed_heights[index],
+            &self.context.resources,
+            self.context.embedded_fonts,
         )
     }
 
@@ -1009,7 +1024,7 @@ impl Document {
         let cancel_source = Arc::clone(&cancel);
         // The pass owns everything the worker needs; `Document` itself is not
         // `Send`, and both memory safeguards travel with the pass.
-        let pass = ChunkLayoutPass::new(self, self.sources.len());
+        let pass = ChunkLayoutPass::new(ChunkLayoutContext::resolve(self, self.sources.len()));
         let total = indices.len();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -1172,7 +1187,7 @@ impl Document {
             return Ok(());
         }
         let anchor = self.current_anchor();
-        let pass = ChunkLayoutPass::new(self, self.sources.len());
+        let pass = ChunkLayoutPass::new(ChunkLayoutContext::resolve(self, self.sources.len()));
         for index in missing {
             // Only the page metadata is needed here; the DOM of the chunk that
             // is on screen stays the active one.
@@ -1235,7 +1250,7 @@ impl Document {
             .unwrap_or(0);
         // Everything the pass needs, resolved once: options, margins, page
         // heights and the two memory safeguards.
-        let pass = ChunkLayoutPass::new(self, count);
+        let pass = ChunkLayoutPass::new(ChunkLayoutContext::resolve(self, count));
         let pass_started = std::time::Instant::now();
         let rss_before = resident_bytes();
         let (probe_layout, doc, lines, page_starts) = pass.layout(probe_index)?;
