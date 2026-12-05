@@ -4,7 +4,7 @@
 //! layout pass. They share `Document` with the lifecycle code in `mod.rs` but
 //! have no reason to live in the crate facade.
 
-use super::super::*;
+use super::*;
 
 impl Document {
     /// Rebuilds the flattened page list, TOC page numbers and page map from the
