@@ -23,6 +23,7 @@ mod page_boxes;
 mod page_table;
 #[cfg(test)]
 mod page_window_consistency;
+mod process_memory;
 mod render;
 mod search;
 mod svg;
@@ -41,6 +42,7 @@ use cre_book::chunk::{
 use cre_book::chunk::{available_memory_bytes, chunk_budgets, stream_single_document_chunks};
 use cre_book::memory::MemoryPolicy;
 use cre_book::normalize_path;
+#[cfg(test)]
 use cre_book::plate::normalize_page_images;
 use cre_book::{GeneratedResources, MapResources, ResourceSource, generated_resource};
 use cre_epub::{EpubBook, HtmlOptions, PageMapItem as RawPageMapItem, TocItem as RawTocItem};
@@ -311,22 +313,6 @@ pub struct PageLink {
     pub rects: Vec<TextBox>,
 }
 
-fn render_length_to_i64(value: f32) -> i64 {
-    if !value.is_finite() {
-        return 0;
-    }
-    let bounded = value.max(0.0).round();
-    bounded as i64
-}
-
-fn render_length_to_u64(value: f32) -> u64 {
-    if !value.is_finite() {
-        return 0;
-    }
-    let bounded = value.max(0.0).round();
-    bounded as u64
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageMapEntry {
     pub page: usize,
@@ -396,14 +382,6 @@ struct TocAnchorId {
 /// chunks were priced as whole documents.
 const CHUNK_DOM_BYTES_PER_HTML_BYTE: usize = cre_book::memory::WIDE.chunk_dom_bytes_per_html_byte;
 
-/// The reserve the low-memory check assumes, scaled to the device.
-///
-/// A thin view of [`MemoryPolicy::layout_reserve`], kept for the diagnostics
-/// that price a document against a hypothetical amount of free memory.
-fn layout_reserve(available: usize) -> usize {
-    MemoryPolicy::with_available(Some(available)).layout_reserve()
-}
-
 /// Decoded image bytes that live next to one chunk's DOM on the in-memory
 /// resource path (MOBI, AZW3/KF8, FB2).
 ///
@@ -441,55 +419,6 @@ impl ChunkSink {
             .extend(cre_book::image_sources_in(&html));
         self.sources.push(ChunkSource::new(html));
         Ok(())
-    }
-}
-
-/// Returns freed heap pages to the OS. Building a chunk's DOM/parley layout
-/// allocates and frees tens of megabytes; glibc keeps those arenas resident,
-/// which matters on a 256 MB device where the next page render can then OOM.
-///
-fn trim_memory() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    unsafe {
-        // `CRE_NO_TRIM=1` isolates the cost of trimming on a device: glibc walks
-        // every arena and madvises the free spans.
-        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *ENABLED.get_or_init(|| std::env::var_os("CRE_NO_TRIM").is_none()) {
-            let profile = std::env::var_os("CRE_LAYOUT_PROFILE").is_some();
-            let started = std::time::Instant::now();
-            libc::malloc_trim(0);
-            if profile {
-                eprintln!(
-                    "profile trim: {:.2}ms rss={}kB",
-                    started.elapsed().as_secs_f64() * 1000.0,
-                    resident_bytes().unwrap_or(0) / 1024
-                );
-            }
-        }
-    }
-}
-
-/// Resident set size in bytes, where the platform makes it cheap to read.
-fn resident_bytes() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        let pages: u64 = std::fs::read_to_string("/proc/self/statm")
-            .ok()?
-            .split_whitespace()
-            .nth(1)?
-            .parse()
-            .ok()?;
-        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        let page_size = if page_size > 0 {
-            page_size as u64
-        } else {
-            4096
-        };
-        Some(pages * page_size)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
     }
 }
 
@@ -1224,122 +1153,6 @@ impl Document {
     }
 }
 
-/// Collects the images a page carries only as a size placeholder, with the
-/// page-local device rectangle each one occupies.
-///
-/// The placeholder gave layout the image's exact intrinsic size, so the
-/// element box here is the box the real image must fill. The original bytes are
-/// read from `resources` (the same data `getImageDataFromPosition` returns).
-#[allow(clippy::too_many_arguments)]
-fn collect_placed_images(
-    doc: &HtmlDocument,
-    image_nodes: &[NodeId],
-    page_bottom: f32,
-    scale: f32,
-    offset_x: f32,
-    offset_y: f32,
-    images: &ImageRaster,
-    resources: &ResourceSource,
-    base_url: &str,
-    out: &mut Vec<cre_paint::PlacedImage>,
-) {
-    let root = doc.root_element();
-    for &id in image_nodes {
-        place_image_node(
-            doc,
-            root.with(id),
-            page_bottom,
-            scale,
-            offset_x,
-            offset_y,
-            images,
-            resources,
-            base_url,
-            out,
-        );
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn place_image_node(
-    doc: &HtmlDocument,
-    node: &Node,
-    page_bottom: f32,
-    scale: f32,
-    offset_x: f32,
-    offset_y: f32,
-    images: &ImageRaster,
-    resources: &ResourceSource,
-    base_url: &str,
-    out: &mut Vec<cre_paint::PlacedImage>,
-) {
-    let Some(src) = node_attr(node, "src") else {
-        return;
-    };
-    {
-        let resolved = if src.contains("://") {
-            src.to_string()
-        } else if src.starts_with('/') {
-            format!("{}{}", base_url.trim_end_matches('/'), src)
-        } else {
-            format!("{base_url}{src}")
-        };
-        let (key, _) = href_key(&resolved);
-        let key = key.strip_prefix("binary/").unwrap_or(&key);
-        let key = resources.key_for(key);
-        // A plain oversized image is a size placeholder (painted with `fill`);
-        // a generated page-fit wrapper is a transparent page-sized SVG whose
-        // real picture is painted inside it with `contain`.
-        let placed = images
-            .placeheld_size(&key)
-            .and_then(|(width, height)| {
-                resources
-                    .get(&key)
-                    .map(|bytes| (bytes, width, height, cre_paint::ImageFit::Fill))
-            })
-            .or_else(|| {
-                // A generated key is flat (`cre-page-fit-N`), while a standalone
-                // document resolves its `src` against the document's directory,
-                // so the key arrives as a full file path there.
-                let fit = images.page_fit_image(&key).or_else(|| {
-                    key.rsplit('/')
-                        .next()
-                        .and_then(|name| images.page_fit_image(name))
-                })?;
-                let bytes = resources.get(&fit.source)?;
-                Some((
-                    bytes,
-                    fit.width,
-                    fit.height,
-                    if fit.contain {
-                        cre_paint::ImageFit::Contain
-                    } else {
-                        cre_paint::ImageFit::Fill
-                    },
-                ))
-            });
-        if let Some((bytes, intrinsic_width, intrinsic_height, fit)) = placed {
-            for rect in doc.node_client_rects(node.id) {
-                let top = rect.y as f32;
-                let bottom = top + rect.height as f32;
-                if bottom <= 0.0 || top >= page_bottom || rect.width <= 0.0 || rect.height <= 0.0 {
-                    continue;
-                }
-                out.push(cre_paint::PlacedImage {
-                    x: rect.x as f32 * scale + offset_x,
-                    y: top * scale + offset_y,
-                    width: rect.width as f32 * scale,
-                    height: rect.height as f32 * scale,
-                    intrinsic_width,
-                    intrinsic_height,
-                    fit,
-                    bytes: bytes.clone(),
-                });
-            }
-        }
-    }
-}
-
 pub fn resolve_font_paths(options: &DocumentOptions) -> Result<Vec<PathBuf>> {
     let main_path = open::resolve_font_path(options)?;
     let mut paths = vec![main_path];
@@ -1459,26 +1272,16 @@ pub(crate) use dom::*;
 pub(crate) use geometry::{StageTimer, collect_lines, paginate};
 pub(crate) use hyperlinks::*;
 pub(crate) use image_boxes::placed_image_area;
-pub(crate) use mathml::{base_style_block_is_marker, fit_stretched_fences};
+pub(crate) use mathml::fit_stretched_fences;
 pub(crate) use open::{detect_format, epub_cover_image, validate_options};
 pub(crate) use page_boxes::{
     css_page_geometry, page_for_node, page_for_spine_node, selection_box_span,
 };
+pub(crate) use process_memory::{resident_bytes, trim_memory};
+pub(crate) use render::{render_length_to_i64, render_length_to_u64};
 pub(crate) use style::*;
 pub(crate) use svg::*;
 pub use svg::{render_svg_image, render_svg_image_fit};
-
-/// Position of the last case-insensitive occurrence of an ASCII needle.
-fn rfind_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
-    let needle = needle.as_bytes();
-    if needle.is_empty() {
-        return Some(haystack.len());
-    }
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .rposition(|window| window.eq_ignore_ascii_case(needle))
-}
 
 fn create_document(
     html: &str,
@@ -1692,103 +1495,6 @@ fn create_document(
     doc
 }
 
-fn strip_author_styles(html: &str) -> String {
-    let bytes = remove_style_blocks(html.as_bytes().to_vec());
-    let bytes = remove_link_stylesheets(bytes);
-    String::from_utf8(bytes).unwrap_or_else(|_| html.to_string())
-}
-
-fn lower_ascii(bytes: &[u8]) -> Vec<u8> {
-    let mut out = bytes.to_vec();
-    for value in out.iter_mut() {
-        if *value >= b'A' && *value <= b'Z' {
-            *value += 32;
-        }
-    }
-    out
-}
-
-fn find_case_insensitive(haystack: &[u8], needle_lower: &[u8], from: usize) -> Option<usize> {
-    if needle_lower.is_empty() {
-        return Some(from);
-    }
-    if from > haystack.len() || from + needle_lower.len() > haystack.len() {
-        return None;
-    }
-    let upper = haystack.len() - needle_lower.len();
-    (from..=upper).find(|start| {
-        needle_lower
-            .iter()
-            .enumerate()
-            .all(|(offset, needle)| haystack[start + offset].to_ascii_lowercase() == *needle)
-    })
-}
-
-fn contains_in_range(haystack: &[u8], needle_lower: &[u8], start: usize, end: usize) -> bool {
-    find_case_insensitive(haystack, needle_lower, start).is_some_and(|position| position <= end)
-}
-
-fn remove_range(bytes: &[u8], start: usize, end: usize) -> Vec<u8> {
-    let end = end.min(bytes.len());
-    let start = start.min(end);
-    let mut out = Vec::with_capacity(bytes.len().saturating_sub(end - start));
-    out.extend(bytes[..start].iter());
-    out.extend(bytes[end..].iter());
-    out
-}
-
-fn remove_style_blocks(bytes: Vec<u8>) -> Vec<u8> {
-    let mut current = bytes;
-    let mut search_from = 0usize;
-    loop {
-        let lower = lower_ascii(&current);
-        let Some(start) = find_case_insensitive(&lower, b"<style", search_from) else {
-            break;
-        };
-        // Style tags in our generated chunks may carry attributes.
-        let Some(open_end) = find_case_insensitive(&lower, b">", start) else {
-            break;
-        };
-        let Some(close_tag) = find_case_insensitive(&lower, b"</style>", open_end) else {
-            break;
-        };
-        let close = close_tag + b"</style>".len();
-        if base_style_block_is_marker(&current[open_end + 1..close_tag]) {
-            // Our generated base typography CSS (font size, line height,
-            // page padding) must survive "disable embedded styles": it is
-            // our render parameter, not author styling. Keep and continue
-            // searching after it.
-            search_from = close;
-        } else {
-            current = remove_range(&current, start, close);
-            search_from = 0;
-        }
-    }
-    current
-}
-
-fn remove_link_stylesheets(bytes: Vec<u8>) -> Vec<u8> {
-    let mut current = bytes;
-    let mut start = 0usize;
-    loop {
-        let lower = lower_ascii(&current);
-        let Some(tag_start) = find_case_insensitive(&lower, b"<link", start) else {
-            break;
-        };
-        let Some(tag_end) = find_case_insensitive(&lower, b">", tag_start) else {
-            break;
-        };
-        let is_stylesheet_link = contains_in_range(&lower, b"stylesheet", tag_start, tag_end)
-            || contains_in_range(&lower, b"text/css", tag_start, tag_end);
-        if is_stylesheet_link {
-            current = remove_range(&current, tag_start, tag_end + 1);
-            continue;
-        }
-        start = tag_end + 1;
-    }
-    current
-}
-
 /// Whether a line carries non-whitespace text.
 ///
 /// `first_non_blank_line_flow` runs once per page over the chunk's whole line
@@ -1903,27 +1609,6 @@ mod layout_plan_tests {
     fn unknown_memory_keeps_the_whole_book() {
         assert_eq!(plan_chunk_bytes(4 * MB, None), usize::MAX);
     }
-}
-
-/// Wraps the picture-only parts of a document into page-fit plates.
-///
-/// Called before the document is split into chunks, so the generated
-/// `cre-page-fit-N` keys are in place for every chunk and the chunk budgets see
-/// the small wrapper instead of the picture.
-fn prepare_page_images(
-    body: String,
-    resources: &ResourceSource,
-    options: &DocumentOptions,
-    svg: &Arc<ImageRaster>,
-) -> String {
-    let available = (
-        options.width as f32 - options.page_margin * 2.0,
-        options.height as f32 - options.page_margin * 2.0,
-    );
-    let mut page_fit = HashMap::new();
-    let body = normalize_page_images(body, resources, available, &mut page_fit);
-    svg.set_page_fit_images(page_fit);
-    body
 }
 
 #[cfg(test)]

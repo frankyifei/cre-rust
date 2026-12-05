@@ -7,7 +7,7 @@
 
 use std::borrow::Cow;
 
-use crate::{FixedLayout, rfind_ignore_ascii_case};
+use crate::{FixedLayout, mathml::base_style_block_is_marker};
 
 pub(crate) fn normalize_family_name(name: &str) -> String {
     name.chars()
@@ -473,10 +473,122 @@ pub(crate) fn parse_fixed_layout(html: &str) -> Option<FixedLayout> {
 /// HTML parser drop the block, so standalone documents lost the base typography
 /// and the MathML styles while generated chunk HTML - built with a head of our
 /// own - did not.
+fn rfind_ignore_ascii_case(haystack: &str, needle: &str) -> Option<usize> {
+    let needle = needle.as_bytes();
+    if needle.is_empty() {
+        return Some(haystack.len());
+    }
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .rposition(|window| window.eq_ignore_ascii_case(needle))
+}
+
 pub(crate) fn insert_style(html: &mut String, css: &str) {
     let block = format!("<style>{css}</style>");
     let at = rfind_ignore_ascii_case(html, "</head>")
         .or_else(|| rfind_ignore_ascii_case(html, "</body>"))
         .unwrap_or(html.len());
     html.insert_str(at, &block);
+}
+
+pub(crate) fn strip_author_styles(html: &str) -> String {
+    let bytes = remove_style_blocks(html.as_bytes().to_vec());
+    let bytes = remove_link_stylesheets(bytes);
+    String::from_utf8(bytes).unwrap_or_else(|_| html.to_string())
+}
+
+fn lower_ascii(bytes: &[u8]) -> Vec<u8> {
+    let mut out = bytes.to_vec();
+    for value in out.iter_mut() {
+        if *value >= b'A' && *value <= b'Z' {
+            *value += 32;
+        }
+    }
+    out
+}
+
+pub(crate) fn find_case_insensitive(
+    haystack: &[u8],
+    needle_lower: &[u8],
+    from: usize,
+) -> Option<usize> {
+    if needle_lower.is_empty() {
+        return Some(from);
+    }
+    if from > haystack.len() || from + needle_lower.len() > haystack.len() {
+        return None;
+    }
+    let upper = haystack.len() - needle_lower.len();
+    (from..=upper).find(|start| {
+        needle_lower
+            .iter()
+            .enumerate()
+            .all(|(offset, needle)| haystack[start + offset].to_ascii_lowercase() == *needle)
+    })
+}
+
+fn contains_in_range(haystack: &[u8], needle_lower: &[u8], start: usize, end: usize) -> bool {
+    find_case_insensitive(haystack, needle_lower, start).is_some_and(|position| position <= end)
+}
+
+fn remove_range(bytes: &[u8], start: usize, end: usize) -> Vec<u8> {
+    let end = end.min(bytes.len());
+    let start = start.min(end);
+    let mut out = Vec::with_capacity(bytes.len().saturating_sub(end - start));
+    out.extend(bytes[..start].iter());
+    out.extend(bytes[end..].iter());
+    out
+}
+
+fn remove_style_blocks(bytes: Vec<u8>) -> Vec<u8> {
+    let mut current = bytes;
+    let mut search_from = 0usize;
+    loop {
+        let lower = lower_ascii(&current);
+        let Some(start) = find_case_insensitive(&lower, b"<style", search_from) else {
+            break;
+        };
+        // Style tags in our generated chunks may carry attributes.
+        let Some(open_end) = find_case_insensitive(&lower, b">", start) else {
+            break;
+        };
+        let Some(close_tag) = find_case_insensitive(&lower, b"</style>", open_end) else {
+            break;
+        };
+        let close = close_tag + b"</style>".len();
+        if base_style_block_is_marker(&current[open_end + 1..close_tag]) {
+            // Our generated base typography CSS (font size, line height,
+            // page padding) must survive "disable embedded styles": it is
+            // our render parameter, not author styling. Keep and continue
+            // searching after it.
+            search_from = close;
+        } else {
+            current = remove_range(&current, start, close);
+            search_from = 0;
+        }
+    }
+    current
+}
+
+fn remove_link_stylesheets(bytes: Vec<u8>) -> Vec<u8> {
+    let mut current = bytes;
+    let mut start = 0usize;
+    loop {
+        let lower = lower_ascii(&current);
+        let Some(tag_start) = find_case_insensitive(&lower, b"<link", start) else {
+            break;
+        };
+        let Some(tag_end) = find_case_insensitive(&lower, b">", tag_start) else {
+            break;
+        };
+        let is_stylesheet_link = contains_in_range(&lower, b"stylesheet", tag_start, tag_end)
+            || contains_in_range(&lower, b"text/css", tag_start, tag_end);
+        if is_stylesheet_link {
+            current = remove_range(&current, tag_start, tag_end + 1);
+            continue;
+        }
+        start = tag_end + 1;
+    }
+    current
 }

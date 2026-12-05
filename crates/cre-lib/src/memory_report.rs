@@ -10,10 +10,11 @@
 use std::fmt;
 
 use cre_book::chunk::LAYOUT_MEMORY_RESERVE;
+use cre_book::memory::MemoryPolicy;
 use cre_book::memory::memory_available_detail;
 use cre_book::memory::memory_total_bytes;
 
-use crate::{CHUNK_DOM_BYTES_PER_HTML_BYTE, ChunkSource, layout_reserve, resident_bytes};
+use crate::{CHUNK_DOM_BYTES_PER_HTML_BYTE, ChunkSource, resident_bytes};
 
 /// Bytes a page needs in the page index (line entries, page metadata and the
 /// first-line XPointer). A line entry is a node id, a byte offset and a page
@@ -402,6 +403,14 @@ chunks are laid out.</p>",
     html.push_str("<p class=\"small\">This open did not save a reading position for the book.</p>");
     html.push_str("</body></html>");
     html
+}
+
+/// The reserve the low-memory check assumes, scaled to the device.
+///
+/// A thin view of [`MemoryPolicy::layout_reserve`], kept for the diagnostics
+/// that price a document against a hypothetical amount of free memory.
+fn layout_reserve(available: usize) -> usize {
+    MemoryPolicy::with_available(Some(available)).layout_reserve()
 }
 
 #[cfg(test)]

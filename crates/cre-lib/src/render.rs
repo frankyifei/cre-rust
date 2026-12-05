@@ -464,3 +464,19 @@ impl Document {
         f(active)
     }
 }
+
+pub(crate) fn render_length_to_i64(value: f32) -> i64 {
+    if !value.is_finite() {
+        return 0;
+    }
+    let bounded = value.max(0.0).round();
+    bounded as i64
+}
+
+pub(crate) fn render_length_to_u64(value: f32) -> u64 {
+    if !value.is_finite() {
+        return 0;
+    }
+    let bounded = value.max(0.0).round();
+    bounded as u64
+}

@@ -6,8 +6,12 @@ use std::sync::Arc;
 use percent_encoding::percent_decode_str;
 
 use cre_book::ResourceSource;
+use cre_book::plate::normalize_page_images;
 
-use crate::{FontBlob, normalize_path, style::contains_ignore_ascii_case};
+use crate::{
+    DocumentOptions, FontBlob, HtmlDocument, Node, NodeId, dom::node_attr, href_key,
+    normalize_path, style::contains_ignore_ascii_case,
+};
 
 /// Rasterizes an SVG document into premultiplied RGBA bytes on a white background.
 ///
@@ -730,4 +734,141 @@ pub(crate) fn encode_png(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>
         writer.write_image_data(rgba).ok()?;
     }
     Some(out)
+}
+
+/// Collects the images a page carries only as a size placeholder, with the
+/// page-local device rectangle each one occupies.
+///
+/// The placeholder gave layout the image's exact intrinsic size, so the
+/// element box here is the box the real image must fill. The original bytes are
+/// read from `resources` (the same data `getImageDataFromPosition` returns).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_placed_images(
+    doc: &HtmlDocument,
+    image_nodes: &[NodeId],
+    page_bottom: f32,
+    scale: f32,
+    offset_x: f32,
+    offset_y: f32,
+    images: &ImageRaster,
+    resources: &ResourceSource,
+    base_url: &str,
+    out: &mut Vec<cre_paint::PlacedImage>,
+) {
+    let root = doc.root_element();
+    for &id in image_nodes {
+        place_image_node(
+            doc,
+            root.with(id),
+            page_bottom,
+            scale,
+            offset_x,
+            offset_y,
+            images,
+            resources,
+            base_url,
+            out,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn place_image_node(
+    doc: &HtmlDocument,
+    node: &Node,
+    page_bottom: f32,
+    scale: f32,
+    offset_x: f32,
+    offset_y: f32,
+    images: &ImageRaster,
+    resources: &ResourceSource,
+    base_url: &str,
+    out: &mut Vec<cre_paint::PlacedImage>,
+) {
+    let Some(src) = node_attr(node, "src") else {
+        return;
+    };
+    {
+        let resolved = if src.contains("://") {
+            src.to_string()
+        } else if src.starts_with('/') {
+            format!("{}{}", base_url.trim_end_matches('/'), src)
+        } else {
+            format!("{base_url}{src}")
+        };
+        let (key, _) = href_key(&resolved);
+        let key = key.strip_prefix("binary/").unwrap_or(&key);
+        let key = resources.key_for(key);
+        // A plain oversized image is a size placeholder (painted with `fill`);
+        // a generated page-fit wrapper is a transparent page-sized SVG whose
+        // real picture is painted inside it with `contain`.
+        let placed = images
+            .placeheld_size(&key)
+            .and_then(|(width, height)| {
+                resources
+                    .get(&key)
+                    .map(|bytes| (bytes, width, height, cre_paint::ImageFit::Fill))
+            })
+            .or_else(|| {
+                // A generated key is flat (`cre-page-fit-N`), while a standalone
+                // document resolves its `src` against the document's directory,
+                // so the key arrives as a full file path there.
+                let fit = images.page_fit_image(&key).or_else(|| {
+                    key.rsplit('/')
+                        .next()
+                        .and_then(|name| images.page_fit_image(name))
+                })?;
+                let bytes = resources.get(&fit.source)?;
+                Some((
+                    bytes,
+                    fit.width,
+                    fit.height,
+                    if fit.contain {
+                        cre_paint::ImageFit::Contain
+                    } else {
+                        cre_paint::ImageFit::Fill
+                    },
+                ))
+            });
+        if let Some((bytes, intrinsic_width, intrinsic_height, fit)) = placed {
+            for rect in doc.node_client_rects(node.id) {
+                let top = rect.y as f32;
+                let bottom = top + rect.height as f32;
+                if bottom <= 0.0 || top >= page_bottom || rect.width <= 0.0 || rect.height <= 0.0 {
+                    continue;
+                }
+                out.push(cre_paint::PlacedImage {
+                    x: rect.x as f32 * scale + offset_x,
+                    y: top * scale + offset_y,
+                    width: rect.width as f32 * scale,
+                    height: rect.height as f32 * scale,
+                    intrinsic_width,
+                    intrinsic_height,
+                    fit,
+                    bytes: bytes.clone(),
+                });
+            }
+        }
+    }
+}
+
+/// Wraps the picture-only parts of a document into page-fit plates.
+///
+/// Called before the document is split into chunks, so the generated
+/// `cre-page-fit-N` keys are in place for every chunk and the chunk budgets see
+/// the small wrapper instead of the picture.
+pub(crate) fn prepare_page_images(
+    body: String,
+    resources: &ResourceSource,
+    options: &DocumentOptions,
+    svg: &Arc<ImageRaster>,
+) -> String {
+    let available = (
+        options.width as f32 - options.page_margin * 2.0,
+        options.height as f32 - options.page_margin * 2.0,
+    );
+    let mut page_fit = HashMap::new();
+    let body = normalize_page_images(body, resources, available, &mut page_fit);
+    svg.set_page_fit_images(page_fit);
+    body
 }
