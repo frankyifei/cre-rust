@@ -242,7 +242,7 @@ impl Document {
                 // and one that inlines the rules.
                 cre_book::fonts::extend_unique(
                     &mut embedded_fonts,
-                    cre_epub::font_faces_in_stylesheets(&book),
+                    book.font_faces_in_stylesheets(),
                 );
                 let embedded_fonts_flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
                 let resource_provider = Arc::new(book.resource_provider);

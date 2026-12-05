@@ -644,6 +644,36 @@ impl EpubBook {
         })
     }
 
+    /// Path of the cover image declared by the OPF manifest, when the book
+    /// names one. The exact cover-image property wins; the id/filename
+    /// fallbacks stay here so `cre-lib` does not need to read the manifest.
+    pub fn cover_image_path(&self) -> Option<String> {
+        let item = self
+            .manifest
+            .iter()
+            .find(|item| {
+                item.properties
+                    .split_whitespace()
+                    .any(|property| property == "cover-image")
+            })
+            .or_else(|| {
+                self.manifest.iter().find(|item| {
+                    item.id.eq_ignore_ascii_case("cover")
+                        || item
+                            .href
+                            .rsplit('/')
+                            .next()
+                            .is_some_and(|name| name.to_ascii_lowercase().starts_with("cover"))
+                })
+            })?;
+        Some(normalize_path(&item.href))
+    }
+
+    /// Family names declared by the book stylesheet resources.
+    pub fn font_faces_in_stylesheets(&self) -> Vec<String> {
+        self.font_faces_in_stylesheets_impl()
+    }
+
     pub fn resource(&self, path: &str) -> Option<Vec<u8>> {
         let shared = self.resource_provider.get(path)?;
         Some((*shared).clone())
@@ -1467,30 +1497,34 @@ pub fn chunk_image_bytes(provider: &LazyResource, chunk_html: &str) -> usize {
 /// is laid out with are not in the chunk HTML at all: Blitz fetches them from
 /// the stylesheet through `cre_lib::EpubNet`. Reading them here keeps
 /// [`EpubBook::manifest`] the single source of truth for what the book brings.
-pub fn font_faces_in_stylesheets(book: &EpubBook) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for item in &book.manifest {
-        let is_css = item.media_type.eq_ignore_ascii_case("text/css")
-            || item.href.to_ascii_lowercase().ends_with(".css");
-        if !is_css {
-            continue;
-        }
-        // `ManifestItem::href` is already resolved against the OPF directory
-        // when the package is parsed.
-        let key = item.href.clone();
-        let Some(bytes) = book.resource_provider.get(&key) else {
-            continue;
-        };
-        for name in font_faces_in(&String::from_utf8_lossy(&bytes)) {
-            if !out
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(&name))
-            {
-                out.push(name);
+impl EpubBook {
+    fn font_faces_in_stylesheets_impl(&self) -> Vec<String> {
+        let book = self;
+
+        let mut out: Vec<String> = Vec::new();
+        for item in &book.manifest {
+            let is_css = item.media_type.eq_ignore_ascii_case("text/css")
+                || item.href.to_ascii_lowercase().ends_with(".css");
+            if !is_css {
+                continue;
+            }
+            // `ManifestItem::href` is already resolved against the OPF directory
+            // when the package is parsed.
+            let key = item.href.clone();
+            let Some(bytes) = book.resource_provider.get(&key) else {
+                continue;
+            };
+            for name in font_faces_in(&String::from_utf8_lossy(&bytes)) {
+                if !out
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(&name))
+                {
+                    out.push(name);
+                }
             }
         }
+        out
     }
-    out
 }
 
 /// Memory a chunk's text costs per byte of generated HTML (DOM nodes,

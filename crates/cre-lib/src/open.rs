@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 
-use cre_book::normalize_path;
 use cre_epub::EpubBook;
 
 use crate::{DocumentFormat, DocumentOptions};
@@ -92,23 +91,5 @@ pub(crate) fn resolve_font_path(options: &DocumentOptions) -> Result<PathBuf> {
 }
 
 pub(crate) fn epub_cover_image(book: &EpubBook) -> Option<String> {
-    let item = book
-        .manifest
-        .iter()
-        .find(|item| {
-            item.properties
-                .split_whitespace()
-                .any(|property| property == "cover-image")
-        })
-        .or_else(|| {
-            book.manifest.iter().find(|item| {
-                item.id.eq_ignore_ascii_case("cover")
-                    || item
-                        .href
-                        .rsplit('/')
-                        .next()
-                        .is_some_and(|name| name.to_ascii_lowercase().starts_with("cover"))
-            })
-        })?;
-    Some(normalize_path(&item.href))
+    book.cover_image_path()
 }
