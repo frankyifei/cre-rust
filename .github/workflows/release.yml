@@ -22,12 +22,14 @@ jobs:
         run: bash scripts/build-cre-lua-luajit-module.sh
       - name: Stage the artifact
         run: |
-          mkdir -p dist
-          cp target/release/libkoreader-cre.so dist/libkoreader-cre-linux-x86_64.so
+          mkdir -p dist/pkg
+          cp target/release/libkoreader-cre.so dist/pkg/libkoreader-cre.so
+          (cd dist/pkg && zip libkoreader-cre-linux-x86_64.zip libkoreader-cre.so)
+          mv dist/pkg/libkoreader-cre-linux-x86_64.zip dist/
       - uses: actions/upload-artifact@v7
         with:
           name: libkoreader-cre-linux-x86_64
-          path: dist/libkoreader-cre-linux-x86_64.so
+          path: dist/libkoreader-cre-linux-x86_64.zip
 
   kindle:
     name: kindle-pw2 module
@@ -58,13 +60,18 @@ jobs:
         run: bash scripts/build-cre-lua-luajit-module-arm-kindlepw2.sh
       - name: Stage the artifact
         run: |
-          mkdir -p dist
+          if ! command -v zip >/dev/null; then
+            apt-get update && apt-get install -y --no-install-recommends zip
+          fi
+          mkdir -p dist/pkg
           cp target-arm-kindlepw2-linux-gnueabi/armv7-unknown-linux-gnueabi/release/libkoreader-cre.so \
-             dist/libkoreader-cre-kindlepw2.so
+             dist/pkg/libkoreader-cre.so
+          (cd dist/pkg && zip libkoreader-cre-kindlepw2.zip libkoreader-cre.so)
+          mv dist/pkg/libkoreader-cre-kindlepw2.zip dist/
       - uses: actions/upload-artifact@v7
         with:
           name: libkoreader-cre-kindlepw2
-          path: dist/libkoreader-cre-kindlepw2.so
+          path: dist/libkoreader-cre-kindlepw2.zip
 
   release:
     name: publish
@@ -80,5 +87,5 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v3
         with:
-          files: dist/*.so
+          files: dist/*.zip
           generate_release_notes: true
