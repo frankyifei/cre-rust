@@ -45,6 +45,24 @@ jobs:
             fi
           done
 
+  build:
+    name: build (host module)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the desktop module
+        run: bash scripts/build-cre-lua-luajit-module.sh
+      - name: Upload the module
+        uses: actions/upload-artifact@v4
+        with:
+          name: libkoreader-cre-linux-x86_64
+          path: target/release/libkoreader-cre.so
+          retention-days: 14
+
   slop:
     name: deslop-please
     runs-on: ubuntu-latest
