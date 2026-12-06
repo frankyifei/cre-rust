@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  desktop:
+    name: linux-x86_64 module
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the desktop module
+        run: bash scripts/build-cre-lua-luajit-module.sh
+      - name: Stage the artifact
+        run: |
+          mkdir -p dist
+          cp target/release/libkoreader-cre.so dist/libkoreader-cre-linux-x86_64.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libkoreader-cre-linux-x86_64
+          path: dist/libkoreader-cre-linux-x86_64.so
+
+  kindle:
+    name: kindle-pw2 module
+    runs-on: ubuntu-latest
+    # The koxtoolchain lives in KOReader's official build image; hosted runners
+    # do not ship it, so the job runs inside the image KOReader itself uses.
+    container:
+      image: koreader/kokindle:6.0.0-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: armv7-unknown-linux-gnueabi
+      - uses: Swatinem/rust-cache@v2
+      - name: Locate the koxtoolchain
+        run: |
+          gcc="$(command -v arm-kindlepw2-linux-gnueabi-gcc || true)"
+          if [ -z "$gcc" ]; then
+            gcc="$(find / -name 'arm-kindlepw2-linux-gnueabi-gcc' -type f 2>/dev/null | head -n 1)"
+          fi
+          if [ -z "$gcc" ]; then
+            echo "error: arm-kindlepw2-linux-gnueabi-gcc not found in koreader/kokindle" >&2
+            exit 1
+          fi
+          echo "X_TOOLS=$(dirname "$(dirname "$gcc")")" >> "$GITHUB_ENV"
+      - name: Build the Kindle Paperwhite 2 module
+        run: bash scripts/build-cre-lua-luajit-module-arm-kindlepw2.sh
+      - name: Stage the artifact
+        run: |
+          mkdir -p dist
+          cp target-arm-kindlepw2-linux-gnueabi/armv7-unknown-linux-gnueabi/release/libkoreader-cre.so \
+             dist/libkoreader-cre-kindlepw2.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libkoreader-cre-kindlepw2
+          path: dist/libkoreader-cre-kindlepw2.so
+
+  release:
+    name: publish
+    needs: [desktop, kindle]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.so
+          generate_release_notes: true
