@@ -430,7 +430,7 @@ format has to provide.
 | `crates/cre-paint` | Paint commands, page bitmaps, color bitmaps |
 | `crates/cre-lua` | LuaJIT binding (`libkoreader-cre.so`) |
 | `crates/cre-render` | Command-line renderer for tests and debugging |
-| `scripts` | Host and Kindle build scripts |
+| `scripts` | Host and device build scripts |
 | `tools` | QEMU harness and KOReader debug plugin |
 | `fixtures` | Test books |
 
@@ -449,11 +449,12 @@ The detailed design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - DejaVu fonts in `/usr/share/fonts/truetype/dejavu/`.
 - Optional: a CJK font for the CJK tests.
 
-### Kindle build
+### Device builds
 
-- The KOReader `koxtoolchain` for `arm-kindlepw2-linux-gnueabi`.
+- The KOReader `koxtoolchain` for the target device family (for example
+  `arm-kindlepw2-linux-gnueabi` or `arm-kobo-linux-gnueabihf`).
 - See [koxtoolchain](https://github.com/koreader/koxtoolchain).
-- Default install path: `~/x-tools/arm-kindlepw2-linux-gnueabi`.
+- Default install path: `~/x-tools/<toolchain-prefix>`.
 
 ### QEMU harness
 
@@ -552,6 +553,26 @@ Reference sizes:
 | VFP, strict align | about 19.7 MB |
 | NEON (current device build) | about 19.8 MB |
 | Software float | about 19 MB |
+
+### Other device presets
+
+The Paperwhite 2 build above is one preset of a general koxtoolchain build
+script; the historical script is a thin wrapper around it:
+
+```sh
+./scripts/build-cre-lua-luajit-module-koxtoolchain.sh --help
+./scripts/build-cre-lua-luajit-module-koxtoolchain.sh kobo
+```
+
+Presets: `kindle` (Kindle 4 / Touch / Paperwhite 1), `kindlepw2`,
+`kindlehf` (FW 5.16.3+), `kobo` and `kobov5`. Each preset pins the
+compiler prefix, Rust target, float ABI and CPU flags of the matching
+KOReader target (mirroring koreader-base's `Makefile.defs`), writes to
+`target-<toolchain-prefix>/` and fails the build if the module needs a
+glibc symbol version beyond the family's bound (2.12/2.15 for the softfp
+and older Kobo families, 2.20/2.35 for the hard-float families). The
+module is deployed the same way on every platform:
+`koreader/libs/libkoreader-cre.so`.
 
 ### Deploy to the device
 
