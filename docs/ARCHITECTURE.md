@@ -53,6 +53,32 @@ spine item. The chunk size comes from a memory budget.
 | `cre-lua` | LuaJIT C API, document userdata, module functions |
 | `cre-render` | Small CLI that renders pages to PGM |
 
+## The engine seam
+
+`cre-lib` names the HTML/CSS/layout engine (Blitz), the text shaper (parley)
+and the paint-command list (`anyrender`) in exactly one module,
+`cre-lib/src/engine`. The rest of the crate imports through `crate::engine`,
+which the crate root re-exports. When the engine is upgraded, forked or
+replaced, the substitution and any adapters go in that module, never at the
+call sites.
+
+The surface must keep this contract:
+
+- chunk HTML in; line boxes, content boxes, forced breaks and text positions
+  out; no DOM types escape into `cre-paint`;
+- a per-block source-node map (which DOM text nodes fed the inline layout) -
+  visible navigation filters hidden text with it;
+- stable node identity for XPointers, which KOReader persists;
+- word boundaries and highlight geometry with the semantics selection and
+  word lookup compensate for (justification, hanging advance, RTL, CJK);
+- residency and latency characteristics the chunk planner calibrates against
+  (see `MEMORY.md`).
+
+`cre-paint` consumes only the scene command list and never depends on Blitz.
+CI fails if either rule is broken (`cargo tree` checks in `ci.yml`). The
+replacement options and the workaround inventory live in
+[`REFACTOR_PLAN.md`](REFACTOR_PLAN.md), section 7.
+
 ## The page model
 
 A `Document` holds:

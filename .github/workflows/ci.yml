@@ -29,6 +29,22 @@ jobs:
       - name: Check the Kindle target
         run: cargo check --workspace --target armv7-unknown-linux-gnueabihf
 
+      - name: Check the engine boundary
+        run: |
+          # cre-paint consumes only the scene command list, never Blitz types.
+          if cargo tree -p cre-paint -e normal --prefix none | grep -q '^blitz-'; then
+            echo 'error: cre-paint must not depend on Blitz crates' >&2
+            exit 1
+          fi
+          # Only cre-lib names the engine crates (docs/ARCHITECTURE.md, The engine seam).
+          for engine_crate in blitz-dom blitz-html blitz-paint blitz-traits parley; do
+            if cargo tree -i "$engine_crate" -e normal --depth 1 --prefix none \
+                | grep -E '^cre-' | grep -vq '^cre-lib '; then
+              echo "error: only cre-lib may depend on $engine_crate" >&2
+              exit 1
+            fi
+          done
+
   slop:
     name: deslop-please
     runs-on: ubuntu-latest

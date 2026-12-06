@@ -12,7 +12,8 @@
 //! commands out; a per-block source-node map for visible navigation
 //! (`TextLayout::source_nodes`); stable node identity for XPointers; and the
 //! residency and latency characteristics the chunk planner calibrates
-//! against.
+//! against. CI enforces the boundary with `cargo tree` checks: only this crate
+//! (via this module) may depend on the engine crates, and `cre-paint` must not.
 
 // Layout engine (HTML parsing, CSS, line boxes).
 pub(crate) use blitz_dom::node::TextLayout;
