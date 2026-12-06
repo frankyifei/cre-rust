@@ -441,6 +441,36 @@ fn document_maps_xpointer_to_page_coordinates() {
     assert!(x >= first.x && x <= first.x + first.width);
 }
 
+/// cre.cpp 09de958b returns the rect bottom alongside the position, so the
+/// reader can tell whether part of a highlight is in the view. The line box
+/// query reports the same top and bottom that the point is derived from.
+#[test]
+fn line_box_from_xpointer_reports_the_line_rect() {
+    require_resources();
+
+    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let xpointer = doc.xpointer_from_page(1).unwrap();
+    let (page, x, top, height) = doc
+        .line_box_from_xpointer(&xpointer)
+        .unwrap()
+        .expect("page xpointer should map to a line");
+
+    let boxes = doc.page_text_boxes(1).unwrap();
+    let first = boxes.first().expect("page 1 has no text boxes");
+    assert_eq!(page, 1);
+    assert_eq!(top, first.y);
+    assert_eq!(height, first.height);
+    assert!(x >= first.x && x <= first.x + first.width);
+
+    // point_from_xpointer still returns the mid-line point of the same line.
+    let (px, py) = doc
+        .point_from_xpointer(&xpointer)
+        .unwrap()
+        .expect("page xpointer should map to a point");
+    assert_eq!(px, x);
+    assert_eq!(py, top + height * 0.5);
+}
+
 /// Regression: a selection ending at the end of a line used to lose the
 /// last word (or more) when KOReader expanded the end to a whole word. The
 /// point for a line's end position sat on the line's top y, where the hit

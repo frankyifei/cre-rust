@@ -574,12 +574,14 @@ pub(crate) unsafe extern "C-unwind" fn doc_pos_from_xpointer(l: *mut lua_State) 
         let Some(xp) = arg_str(l, 2) else {
             push_int(l, 0);
             push_int(l, 0);
-            return 2;
+            push_int(l, 0);
+            return 3;
         };
         let Some(doc) = doc_ref_mut(l) else {
             push_int(l, 0);
             push_int(l, 0);
-            return 2;
+            push_int(l, 0);
+            return 3;
         };
         if let Some(inner) = doc.inner.as_mut() {
             let _ = inner.ensure_xpointer_layout(&xp);
@@ -587,24 +589,36 @@ pub(crate) unsafe extern "C-unwind" fn doc_pos_from_xpointer(l: *mut lua_State) 
         let Some(inner) = doc.inner.as_ref() else {
             push_int(l, 0);
             push_int(l, 0);
-            return 2;
+            push_int(l, 0);
+            return 3;
         };
-        let page = inner.page_from_xpointer(&xp).ok();
-        let point = inner.point_from_xpointer(&xp).ok().flatten();
-        let Some(page) = page else {
+        // An XPointer that does not resolve at all returns zeros, like
+        // cre.cpp when createXPointer() comes back null.
+        if inner.page_from_xpointer(&xp).is_err() {
             push_int(l, 0);
             push_int(l, 0);
-            return 2;
+            push_int(l, 0);
+            return 3;
+        }
+        let Some((line_page, x, top, height)) = inner.line_box_from_xpointer(&xp).ok().flatten()
+        else {
+            // cre.cpp returns -1 for x when the position resolves but has no
+            // rect (the node is not laid out, e.g. it is hidden).
+            push_int(l, 0);
+            push_int(l, -1);
+            push_int(l, 0);
+            return 3;
         };
-        let Some((x, y)) = point else {
-            push_int(l, 0);
-            push_int(l, 0);
-            return 2;
-        };
-        push_int(l, inner.page_start_y(page) + y.round() as i64);
+        // The resolved line can sit on a later page than the original
+        // XPointer when the walk skipped positions that are not visible.
+        let start = inner.page_start_y(line_page);
+        push_int(l, start + (top + height * 0.5).round() as i64);
         push_int(l, x.round() as i64);
+        // Also return the rect bottom: KOReader uses it to tell whether part
+        // of a highlight is inside the view (cre.cpp 09de958b).
+        push_int(l, start + (top + height).round() as i64);
     }
-    2
+    3
 }
 
 pub(crate) unsafe extern "C-unwind" fn doc_current_pos(l: *mut lua_State) -> c_int {

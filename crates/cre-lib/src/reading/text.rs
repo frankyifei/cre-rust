@@ -588,7 +588,10 @@ impl Document {
         })
     }
 
-    pub fn point_from_xpointer(&self, xpointer: &str) -> Result<Option<(f32, f32)>> {
+    /// The visual line a text position sits on: the page it belongs to, the x
+    /// of the character, and the line box top and height. A position that is
+    /// not inside a line walks forward to the next visible character.
+    pub fn line_box_from_xpointer(&self, xpointer: &str) -> Result<Option<(usize, f32, f32, f32)>> {
         // Walk forward to the next visible character when the position itself
         // is not inside a line (an XPointer at a block boundary, or one whose
         // node is not laid out). This used to recurse; a position that never
@@ -611,12 +614,7 @@ impl Document {
                     if let Ok(Some((x, _))) =
                         self.parley_segment_x_bounds(page, line_index, byte, next)
                     {
-                        // Mid-line, not the top edge: line boxes meet exactly
-                        // (the previous line's bottom equals this line's top),
-                        // and a hit test at that y belongs to the previous
-                        // line, which made word expansion read the previous
-                        // line's word.
-                        return Ok(Some((x, rect.y + rect.height * 0.5)));
+                        return Ok(Some((page, x, rect.y, rect.height)));
                     }
                     // The line has no parley geometry for this character; try
                     // the next visible one instead of estimating.
@@ -632,6 +630,16 @@ impl Document {
             current = next;
         }
         Ok(None)
+    }
+
+    pub fn point_from_xpointer(&self, xpointer: &str) -> Result<Option<(f32, f32)>> {
+        // Mid-line, not the top edge: line boxes meet exactly (the bottom of
+        // the previous line equals the top of this line), and a hit test at
+        // that y belongs to the previous line, which made word expansion read
+        // a word from the previous line.
+        Ok(self
+            .line_box_from_xpointer(xpointer)?
+            .map(|(_, x, y, height)| (x, y + height * 0.5)))
     }
 
     pub fn page_links(&self, page: usize, internal_only: bool) -> Result<Vec<PageLink>> {
