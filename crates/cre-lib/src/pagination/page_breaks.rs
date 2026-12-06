@@ -12,7 +12,7 @@
 //! `page-break-inside: avoid` is not implemented, nor are `left`/`right`
 //! forced verso semantics (they behave like `always`).
 
-use blitz_dom::{BaseDocument, Node};
+use crate::engine::{BaseDocument, Node, SelectorList};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum BreakDirection {
@@ -24,7 +24,7 @@ struct BreakRule {
     /// Parsed once per document. `BaseDocument::matches_selector` re-parses
     /// the selector string on every call, and this check runs for every
     /// element against every rule.
-    selectors: Vec<blitz_dom::SelectorList>,
+    selectors: Vec<SelectorList>,
     direction: BreakDirection,
 }
 
@@ -48,7 +48,7 @@ pub(crate) fn collect_forced_breaks(doc: &BaseDocument, root: &Node) -> Vec<f32>
     let rules: Vec<BreakRule> = specs
         .into_iter()
         .filter_map(|(selector_text, direction)| {
-            let selectors: Vec<blitz_dom::SelectorList> = selector_text
+            let selectors: Vec<SelectorList> = selector_text
                 .split(',')
                 .filter_map(|part| doc.try_parse_selector_list(part.trim()).ok())
                 .collect();

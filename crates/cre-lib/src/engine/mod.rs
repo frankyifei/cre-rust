@@ -1,0 +1,38 @@
+//! The engine seam: the one module that names the external HTML/CSS/layout,
+//! text-shaping and paint-command crates.
+//!
+//! Everything else in `cre-lib` reaches these items through this module (or
+//! the crate prelude, which re-exports it), so upgrading, forking or replacing
+//! the engine starts here instead of being an import hunt across the crate.
+//! When a replacement for an item is not a drop-in, put a small adapter in
+//! this module rather than changing the call sites.
+//!
+//! The surface must keep the contract documented in `docs/REFACTOR_PLAN.md`
+//! section 7: chunk HTML in; line/content boxes, text positions and paint
+//! commands out; a per-block source-node map for visible navigation
+//! (`TextLayout::source_nodes`); stable node identity for XPointers; and the
+//! residency and latency characteristics the chunk planner calibrates
+//! against.
+
+// Layout engine (HTML parsing, CSS, line boxes).
+pub(crate) use blitz_dom::node::TextLayout;
+pub(crate) use blitz_dom::{
+    BaseDocument, DocumentConfig, LocalName, Node, NodeId, Point, QualName, SelectorList,
+    StyleThreading, local_name, ns,
+};
+pub(crate) use blitz_html::HtmlDocument;
+pub(crate) use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
+pub(crate) use blitz_traits::shell::{ColorScheme, Viewport};
+
+// Text shaping and fonts.
+pub(crate) use parley::FontContext;
+pub(crate) use parley::FontData;
+pub(crate) use parley::editing::{Cursor, Selection as ParleySelection};
+pub(crate) use parley::fontique::{
+    Blob, Collection, CollectionOptions, FamilyId, GenericFamily, SourceCache,
+};
+pub(crate) use parley::layout::{Affinity, Cluster, PositionedLayoutItem};
+
+// Paint commands (the scene command list handed to `cre-paint`).
+pub(crate) use anyrender::Scene;
+pub(crate) use blitz_paint::paint_scene;

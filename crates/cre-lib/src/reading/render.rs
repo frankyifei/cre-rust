@@ -63,7 +63,7 @@ impl Document {
                 active.doc.set_viewport_scroll(Point { x: 0.0, y: 0.0 });
                 let (fit, offset_x, offset_y) = geometry.fixed_page_transform(fixed);
                 let scale = viewport_scale * fit;
-                blitz_paint::paint_scene(
+                paint_scene(
                     &mut scene,
                     &mut active.doc,
                     scale as f64,
@@ -128,7 +128,7 @@ impl Document {
                         &mut placed,
                     );
                 }
-                blitz_paint::paint_scene(
+                paint_scene(
                     &mut scene,
                     &mut active.doc,
                     viewport_scale as f64,
@@ -218,7 +218,7 @@ impl Document {
             active.doc.set_viewport_scroll(Point { x: 0.0, y: 0.0 });
             let (fit, offset_x, offset_y) = geometry.fixed_page_transform(fixed);
             let scale = viewport_scale * fit;
-            blitz_paint::paint_scene(
+            paint_scene(
                 &mut scene,
                 &mut active.doc,
                 scale as f64,
@@ -262,7 +262,7 @@ impl Document {
                     &mut placed,
                 );
             }
-            blitz_paint::paint_scene(
+            paint_scene(
                 &mut scene,
                 &mut active.doc,
                 viewport_scale as f64,

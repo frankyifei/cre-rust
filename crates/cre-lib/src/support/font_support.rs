@@ -7,9 +7,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::engine::{
+    Blob, Collection, CollectionOptions, FamilyId, FontContext, GenericFamily, SourceCache,
+};
 use anyhow::{Context, Result};
-use parley::FontContext;
-use parley::fontique::{Blob, Collection, CollectionOptions, FamilyId, GenericFamily, SourceCache};
 
 use crate::{DocumentOptions, style::normalize_family_name, support::open};
 

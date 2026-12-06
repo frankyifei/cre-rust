@@ -1,9 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::engine::{HtmlDocument, Node, NodeId, TextLayout};
 use anyhow::{Context, Result, bail};
-use blitz_dom::node::TextLayout;
-use blitz_dom::{Node, NodeId};
-use blitz_html::HtmlDocument;
 
 use crate::pagination::position::{PathSegment, TextPosition, parse_text_position};
 use crate::{

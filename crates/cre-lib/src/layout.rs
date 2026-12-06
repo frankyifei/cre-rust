@@ -6,8 +6,7 @@
 
 use std::sync::Arc;
 
-use blitz_traits::net::NetProvider;
-use parley::FontContext;
+use crate::engine::{FontContext, NetProvider};
 
 use cre_book::ResourceSource;
 

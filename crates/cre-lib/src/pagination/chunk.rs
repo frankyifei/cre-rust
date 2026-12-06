@@ -7,8 +7,8 @@
 
 use std::collections::HashMap;
 
+use crate::engine::NodeId;
 use anyhow::Context;
-use blitz_dom::NodeId;
 
 use crate::pagination::windows::PageWindow;
 use cre_book::html::attr_value;

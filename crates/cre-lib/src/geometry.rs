@@ -1,6 +1,6 @@
 //! Line collection, pagination mapping and the dev stage timer.
 
-use blitz_dom::Node;
+use crate::engine::{Node, PositionedLayoutItem};
 
 use crate::{ContentBox, LineBox, dom::is_replaced_element, pagination::windows::PageWindow};
 
@@ -72,7 +72,7 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
             let mut select_top = f32::INFINITY;
             let mut select_bottom = f32::NEG_INFINITY;
             for item in line.items() {
-                let parley::layout::PositionedLayoutItem::GlyphRun(run) = item else {
+                let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
                 let run_style = run.run();

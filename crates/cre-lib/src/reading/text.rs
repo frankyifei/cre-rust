@@ -537,7 +537,7 @@ impl Document {
                 let mut left = f32::INFINITY;
                 let mut right = f32::NEG_INFINITY;
                 for item in target_line.items() {
-                    let parley::PositionedLayoutItem::GlyphRun(run) = item else {
+                    let PositionedLayoutItem::GlyphRun(run) = item else {
                         continue;
                     };
                     for glyph in run.positioned_glyphs() {

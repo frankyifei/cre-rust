@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 mod document;
 mod dom;
+mod engine;
 mod geometry;
 mod layout;
 mod mathml;
@@ -16,13 +17,10 @@ mod paint;
 mod reading;
 mod support;
 
+pub(crate) use engine::*;
+
 use crate::pagination::page_table::{PageMeta, PageTable};
 use anyhow::{Context, Result, bail};
-use anyrender::Scene;
-use blitz_dom::{DocumentConfig, Node, NodeId, Point, StyleThreading};
-use blitz_html::HtmlDocument;
-use blitz_traits::net::NetProvider;
-use blitz_traits::shell::{ColorScheme, Viewport};
 use cre_book::chunk::{available_memory_bytes, chunk_budgets, stream_single_document_chunks};
 use cre_book::memory::MemoryPolicy;
 use cre_book::normalize_path;
@@ -40,12 +38,8 @@ use net::{EmptyNet, EpubNet, FileNet, MapNet};
 pub use cre_paint::ColorPageBitmap;
 pub use cre_paint::PageBitmap;
 use cre_text::{TextBook, TextHtmlOptions};
-use parley::FontContext;
-use parley::editing::{Cursor, Selection as ParleySelection};
 type ClippedLine = (usize, usize, TextBox, usize, usize);
 
-use parley::layout::Affinity;
-use parley::layout::Cluster;
 use percent_encoding::percent_decode_str;
 
 pub mod fonts;

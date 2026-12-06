@@ -1,9 +1,7 @@
 //! Page-box snapshots and page lookup from a laid-out chunk.
 
+use crate::engine::{ColorScheme, HtmlDocument, Node, NodeId, Viewport};
 use anyhow::{Context, Result};
-use blitz_dom::{Node, NodeId};
-use blitz_html::HtmlDocument;
-use blitz_traits::shell::{ColorScheme, Viewport};
 
 use crate::{
     ContentBox, LineBox, pagination::windows::PageWindow, pagination::windows::page_containing,

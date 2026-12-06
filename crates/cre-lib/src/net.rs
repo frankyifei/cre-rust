@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
+use crate::engine::{Bytes, NetHandler, NetProvider, Request};
 use cre_epub::LazyResource;
 use percent_encoding::percent_decode_str;
 

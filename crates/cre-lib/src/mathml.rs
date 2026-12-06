@@ -1,7 +1,6 @@
 //! MathML fence fitting helpers used after a chunk is laid out.
 
-use blitz_dom::NodeId;
-use blitz_html::HtmlDocument;
+use crate::engine::{HtmlDocument, LocalName, NodeId, QualName, local_name, ns};
 
 pub(crate) fn fit_stretched_fences(
     doc: &mut HtmlDocument,
@@ -13,9 +12,9 @@ pub(crate) fn fit_stretched_fences(
     if fences.is_empty() {
         return false;
     }
-    let glyph_attr = blitz_dom::LocalName::from("data-cre-fence");
-    let guess_attr = blitz_dom::LocalName::from("data-cre-fence-box");
-    let body_after_attr = blitz_dom::LocalName::from("data-cre-fence-body-after");
+    let glyph_attr = LocalName::from("data-cre-fence");
+    let guess_attr = LocalName::from("data-cre-fence-box");
+    let body_after_attr = LocalName::from("data-cre-fence-body-after");
     let mut updates: Vec<(NodeId, String)> = Vec::new();
     for fence in fences.iter() {
         let Some(element) = doc.get_node(*fence).and_then(|node| node.element_data()) else {
@@ -84,7 +83,7 @@ pub(crate) fn fit_stretched_fences(
         for (node, style) in updates {
             mutator.set_attribute(
                 node,
-                blitz_dom::QualName::new(None, blitz_dom::ns!(), blitz_dom::local_name!("style")),
+                QualName::new(None, ns!(), local_name!("style")),
                 &style,
             );
         }

@@ -23,7 +23,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 
-use parley::FontData;
+use crate::engine::FontData;
 
 /// Cap on cached glyph bounds. A map entry costs roughly 40 bytes (key, two
 /// `i16`s and hash-table overhead), keeping the cache within ~160 KiB - under

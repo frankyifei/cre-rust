@@ -10,8 +10,7 @@ use std::collections::HashMap;
 
 use crate::paint::page_boxes::node_attr;
 
-use blitz_dom::{Node, NodeId};
-use blitz_html::HtmlDocument;
+use crate::engine::{HtmlDocument, Node, NodeId};
 use percent_encoding::percent_decode_str;
 
 use crate::{
