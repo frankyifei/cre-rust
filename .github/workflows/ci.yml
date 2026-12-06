@@ -13,7 +13,7 @@ jobs:
     name: fmt / clippy / test / armv7
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -49,7 +49,7 @@ jobs:
     name: build (host module)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -57,7 +57,7 @@ jobs:
       - name: Build the desktop module
         run: bash scripts/build-cre-lua-luajit-module.sh
       - name: Upload the module
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: libkoreader-cre-linux-x86_64
           path: target/release/libkoreader-cre.so
@@ -67,7 +67,7 @@ jobs:
     name: deslop-please
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"

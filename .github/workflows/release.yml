@@ -13,7 +13,7 @@ jobs:
     name: linux-x86_64 module
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -24,7 +24,7 @@ jobs:
         run: |
           mkdir -p dist
           cp target/release/libkoreader-cre.so dist/libkoreader-cre-linux-x86_64.so
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: libkoreader-cre-linux-x86_64
           path: dist/libkoreader-cre-linux-x86_64.so
@@ -37,7 +37,7 @@ jobs:
     container:
       image: koreader/kokindle:6.0.0-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
@@ -61,7 +61,7 @@ jobs:
           mkdir -p dist
           cp target-arm-kindlepw2-linux-gnueabi/armv7-unknown-linux-gnueabi/release/libkoreader-cre.so \
              dist/libkoreader-cre-kindlepw2.so
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: libkoreader-cre-kindlepw2
           path: dist/libkoreader-cre-kindlepw2.so
@@ -74,11 +74,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: dist/*.so
           generate_release_notes: true
