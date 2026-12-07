@@ -118,9 +118,9 @@ ABI).
 
 `scripts/engine_seam_metrics.sh` at the same commit:
 
-- `NodeId` 90 (xpointer.rs 52, mathml.rs 7, dom.rs 6, lib.rs 5,
+- `NodeId` 89 (xpointer.rs 52, mathml.rs 7, dom.rs 6, lib.rs 5,
   page_boxes.rs 5, text.rs 4, chunk.rs 3, navigate.rs 3, svg.rs 2,
-  document/mod.rs 2, page_window_consistency.rs 1);
+  document/mod.rs 2); the test-only `testing/` harness is outside the ratchet;
 - `Node` 75 (xpointer.rs 42, dom.rs 14, page_breaks.rs 6, geometry.rs 4,
   page_boxes.rs 3, navigate.rs 2, svg.rs 2, text.rs 2);
 - `HtmlDocument` 36, `BaseDocument` 5, `TextLayout` 2, `ParleySelection` 2,
@@ -135,7 +135,7 @@ Later phases may only bring these down.
 
 ## Golden master (G3)
 
-The characterization suite in `crates/cre-lib/src/golden` covers 19 repository
+The characterization suite in `crates/cre-lib/src/testing/golden` covers 19 repository
 fixtures plus 6 committed test books and 6 private books supplied through
 `CRE_GOLDEN_CORPUS` (CJK, vertical text, SVG spine, MOBI, KF8, large), 157
 settings lines in total. Private books store text as digests only and are never

@@ -8,7 +8,7 @@
 #
 # The private corpus and the fonts are not in the repository. Point
 # CRE_GOLDEN_CORPUS at a directory holding the books listed in
-# crates/cre-lib/src/golden/corpus.rs; missing books are skipped, so the
+# crates/cre-lib/src/testing/golden/corpus.rs; missing books are skipped, so the
 # committed public part still runs everywhere. Font selection defaults to
 # DejaVu Serif plus any installed CJK fallback and can be pinned with
 # CRE_GOLDEN_FONT / CRE_GOLDEN_FALLBACK_FONTS.

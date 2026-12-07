@@ -29,7 +29,7 @@
 //! skipped. Fonts: `CRE_GOLDEN_FONT` and `CRE_GOLDEN_FALLBACK_FONTS` pin the
 //! faces; system font discovery stays off (`system_fonts: false`).
 
-mod corpus;
+pub(crate) mod corpus;
 mod json;
 mod record;
 mod sha256;

@@ -44,7 +44,9 @@ count_symbol() {
     { grep -oE "\\b${symbol}\\b" "$file" 2>/dev/null || true; } | wc -l | tr -d ' '
 }
 
-files=$(find "$src" -name '*.rs' -not -path "$src/engine/*" | sort)
+# `testing/` is the test-only harness (golden master and benchmarks); it is
+# not product coupling, so it is not part of the ratchet.
+files=$(find "$src" -name '*.rs' -not -path "$src/engine/*" -not -path "$src/testing/*" | sort)
 
 printf 'engine seam metrics: %s\n' "$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 printf 'file'

@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::golden::corpus::{self, Setting};
+use crate::testing::golden::corpus::{self, Setting};
 use crate::{Document, PagePosition};
 
 fn book_path() -> PathBuf {

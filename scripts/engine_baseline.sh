@@ -103,7 +103,7 @@ report_open() {
         out="$work/open.$run.out"
         err="$work/open.$run.err"
         /usr/bin/time -v env CRE_LAYOUT_PROFILE=1 \
-            "$test_binary" bench::bench_open \
+            "$test_binary" testing::bench::bench_open \
             --ignored --exact --test-threads=1 --nocapture >"$out" 2>"$err" \
             || { cat "$err"; exit 1; }
         open_ms=$(grep -o 'bench open_ms=[0-9.]*' "$out" | head -1 | cut -d= -f2)

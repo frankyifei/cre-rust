@@ -19,7 +19,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::*;
+use crate::*;
 
 const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
 

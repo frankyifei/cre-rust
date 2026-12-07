@@ -3,23 +3,19 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[cfg(test)]
-mod bench;
 mod document;
 mod dom;
 mod engine;
 mod geometry;
-#[cfg(test)]
-mod golden;
 mod layout;
 mod mathml;
 mod net;
-#[cfg(test)]
-mod page_window_consistency;
 mod pagination;
 mod paint;
 mod reading;
 mod support;
+#[cfg(test)]
+mod testing;
 
 pub(crate) use engine::*;
 
