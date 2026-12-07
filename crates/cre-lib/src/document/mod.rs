@@ -328,7 +328,7 @@ fn layout_chunk_html(
         let math_boxes = collect_math_boxes(&doc, root);
         extend_lines_for_math(&mut lines, &math_boxes);
         timer.mark("math");
-        let mut line_indices: HashMap<NodeId, Vec<usize>> = HashMap::new();
+        let mut line_indices: HashMap<NodeKey, Vec<usize>> = HashMap::new();
         for (local_line, line) in lines.iter().enumerate() {
             line_indices
                 .entry(line.node_id)
@@ -402,7 +402,7 @@ fn layout_chunk_html(
             // `LayoutTextMap`, so they agree for every block (floats,
             // collapsed whitespace, text-transform included).
             line_positions.push(LineEntry {
-                block: line.node_id,
+                block: line.node_id.into_engine(),
                 offset: line.text_start.min(u32::MAX as usize) as u32,
                 page,
             });
@@ -426,7 +426,7 @@ fn layout_chunk_html(
         // resolved to the *previous* page. Anchor page starts on the page's
         // first line that carries text instead; pages with none (a picture
         // page) keep the element fallback below.
-        let text_line_starts: std::collections::HashSet<(NodeId, usize)> = lines
+        let text_line_starts: std::collections::HashSet<(NodeKey, usize)> = lines
             .iter()
             .filter(|line| line.text_end > line.text_start)
             .map(|line| (line.node_id, line.text_start))
@@ -438,7 +438,10 @@ fn layout_chunk_html(
             let Some(slot) = page_positions.get_mut(entry.page) else {
                 continue;
             };
-            if slot.is_some() || !text_line_starts.contains(&(entry.block, entry.offset as usize)) {
+            if slot.is_some()
+                || !text_line_starts
+                    .contains(&(NodeKey::from_engine(entry.block), entry.offset as usize))
+            {
                 continue;
             }
             *slot = crate::reading::xpointer::position_for_layout_offset(

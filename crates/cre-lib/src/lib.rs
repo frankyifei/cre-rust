@@ -292,10 +292,10 @@ pub struct PageMapEntry {
 
 #[derive(Debug)]
 pub(crate) struct LineBox {
-    pub(crate) node_id: NodeId,
+    pub(crate) node_id: NodeKey,
     pub(crate) text_start: usize,
     pub(crate) text_end: usize,
-    pub(crate) source_element_id: Option<NodeId>,
+    pub(crate) source_element_id: Option<NodeKey>,
     pub(crate) left: f32,
     pub(crate) right: f32,
     pub(crate) top: f32,
@@ -666,6 +666,7 @@ pub(crate) use geometry::{StageTimer, collect_lines, paginate};
 pub(crate) use mathml::fit_stretched_fences;
 pub(crate) use style::*;
 pub(crate) use support::hyperlinks::*;
+pub(crate) use support::ids::NodeKey;
 pub(crate) use support::open::{detect_format, epub_cover_image, validate_options};
 pub(crate) use support::process_memory::{resident_bytes, trim_memory};
 

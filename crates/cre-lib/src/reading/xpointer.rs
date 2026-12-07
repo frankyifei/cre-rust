@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::pagination::position::{PathSegment, TextPosition, parse_text_position};
 use crate::{
-    LineBox,
+    LineBox, NodeKey,
     pagination::windows::{PageWindow, page_containing},
 };
 
@@ -85,7 +85,7 @@ pub(crate) fn line_for_page<'a>(
 }
 
 fn fallback_position_for_line(root: &Node, line: &LineBox) -> Result<TextPosition> {
-    let element_id = nearest_real_element_id(root, line.node_id)
+    let element_id = nearest_real_element_id(root, line.node_id.into_engine())
         .with_context(|| "page line has no text node or element that can produce an XPointer")?;
     position_for_text_node(root, element_id, 0)
 }
@@ -326,7 +326,7 @@ pub(crate) fn position_for_line_offset(
     line: &LineBox,
     byte_offset: usize,
 ) -> Result<TextPosition> {
-    let block = root.with(line.node_id);
+    let block = root.with(line.node_id.into_engine());
     let layout = block
         .element_data()
         .and_then(|element| element.inline_layout_data.as_ref())
@@ -928,6 +928,7 @@ fn page_for_text_position(
 /// The line that holds layout byte `offset` of `block`: the last line of the
 /// block that starts at or before it (a line runs to the next line's start).
 fn line_for_layout_offset(lines: &[LineBox], block: NodeId, offset: usize) -> Option<&LineBox> {
+    let block = NodeKey::from_engine(block);
     lines
         .iter()
         .rev()
@@ -939,13 +940,13 @@ pub(crate) fn rendered_text_nodes(
     lines: &[LineBox],
 ) -> std::collections::HashSet<NodeId> {
     let root = doc.root_element();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen: std::collections::HashSet<NodeKey> = std::collections::HashSet::new();
     let mut rendered = std::collections::HashSet::new();
     for line in lines {
         if !seen.insert(line.node_id) {
             continue;
         }
-        let block = root.with(line.node_id);
+        let block = root.with(line.node_id.into_engine());
         let Some(layout) = block
             .element_data()
             .and_then(|element| element.inline_layout_data.as_ref())

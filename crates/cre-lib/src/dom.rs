@@ -14,7 +14,8 @@ use crate::engine::{HtmlDocument, Node, NodeId};
 use percent_encoding::percent_decode_str;
 
 use crate::{
-    ContentBox, LineBox, SnapshotLine, TocAnchorId, normalize_path, pagination::windows::PageWindow,
+    ContentBox, LineBox, NodeKey, SnapshotLine, TocAnchorId, normalize_path,
+    pagination::windows::PageWindow,
 };
 
 /// Turns the line boxes of a laid-out chunk into page box snapshots.
@@ -72,7 +73,7 @@ pub(crate) fn snapshot_page_boxes(
 }
 
 pub(crate) fn line_text_from_root(root: &Node, line: &LineBox) -> Option<String> {
-    let node = root.with(line.node_id);
+    let node = root.with(line.node_id.into_engine());
     let inline_layout = node.element_data()?.inline_layout_data.as_ref()?;
     inline_layout
         .text
@@ -145,7 +146,7 @@ pub(crate) fn collect_line_flows(
     node: &Node,
     current_flow: i64,
     max_flow: &mut i64,
-    line_indices: &HashMap<NodeId, Vec<usize>>,
+    line_indices: &HashMap<NodeKey, Vec<usize>>,
     line_flows: &mut Vec<i64>,
 ) {
     let local_flow = if node_attr(node, "data-spine-nonlinear").is_some_and(|value| value == "1") {
@@ -154,7 +155,7 @@ pub(crate) fn collect_line_flows(
     } else {
         current_flow
     };
-    if let Some(indices) = line_indices.get(&node.id) {
+    if let Some(indices) = line_indices.get(&NodeKey::from_engine(node.id)) {
         for index in indices {
             if *index < line_flows.len() {
                 line_flows[*index] = local_flow;
@@ -362,7 +363,7 @@ pub(crate) fn image_key_candidates(src: &str, base_url: &str) -> Vec<String> {
 /// Y-position of the first laid-out node in document order at or after `target`.
 /// Whether a line carries non-whitespace text.
 pub(crate) fn line_has_text(root: &Node, line: &LineBox) -> bool {
-    let node = root.with(line.node_id);
+    let node = root.with(line.node_id.into_engine());
     let Some(data) = node.element_data() else {
         return false;
     };

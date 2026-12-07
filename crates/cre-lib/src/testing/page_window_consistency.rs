@@ -118,7 +118,7 @@ fn check_page(doc: &Document, page: usize) {
     let mapped = doc
         .with_active_chunk(chunk, |active| {
             let root = active.doc.root_element();
-            let mut key_to_lines: HashMap<(NodeId, usize), Vec<usize>> = HashMap::new();
+            let mut key_to_lines: HashMap<(NodeKey, usize), Vec<usize>> = HashMap::new();
             for (line_index, line) in active.lines.iter().enumerate() {
                 key_to_lines
                     .entry((line.node_id, line.text_start))
@@ -130,7 +130,7 @@ fn check_page(doc: &Document, page: usize) {
             // restricted to lines the snapshot would carry (visible text).
             let mut owned = HashSet::new();
             for entry in layout.lines.iter().filter(|entry| entry.page == local_page) {
-                if let Some(indices) = key_to_lines.get(&(entry.block, entry.offset as usize)) {
+                if let Some(indices) = key_to_lines.get(&(NodeKey::from_engine(entry.block), entry.offset as usize)) {
                     owned.extend(indices.iter().copied());
                 }
             }

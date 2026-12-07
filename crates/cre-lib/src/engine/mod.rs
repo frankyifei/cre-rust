@@ -15,6 +15,8 @@
 //! against. CI enforces the boundary with `cargo tree` checks: only this crate
 //! (via this module) may depend on the engine crates, and `cre-paint` must not.
 
+mod ids;
+
 // Layout engine (HTML parsing, CSS, line boxes).
 pub(crate) use blitz_dom::node::TextLayout;
 pub(crate) use blitz_dom::{

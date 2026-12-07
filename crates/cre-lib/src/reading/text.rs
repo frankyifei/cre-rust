@@ -68,7 +68,7 @@ impl Document {
                 .get(local_line)
                 .context("line snapshot is missing")?;
             let root = active.doc.root_element();
-            let node = root.with(line.node_id);
+            let node = root.with(line.node_id.into_engine());
             let Some(inline_layout) = node
                 .element_data()
                 .and_then(|element| element.inline_layout_data.as_ref())
@@ -127,8 +127,8 @@ impl Document {
                 super::xpointer::position_for_line_offset(root, &active.layout_maps, line, 0)
             })?;
             let source_id = source_element_at_line_offset(root, line, byte_offset)
-                .or(line.source_element_id)
-                .unwrap_or(line.node_id);
+                .or(line.source_element_id.map(NodeKey::into_engine))
+                .unwrap_or(line.node_id.into_engine());
             let link = nearest_link(root, source_id);
 
             Ok(Some(HitResult {
@@ -175,7 +175,7 @@ impl Document {
             }
 
             let root = active.doc.root_element();
-            let node = root.with(line_box.node_id);
+            let node = root.with(line_box.node_id.into_engine());
             let Some(inline_layout) = node
                 .element_data()
                 .and_then(|element| element.inline_layout_data.as_ref())
@@ -264,7 +264,7 @@ impl Document {
             // position just after the word's own last character, not to the
             // first character of the next text node: a word ending at a link
             // or span boundary otherwise produces a range split across blocks.
-            let block = root.with(line.node_id);
+            let block = root.with(line.node_id.into_engine());
             let mut end = xpointer::position_after_layout_offset(
                 root,
                 &active.layout_maps,
@@ -371,7 +371,7 @@ impl Document {
                         return Ok(());
                     };
                     let root = active.doc.root_element();
-                    let block = root.with(line.node_id);
+                    let block = root.with(line.node_id.into_engine());
                     for (start_byte, end_byte) in ranges {
                         let Ok(start_position) = xpointer::position_for_line_offset(
                             root,
@@ -491,7 +491,7 @@ impl Document {
                 return Ok(None);
             };
             let root = active.doc.root_element();
-            let node = root.with(line_box.node_id);
+            let node = root.with(line_box.node_id.into_engine());
             let Some(inline_layout) = node
                 .element_data()
                 .and_then(|element| element.inline_layout_data.as_ref())
@@ -759,7 +759,7 @@ impl Document {
                     let Some(line) = active.lines.get(local_line) else {
                         continue;
                     };
-                    let block = root.with(line.node_id);
+                    let block = root.with(line.node_id.into_engine());
                     let Some(layout) = block
                         .element_data()
                         .and_then(|element| element.inline_layout_data.as_ref())
@@ -874,7 +874,7 @@ impl Document {
                 return Ok(None);
             };
             let root = active.doc.root_element();
-            let inline_root = root.with(line.node_id);
+            let inline_root = root.with(line.node_id.into_engine());
             let Some(layout) = inline_root
                 .element_data()
                 .and_then(|element| element.inline_layout_data.as_ref())
@@ -1150,7 +1150,7 @@ fn source_element_at_line_offset(
     line: &LineBox,
     byte_offset: usize,
 ) -> Option<NodeId> {
-    let inline_root = root.with(line.node_id);
+    let inline_root = root.with(line.node_id.into_engine());
     let inline_layout = inline_root.element_data()?.inline_layout_data.as_ref()?;
     let line_end = line.text_end.min(inline_layout.text.len());
     let target = (line.text_start + byte_offset)

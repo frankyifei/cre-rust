@@ -2,7 +2,9 @@
 
 use crate::engine::{Node, PositionedLayoutItem};
 
-use crate::{ContentBox, LineBox, dom::is_replaced_element, pagination::windows::PageWindow};
+use crate::{
+    ContentBox, LineBox, NodeKey, dom::is_replaced_element, pagination::windows::PageWindow,
+};
 
 pub(crate) fn collect_lines(root: &Node) -> Vec<LineBox> {
     let mut lines = Vec::new();
@@ -174,10 +176,10 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
                 (top, bottom)
             };
             out.push(LineBox {
-                node_id: node.id,
+                node_id: NodeKey::from_engine(node.id),
                 text_start: text_range.start,
                 text_end: text_range.end,
-                source_element_id,
+                source_element_id: source_element_id.map(NodeKey::from_engine),
                 left,
                 right,
                 top,
