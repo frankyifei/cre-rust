@@ -110,6 +110,10 @@ a `dyn`-trait grep in `ci.yml`).
 
 ### How to add an engine
 
+The full reference - every function, its implicit contracts, and the exact
+files to add or edit - is [`ENGINE_ADAPTER_GUIDE.md`](ENGINE_ADAPTER_GUIDE.md).
+In short:
+
 1. Implement the four ports for the new document type: `DomRead`/`DomNode`,
    `InlineRead`, `TextQuery` and `LayoutEngine` (`create`, `settle`,
    `scroll`, `paint`). `LayoutRequest` carries every reader setting; an
