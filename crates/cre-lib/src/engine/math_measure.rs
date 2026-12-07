@@ -1,6 +1,9 @@
-//! MathML fence fitting helpers used after a chunk is laid out.
+//! MathML fence fitting, the engine half of the MathML support.
+//!
+//! `cre_mathml` generates the HTML and measures it through the same layout;
+//! this adapter sizes the stretched fences from the DOM after layout.
 
-use crate::engine::{HtmlDocument, LocalName, NodeId, QualName, element_is_tag, local_name, ns};
+use super::{HtmlDocument, LocalName, NodeId, QualName, Tag, element_is_tag, local_name, ns};
 
 pub(crate) fn fit_stretched_fences(
     doc: &mut HtmlDocument,
@@ -136,7 +139,7 @@ pub(crate) fn is_fence_body(doc: &HtmlDocument, node: NodeId) -> bool {
     let Some(element) = doc.get_node(node).and_then(|node| node.element_data()) else {
         return false;
     };
-    element_is_tag(element, crate::Tag::Span)
+    element_is_tag(element, Tag::Span)
         && element.attrs().iter().any(|attr| {
             attr.name.local.to_string() == "class"
                 && attr
@@ -145,11 +148,3 @@ pub(crate) fn is_fence_body(doc: &HtmlDocument, node: NodeId) -> bool {
                     .any(|name| name == "cre-fence-body")
         })
 }
-
-pub(crate) fn base_style_block_is_marker(body: &[u8]) -> bool {
-    // Cheap check; the marker is our own constant and ASCII.
-    body.windows(MARKER_INNER.len())
-        .any(|window| window == MARKER_INNER)
-}
-
-pub(crate) const MARKER_INNER: &[u8] = b"cre-render-base";

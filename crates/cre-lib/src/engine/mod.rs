@@ -21,6 +21,7 @@ mod engine_port;
 mod ids;
 mod ink;
 mod inline;
+mod math_measure;
 mod tags;
 mod text_query;
 
@@ -28,6 +29,7 @@ pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle}
 pub(crate) use engine_port::LayoutEngine;
 pub(crate) use ink::{font_ink, glyph_bounds};
 pub(crate) use inline::{InlineLine, InlineRead};
+pub(crate) use math_measure::fit_stretched_fences;
 pub(crate) use text_query::TextQuery;
 
 /// The engine the upper layers are built against (selected by a Cargo

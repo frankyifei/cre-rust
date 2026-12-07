@@ -7,7 +7,7 @@
 
 use std::borrow::Cow;
 
-use crate::{FixedLayout, mathml::base_style_block_is_marker};
+use crate::FixedLayout;
 
 pub(crate) fn normalize_family_name(name: &str) -> String {
     name.chars()
@@ -778,3 +778,11 @@ mod font_size_tests {
         assert!(!styled.contains("font-size:36px"), "{styled}");
     }
 }
+
+pub(crate) fn base_style_block_is_marker(body: &[u8]) -> bool {
+    // Cheap check; the marker is our own constant and ASCII.
+    body.windows(MARKER_INNER.len())
+        .any(|window| window == MARKER_INNER)
+}
+
+pub(crate) const MARKER_INNER: &[u8] = b"cre-render-base";
