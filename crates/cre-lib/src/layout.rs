@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::engine::{FontContext, NetProvider};
+use crate::engine::{EngineFonts, NetProvider};
 
 use cre_book::ResourceSource;
 
@@ -224,7 +224,7 @@ pub struct ChunkLayoutContext {
     pub sources: Arc<[ChunkSource]>,
     pub base_url: String,
     pub net: Arc<dyn NetProvider>,
-    pub font_context: Arc<FontContext>,
+    pub font_context: EngineFonts,
     pub font_blobs: Vec<FontBlob>,
     pub resources: ResourceSource,
     pub embedded_fonts: bool,
@@ -241,7 +241,7 @@ impl ChunkLayoutContext {
         sources: Arc<[ChunkSource]>,
         base_url: String,
         net: Arc<dyn NetProvider>,
-        font_context: Arc<FontContext>,
+        font_context: EngineFonts,
         font_blobs: Vec<FontBlob>,
         resources: ResourceSource,
         embedded_fonts: bool,

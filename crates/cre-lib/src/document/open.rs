@@ -832,10 +832,7 @@ impl Document {
         source_bytes: u64,
         chunk_image_bytes: u64,
     ) -> Result<Self> {
-        let font_context = Arc::new(build_font_ctx_with_fallbacks(
-            font_datas,
-            options.font_family.as_deref(),
-        ));
+        let font_context = ActiveEngine::create_fonts(font_datas, options.font_family.as_deref());
         if !content_images.is_empty() {
             images.set_content_images(content_images);
         }
@@ -993,10 +990,8 @@ impl Document {
 
     /// Rebuilds the layout font context from the blobs already held.
     pub(crate) fn rebuild_font_context(&mut self) {
-        self.font_context = Arc::new(build_font_ctx_with_fallbacks(
-            &self.font_blobs,
-            self.font_family.as_deref(),
-        ));
+        self.font_context =
+            ActiveEngine::create_fonts(&self.font_blobs, self.font_family.as_deref());
         *self.active.borrow_mut() = None;
         self.paint_cache.borrow_mut().clear();
     }
@@ -1011,7 +1006,7 @@ impl Document {
             Arc::clone(&self.sources),
             self.base_url.clone(),
             self.net.clone(),
-            Arc::clone(&self.font_context),
+            self.font_context.clone(),
             self.font_blobs.clone(),
             self.resources.clone(),
             self.embedded_fonts_flag

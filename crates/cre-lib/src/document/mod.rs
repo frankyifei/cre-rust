@@ -247,7 +247,7 @@ fn layout_chunk_html(
     chunk_index: usize,
     base_url: &str,
     net: Arc<dyn NetProvider>,
-    font_context: Arc<FontContext>,
+    font_context: EngineFonts,
     font_blobs: &[FontBlob],
     options: &DocumentOptions,
     margins: PageMargins,
@@ -331,9 +331,8 @@ fn layout_chunk_html(
             },
             fonts: font_blobs,
             net,
-            font_context,
         };
-        let doc = ActiveEngine::create(&request);
+        let doc = ActiveEngine::create(&request, &font_context);
         timer.mark("parse");
         let mut lines = collect_lines(&doc);
         timer.mark("lines");

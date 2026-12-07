@@ -370,9 +370,8 @@ impl Document {
             },
             fonts: &self.font_blobs,
             net: self.net.clone(),
-            font_context: self.font_context.clone(),
         };
-        let doc = ActiveEngine::create(&request);
+        let doc = ActiveEngine::create(&request, &self.font_context);
         let mut lines = collect_lines(&doc);
         let math_boxes = collect_math_boxes(&doc);
         extend_lines_for_math(&mut lines, &math_boxes);

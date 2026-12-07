@@ -33,6 +33,8 @@ pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle}
 #[cfg(test)]
 pub(crate) use dom_port::DomRect;
 pub(crate) use engine_port::{LayoutEngine, LayoutRequest, MarginRequest, PaintRequest};
+#[cfg(test)]
+pub(crate) use image::FontBytes;
 pub(crate) use image::{
     ImageRaster, collect_placed_images, default_svg_fonts, encode_png, href_key, render_svg_scaled,
     svg_font_database,
@@ -52,6 +54,10 @@ pub(crate) type ActiveEngine = blitz::BlitzEngine;
 /// The active engine's laid-out document, as the upper layers name it.
 #[cfg(feature = "engine-blitz")]
 pub(crate) type EngineDoc = <ActiveEngine as LayoutEngine>::Doc;
+
+/// The active engine's opaque font handle.
+#[cfg(feature = "engine-blitz")]
+pub(crate) type EngineFonts = <ActiveEngine as LayoutEngine>::Fonts;
 
 pub(crate) use ids::NodeKey;
 pub(crate) use tags::{Tag, element_is_tag};

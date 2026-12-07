@@ -34,19 +34,15 @@ pub(crate) const CONTRACT_HTML: &str = "<html><body>\
     the third paragraph.</p>\
     </body></html>";
 
-pub(crate) fn fonts() -> (Vec<FontBlob>, Arc<crate::engine::FontContext>) {
+pub(crate) fn fonts() -> (Vec<FontBlob>, crate::engine::EngineFonts) {
     let blob = load_font_blob(Path::new(FONT)).expect("test font");
     let blobs = vec![blob];
-    let context = build_font_ctx_with_fallbacks(&blobs, None);
-    (blobs, Arc::new(context))
+    let fonts = <ActiveEngine as LayoutEngine>::create_fonts(&blobs, None);
+    (blobs, fonts)
 }
 
-pub(crate) fn request<'a>(
-    html: &'a str,
-    fonts: &'a [FontBlob],
-    font_context: &Arc<crate::engine::FontContext>,
-) -> LayoutRequest<'a> {
-    request_sized(html, fonts, font_context, 18.0)
+pub(crate) fn request<'a>(html: &'a str, fonts: &'a [FontBlob]) -> LayoutRequest<'a> {
+    request_sized(html, fonts, 18.0)
 }
 
 /// The contract request at another font size: the lifecycle contract's
@@ -54,7 +50,6 @@ pub(crate) fn request<'a>(
 pub(crate) fn request_sized<'a>(
     html: &'a str,
     fonts: &'a [FontBlob],
-    font_context: &Arc<crate::engine::FontContext>,
     font_size: f32,
 ) -> LayoutRequest<'a> {
     LayoutRequest {
@@ -76,7 +71,6 @@ pub(crate) fn request_sized<'a>(
         },
         fonts,
         net: Arc::new(crate::net::EmptyNet),
-        font_context: font_context.clone(),
     }
 }
 
@@ -253,10 +247,11 @@ where
     E: LayoutEngine,
     E::Doc: InlineRead + TextQuery,
 {
-    let (fonts, font_context) = fonts();
+    let (fonts, _) = fonts();
+    let engine_fonts = <E as LayoutEngine>::create_fonts(&fonts, None);
     for font_size in [18.0f32, 24.0] {
-        let request = request_sized(CONTRACT_HTML, &fonts, &font_context, font_size);
-        let mut doc = <E as LayoutEngine>::create(&request);
+        let request = request_sized(CONTRACT_HTML, &fonts, font_size);
+        let mut doc = <E as LayoutEngine>::create(&request, &engine_fonts);
         <E as LayoutEngine>::settle(&mut doc);
         contract_xpointer_round_trip(&doc);
         contract_line_table(&doc);
@@ -266,9 +261,9 @@ where
 
 #[test]
 fn blitz_engine_passes_the_contracts() {
-    let (fonts, font_context) = fonts();
-    let request = request(CONTRACT_HTML, &fonts, &font_context);
-    let mut doc = <ActiveEngine as LayoutEngine>::create(&request);
+    let (fonts, engine_fonts) = fonts();
+    let request = request(CONTRACT_HTML, &fonts);
+    let mut doc = <ActiveEngine as LayoutEngine>::create(&request, &engine_fonts);
     <ActiveEngine as LayoutEngine>::settle(&mut doc);
 
     contract_xpointer_round_trip(&doc);

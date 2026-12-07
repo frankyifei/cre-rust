@@ -8,21 +8,30 @@
 use std::time::Instant;
 
 use super::engine_port::{LayoutEngine, LayoutRequest, PaintRequest};
-use super::{ColorScheme, DocumentConfig, HtmlDocument, Point, Scene, StyleThreading, Viewport};
+use super::image::FontBytes;
+use super::{
+    Blob, Collection, CollectionOptions, ColorScheme, DocumentConfig, FamilyId, FontContext,
+    GenericFamily, HtmlDocument, Point, Scene, SourceCache, StyleThreading, Viewport,
+};
 
 use crate::style::{
     absolute_font_size_keywords_become_px, contains_ignore_ascii_case,
     font_size_attributes_become_styles, inline_borders_become_blocks, insert_style,
-    move_table_captions, parse_fixed_layout, strip_author_styles, strip_multi_column_declarations,
-    strip_multi_column_styles, widen_table_cell_widths,
+    move_table_captions, normalize_family_name, parse_fixed_layout, strip_author_styles,
+    strip_multi_column_declarations, strip_multi_column_styles, widen_table_cell_widths,
 };
 
 pub(crate) struct BlitzEngine;
 
 impl LayoutEngine for BlitzEngine {
     type Doc = HtmlDocument;
+    type Fonts = std::sync::Arc<FontContext>;
 
-    fn create(request: &LayoutRequest<'_>) -> HtmlDocument {
+    fn create_fonts(fonts: &[FontBytes], preferred_family: Option<&str>) -> Self::Fonts {
+        std::sync::Arc::new(build_font_ctx_with_fallbacks(fonts, preferred_family))
+    }
+
+    fn create(request: &LayoutRequest<'_>, fonts: &Self::Fonts) -> HtmlDocument {
         let profile = std::env::var_os("CRE_LAYOUT_PROFILE").is_some();
         let started = Instant::now();
         let config = DocumentConfig {
@@ -44,7 +53,7 @@ impl LayoutEngine for BlitzEngine {
             )),
             base_url: Some(request.base_url.to_string()),
             net_provider: Some(request.net.clone()),
-            font_ctx: Some(request.font_context.as_ref().clone()),
+            font_ctx: Some(fonts.as_ref().clone()),
             style_threading: StyleThreading::Sequential,
             ..Default::default()
         };
@@ -270,6 +279,64 @@ impl LayoutEngine for BlitzEngine {
 }
 
 /// Geometry of a CSS page box: height, its CSS height and the CSS margin.
+fn build_font_ctx_with_fallbacks(
+    font_datas: &[FontBytes],
+    preferred_family: Option<&str>,
+) -> FontContext {
+    let mut ctx = FontContext {
+        source_cache: SourceCache::new_shared(),
+        collection: Collection::new(CollectionOptions {
+            // A layout clones the context once per chunk; sharing the inner
+            // collection turns that into an Arc bump instead of copying the
+            // registry of every registered face.
+            shared: true,
+            system_fonts: false,
+        }),
+    };
+    let family_ids: Vec<FamilyId> = font_datas
+        .iter()
+        .flat_map(|data| {
+            let registered = ctx.collection.register_fonts(Blob::new(data.clone()), None);
+            registered
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<FamilyId>>()
+        })
+        .collect();
+    // A collection registers several families from one file. Put the family the
+    // reader picked first, so the generators' `serif`/`sans-serif` resolve to
+    // that face instead of whichever one happened to be registered first.
+    let preferred = preferred_family.and_then(|name| {
+        let wanted = normalize_family_name(name);
+        let names: Vec<String> = ctx.collection.family_names().map(str::to_string).collect();
+        names
+            .iter()
+            .find(|existing| normalize_family_name(existing) == wanted)
+            .and_then(|existing| ctx.collection.family_by_name(existing))
+            .map(|family| family.id())
+    });
+    let mut ordered: Vec<FamilyId> = Vec::with_capacity(family_ids.len());
+    if let Some(id) = preferred {
+        ordered.push(id);
+    }
+    ordered.extend(
+        family_ids
+            .iter()
+            .copied()
+            .filter(|id| Some(*id) != preferred),
+    );
+    for generic in [
+        GenericFamily::SansSerif,
+        GenericFamily::Serif,
+        GenericFamily::Monospace,
+        GenericFamily::SystemUi,
+    ] {
+        ctx.collection
+            .append_generic_families(generic, ordered.iter().copied());
+    }
+    ctx
+}
+
 pub(crate) fn css_page_geometry(
     width: u32,
     height: u32,

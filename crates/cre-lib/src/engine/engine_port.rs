@@ -12,13 +12,7 @@
 
 use std::sync::Arc;
 
-use super::{FontContext, ImageRaster, NetProvider, NodeKey, Scene};
-
-/// The font handle crossing the layout-engine port.
-///
-/// D1 defers the font work, so this is a known, tracked leak: the replacement
-/// engine gets the same Parley context until a neutral font registry exists.
-pub(crate) type FontHandle = Arc<FontContext>;
+use super::{ImageRaster, NetProvider, NodeKey, Scene};
 
 /// One page's paint geometry: everything `paint` needs that is not the
 /// document itself. Offsets are device pixels; `scale` is applied by the
@@ -72,15 +66,26 @@ pub(crate) struct LayoutRequest<'a> {
     /// adapter).
     pub(crate) fonts: &'a [super::image::FontBytes],
     pub(crate) net: Arc<dyn NetProvider>,
-    pub(crate) font_context: FontHandle,
 }
 
 pub(crate) trait LayoutEngine {
     /// The laid-out document type the upper layers hold in `ActiveChunk`.
     type Doc;
 
+    /// The engine's reusable font context (D1): opaque to the upper layers,
+    /// which build it once from the reader's font files, clone the handle for
+    /// workers and drop it with the document. The adapter owns how fonts are
+    /// registered and resolved.
+    type Fonts: Clone + Send + Sync + 'static;
+
+    /// Builds the engine's font context from the reader's font files.
+    fn create_fonts(
+        fonts: &[super::image::FontBytes],
+        preferred_family: Option<&str>,
+    ) -> Self::Fonts;
+
     /// Parses one chunk and settles its layout.
-    fn create(request: &LayoutRequest<'_>) -> Self::Doc;
+    fn create(request: &LayoutRequest<'_>, fonts: &Self::Fonts) -> Self::Doc;
 
     /// Runs the engine's message/layout stabilization loop after parsing.
     ///

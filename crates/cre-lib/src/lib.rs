@@ -513,7 +513,7 @@ pub struct Document {
     cover_image: Option<String>,
     has_non_linear_flows: bool,
     net: Arc<dyn NetProvider>,
-    font_context: Arc<FontContext>,
+    font_context: EngineFonts,
     /// Every chunk's own layout, parallel to `sources`.
     page_table: PageTable,
     /// Family names from the book's `@font-face` rules, in the order they are
@@ -647,5 +647,5 @@ pub(crate) use support::hyperlinks::*;
 pub(crate) use support::open::{detect_format, epub_cover_image, validate_options};
 pub(crate) use support::process_memory::{resident_bytes, trim_memory};
 
+pub(crate) use support::font_support::collect_font_datas;
 pub use support::font_support::{FontBlob, load_font_blob, load_font_datas, resolve_font_paths};
-pub(crate) use support::font_support::{build_font_ctx_with_fallbacks, collect_font_datas};

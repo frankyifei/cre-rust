@@ -50,10 +50,22 @@ pub(crate) struct TextDoc {
 
 pub(crate) struct TextOnlyEngine;
 
+/// The plain-text engine needs no font registry.
+#[derive(Clone)]
+pub(crate) struct TextFonts;
+
 impl LayoutEngine for TextOnlyEngine {
     type Doc = TextDoc;
+    type Fonts = TextFonts;
 
-    fn create(request: &LayoutRequest<'_>) -> TextDoc {
+    fn create_fonts(
+        _fonts: &[crate::engine::FontBytes],
+        _preferred_family: Option<&str>,
+    ) -> TextFonts {
+        TextFonts
+    }
+
+    fn create(request: &LayoutRequest<'_>, _fonts: &Self::Fonts) -> TextDoc {
         let mut doc = TextDoc {
             nodes: Vec::new(),
             blocks: Vec::new(),
@@ -499,9 +511,10 @@ fn word_range_of(text: &str, byte: usize) -> Option<std::ops::Range<usize>> {
 
 #[test]
 fn text_only_engine_passes_the_contracts() {
-    let (fonts, font_context) = super::contracts::fonts();
-    let request = super::contracts::request(super::contracts::CONTRACT_HTML, &fonts, &font_context);
-    let mut doc = <TextOnlyEngine as LayoutEngine>::create(&request);
+    let (fonts, _) = super::contracts::fonts();
+    let engine_fonts = <TextOnlyEngine as LayoutEngine>::create_fonts(&fonts, None);
+    let request = super::contracts::request(super::contracts::CONTRACT_HTML, &fonts);
+    let mut doc = <TextOnlyEngine as LayoutEngine>::create(&request, &engine_fonts);
     <TextOnlyEngine as LayoutEngine>::settle(&mut doc);
 
     super::contracts::contract_xpointer_round_trip(&doc);

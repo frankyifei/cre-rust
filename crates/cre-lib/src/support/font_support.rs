@@ -7,12 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::engine::{
-    Blob, Collection, CollectionOptions, FamilyId, FontContext, GenericFamily, SourceCache,
-};
 use anyhow::{Context, Result};
 
-use crate::{DocumentOptions, style::normalize_family_name, support::open};
+use crate::{DocumentOptions, support::open};
 
 pub fn resolve_font_paths(options: &DocumentOptions) -> Result<Vec<PathBuf>> {
     let main_path = open::resolve_font_path(options)?;
@@ -68,62 +65,4 @@ pub(crate) fn collect_font_datas(options: &DocumentOptions) -> Result<Vec<FontBl
         return Ok(datas);
     }
     Ok(Vec::<FontBlob>::new())
-}
-
-pub(crate) fn build_font_ctx_with_fallbacks(
-    font_datas: &[FontBlob],
-    preferred_family: Option<&str>,
-) -> FontContext {
-    let mut ctx = FontContext {
-        source_cache: SourceCache::new_shared(),
-        collection: Collection::new(CollectionOptions {
-            // A layout clones the context once per chunk; sharing the inner
-            // collection turns that into an Arc bump instead of copying the
-            // registry of every registered face.
-            shared: true,
-            system_fonts: false,
-        }),
-    };
-    let family_ids: Vec<FamilyId> = font_datas
-        .iter()
-        .flat_map(|data| {
-            let registered = ctx.collection.register_fonts(Blob::new(data.clone()), None);
-            registered
-                .iter()
-                .map(|(id, _)| *id)
-                .collect::<Vec<FamilyId>>()
-        })
-        .collect();
-    // A collection registers several families from one file. Put the family the
-    // reader picked first, so the generators' `serif`/`sans-serif` resolve to
-    // that face instead of whichever one happened to be registered first.
-    let preferred = preferred_family.and_then(|name| {
-        let wanted = normalize_family_name(name);
-        let names: Vec<String> = ctx.collection.family_names().map(str::to_string).collect();
-        names
-            .iter()
-            .find(|existing| normalize_family_name(existing) == wanted)
-            .and_then(|existing| ctx.collection.family_by_name(existing))
-            .map(|family| family.id())
-    });
-    let mut ordered: Vec<FamilyId> = Vec::with_capacity(family_ids.len());
-    if let Some(id) = preferred {
-        ordered.push(id);
-    }
-    ordered.extend(
-        family_ids
-            .iter()
-            .copied()
-            .filter(|id| Some(*id) != preferred),
-    );
-    for generic in [
-        GenericFamily::SansSerif,
-        GenericFamily::Serif,
-        GenericFamily::Monospace,
-        GenericFamily::SystemUi,
-    ] {
-        ctx.collection
-            .append_generic_families(generic, ordered.iter().copied());
-    }
-    ctx
 }
