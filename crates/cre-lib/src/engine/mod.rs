@@ -32,7 +32,9 @@ pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle}
 // Read by the test-only second engine (Phase 6); the product never names them.
 #[cfg(test)]
 pub(crate) use dom_port::DomRect;
-pub(crate) use engine_port::{LayoutEngine, LayoutRequest, MarginRequest, PaintRequest};
+pub(crate) use engine_port::{
+    LayoutEngine, LayoutRequest, MarginRequest, NetProvider, PaintRequest,
+};
 #[cfg(test)]
 pub(crate) use image::FontBytes;
 pub(crate) use image::{
@@ -68,7 +70,6 @@ pub(crate) use blitz_dom::{
     StyleThreading, local_name, ns,
 };
 pub(crate) use blitz_html::HtmlDocument;
-pub(crate) use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 pub(crate) use blitz_traits::shell::{ColorScheme, Viewport};
 
 // Text shaping and fonts.

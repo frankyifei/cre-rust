@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::engine::{Bytes, NetHandler, NetProvider, Request};
+use crate::engine::NetProvider;
 use cre_epub::LazyResource;
 use percent_encoding::percent_decode_str;
 
@@ -75,15 +75,14 @@ pub(crate) struct EpubNet {
 }
 
 impl NetProvider for EpubNet {
-    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
-        let path = percent_decode_str(request.url.path())
+    fn fetch(&self, url: &url::Url) -> Result<std::sync::Arc<[u8]>, String> {
+        let path = percent_decode_str(url.path())
             .decode_utf8_lossy()
             .trim_start_matches('/')
             .to_string();
         let key = normalize_path(&path);
         if let Some(bytes) = generated_resource(&self.generated, &key) {
-            handler.bytes(request.url.to_string(), Bytes::from((*bytes).clone()));
-            return;
+            return Ok(std::sync::Arc::from((*bytes).clone()));
         }
         // A document's `<body class="…">` becomes a `<section class="…">` in
         // the chunk, so the stylesheet's `body.class` rules have to lose the
@@ -107,8 +106,7 @@ impl NetProvider for EpubNet {
                 self.embedded_fonts
                     .load(std::sync::atomic::Ordering::Relaxed),
             );
-            handler.bytes(request.url.to_string(), Bytes::from(css.into_bytes()));
-            return;
+            return Ok(std::sync::Arc::from(css.into_bytes()));
         }
         // A book's fonts are registered per document, and a document
         // re-fetches them, so hand out one buffer per face: a fresh copy per
@@ -117,9 +115,10 @@ impl NetProvider for EpubNet {
         if is_font_key(&key)
             && let Some(bytes) = self.resource_provider.get(&key)
         {
-            let blob = self.font_blobs.get(&key, || Bytes::from((*bytes).clone()));
-            handler.bytes(request.url.to_string(), blob);
-            return;
+            let blob = self
+                .font_blobs
+                .get(&key, || std::sync::Arc::from((*bytes).clone()));
+            return Ok(blob);
         }
         // A chunk's pictures are laid out through a transparent SVG carrying
         // their intrinsic size, and the painter reads the pixels of the page
@@ -131,8 +130,7 @@ impl NetProvider for EpubNet {
             && let Some(header) = cre_book::images::image_header(&*self.resource_provider, &key)
             && let Some(placeholder) = self.svg.placeholder(&key, &header)
         {
-            handler.bytes(request.url.to_string(), Bytes::from(placeholder));
-            return;
+            return Ok(std::sync::Arc::from(placeholder));
         }
         let bytes = self
             .resource_provider
@@ -140,7 +138,7 @@ impl NetProvider for EpubNet {
             .map(|data| (*data).clone())
             .unwrap_or_default();
         let bytes = self.svg.rasterize(&key, &bytes).unwrap_or(bytes);
-        handler.bytes(request.url.to_string(), Bytes::from(bytes));
+        Ok(std::sync::Arc::from(bytes))
     }
 }
 
@@ -164,7 +162,7 @@ struct FontBlobCacheInner {
 }
 
 struct CachedFont {
-    bytes: Bytes,
+    bytes: Arc<[u8]>,
     used: u64,
 }
 
@@ -183,7 +181,7 @@ impl FontBlobCache {
     }
 
     /// The cached buffer for `key`, loading it with `load` on first use.
-    fn get(&self, key: &str, load: impl FnOnce() -> Bytes) -> Bytes {
+    fn get(&self, key: &str, load: impl FnOnce() -> Arc<[u8]>) -> Arc<[u8]> {
         let mut inner = self.inner.lock().unwrap();
         inner.tick += 1;
         let tick = inner.tick;
@@ -245,8 +243,8 @@ pub(crate) struct MapNet {
 }
 
 impl NetProvider for MapNet {
-    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
-        let path = percent_decode_str(request.url.path())
+    fn fetch(&self, url: &url::Url) -> Result<std::sync::Arc<[u8]>, String> {
+        let path = percent_decode_str(url.path())
             .decode_utf8_lossy()
             .trim_start_matches('/')
             .to_string();
@@ -258,9 +256,10 @@ impl NetProvider for MapNet {
         if is_font_key(&key)
             && let Some(bytes) = self.resources.get(&key)
         {
-            let blob = self.font_blobs.get(&key, || Bytes::from(bytes.to_vec()));
-            handler.bytes(request.url.to_string(), blob);
-            return;
+            let blob = self
+                .font_blobs
+                .get(&key, || std::sync::Arc::from(bytes.to_vec()));
+            return Ok(blob);
         }
         // A KF8 book's CSS is a flow of its own, served from this table, so it
         // gets the rewrites a chunk's inline `<style>` gets in
@@ -278,15 +277,13 @@ impl NetProvider for MapNet {
                     .load(std::sync::atomic::Ordering::Relaxed),
             )
             .into_bytes();
-            handler.bytes(request.url.to_string(), Bytes::from(css));
-            return;
+            return Ok(std::sync::Arc::from(css));
         }
         // A page-fit wrapper (or a decoded `data:` picture) is generated for the
         // layout, not stored in the book: the plate itself is painted from the
         // resource it names.
         if let Some(bytes) = generated_resource(&self.generated, &key) {
-            handler.bytes(request.url.to_string(), Bytes::from((*bytes).clone()));
-            return;
+            return Ok(std::sync::Arc::from((*bytes).clone()));
         }
         // Slice the resource instead of copying it: the placeholder only needs
         // the header to learn the intrinsic size, and copying the whole record
@@ -302,7 +299,7 @@ impl NetProvider for MapNet {
                 None => Vec::new(),
             },
         };
-        handler.bytes(request.url.to_string(), Bytes::from(bytes));
+        Ok(std::sync::Arc::from(bytes))
     }
 }
 
@@ -320,8 +317,8 @@ pub(crate) struct FileNet {
 }
 
 impl NetProvider for FileNet {
-    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
-        let decoded = percent_decode_str(request.url.path())
+    fn fetch(&self, url: &url::Url) -> Result<std::sync::Arc<[u8]>, String> {
+        let decoded = percent_decode_str(url.path())
             .decode_utf8_lossy()
             .to_string();
         // Generated resources are keyed relative to the document's directory.
@@ -331,8 +328,7 @@ impl NetProvider for FileNet {
             .unwrap_or(&decoded)
             .to_string();
         if let Some(bytes) = generated_resource(&self.generated, &normalize_path(&relative)) {
-            handler.bytes(request.url.to_string(), Bytes::from((*bytes).clone()));
-            return;
+            return Ok(std::sync::Arc::from((*bytes).clone()));
         }
         // Same font rule as `EpubNet`: a chunk's document re-fetches the
         // book's faces, so they are read once and shared.
@@ -343,10 +339,9 @@ impl NetProvider for FileNet {
         {
             let key = candidate.to_string_lossy().to_string();
             let blob = self.font_blobs.get(&key, || {
-                Bytes::from(std::fs::read(&candidate).unwrap_or_default())
+                std::sync::Arc::from(std::fs::read(&candidate).unwrap_or_default())
             });
-            handler.bytes(request.url.to_string(), blob);
-            return;
+            return Ok(blob);
         }
 
         // Same header rule as `EpubNet`: a content picture is laid out from its
@@ -364,8 +359,7 @@ impl NetProvider for FileNet {
             if std::io::Read::read_to_end(&mut limited, &mut header).is_ok()
                 && let Some(placeholder) = self.svg.placeholder(&relative, &header)
             {
-                handler.bytes(request.url.to_string(), Bytes::from(placeholder));
-                return;
+                return Ok(std::sync::Arc::from(placeholder));
             }
         }
         let mut bytes = Vec::new();
@@ -388,15 +382,15 @@ impl NetProvider for FileNet {
             .into_bytes();
         }
         let bytes = self.svg.rasterize(&relative, &bytes).unwrap_or(bytes);
-        handler.bytes(request.url.to_string(), Bytes::from(bytes));
+        Ok(std::sync::Arc::from(bytes))
     }
 }
 
 pub(crate) struct EmptyNet;
 
 impl NetProvider for EmptyNet {
-    fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
-        handler.bytes(request.url.to_string(), Bytes::from(Vec::new()));
+    fn fetch(&self, _url: &url::Url) -> Result<std::sync::Arc<[u8]>, String> {
+        Ok(std::sync::Arc::from(Vec::new()))
     }
 }
 

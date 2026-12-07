@@ -12,7 +12,23 @@
 
 use std::sync::Arc;
 
-use super::{ImageRaster, NetProvider, NodeKey, Scene};
+use super::{ImageRaster, NodeKey, Scene};
+
+/// Fetches a document's resources for the layout engine.
+///
+/// Neutral protocol: the engine asks for a resolved URL and receives the
+/// bytes (or an error message). The Blitz adapter wraps this into the
+/// engine's own callback-based provider, so the containers (`cre-lib`) never
+/// implement an engine trait.
+pub(crate) trait NetProvider: Send + Sync + 'static {
+    fn fetch(&self, url: &url::Url) -> Result<Arc<[u8]>, String>;
+
+    /// Whether this provider never delivers resources (the engine must not
+    /// wait on it).
+    fn is_noop(&self) -> bool {
+        false
+    }
+}
 
 /// One page's paint geometry: everything `paint` needs that is not the
 /// document itself. Offsets are device pixels; `scale` is applied by the

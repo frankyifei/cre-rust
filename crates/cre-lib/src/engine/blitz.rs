@@ -21,6 +21,30 @@ use crate::style::{
     strip_multi_column_declarations, strip_multi_column_styles, widen_table_cell_widths,
 };
 
+/// The engine's callback provider over the neutral [`super::NetProvider`].
+struct BlitzNet(std::sync::Arc<dyn super::NetProvider>);
+
+impl blitz_traits::net::NetProvider for BlitzNet {
+    fn fetch(
+        &self,
+        _doc_id: usize,
+        request: blitz_traits::net::Request,
+        handler: Box<dyn blitz_traits::net::NetHandler>,
+    ) {
+        let url = request.url;
+        match self.0.fetch(&url) {
+            Ok(bytes) => {
+                handler.bytes(url.to_string(), blitz_traits::net::Bytes::from_owner(bytes));
+            }
+            Err(error) => handler.error(url.to_string(), error),
+        }
+    }
+
+    fn is_noop(&self) -> bool {
+        self.0.is_noop()
+    }
+}
+
 pub(crate) struct BlitzEngine;
 
 impl LayoutEngine for BlitzEngine {
@@ -52,7 +76,7 @@ impl LayoutEngine for BlitzEngine {
                 ColorScheme::Light,
             )),
             base_url: Some(request.base_url.to_string()),
-            net_provider: Some(request.net.clone()),
+            net_provider: Some(std::sync::Arc::new(BlitzNet(request.net.clone()))),
             font_ctx: Some(fonts.as_ref().clone()),
             style_threading: StyleThreading::Sequential,
             ..Default::default()
