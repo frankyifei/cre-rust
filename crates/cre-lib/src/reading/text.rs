@@ -67,18 +67,12 @@ impl Document {
                 .lines
                 .get(local_line)
                 .context("line snapshot is missing")?;
-            let root = active.doc.root_element();
-            let node = root.with(line.node_id.into_engine());
-            let Some(inline_layout) = node
-                .element_data()
-                .and_then(|element| element.inline_layout_data.as_ref())
-            else {
+            let Some(inline_text) = active.doc.node(line.node_id).inline_text() else {
                 return Ok(None);
             };
-
-            let layout = node.unrounded_layout();
-            let inset = layout.padding + layout.border;
-            let origin = node.absolute_position(inset.left, inset.top);
+            let Some((origin_x, origin_y)) = active.doc.content_origin(line.node_id) else {
+                return Ok(None);
+            };
             let (position_x, position_y) =
                 if let Some(fixed) = self.fixed_layouts.get(chunk_index).and_then(|fixed| *fixed) {
                     let (fit, offset_x, offset_y) = geometry.fixed_page_transform(fixed);
@@ -90,14 +84,15 @@ impl Document {
                 } else {
                     (position.x, position.y)
                 };
-            let local_x = position_x - origin.x;
-            let local_y = position_y + page_top - origin.y;
+            let local_x = position_x - origin_x;
+            let local_y = position_y + page_top - origin_y;
 
-            let byte_offset = node
-                .text_offset_at_point(local_x, local_y)
+            let byte_offset = active
+                .doc
+                .text_offset_at_point(line.node_id, local_x, local_y)
                 .map_or(0, |offset| offset.saturating_sub(line.text_start));
             let max_offset = line.text_end.saturating_sub(line.text_start);
-            let byte_offset = byte_offset.min(max_offset).min(inline_layout.text.len());
+            let byte_offset = byte_offset.min(max_offset).min(inline_text.len());
 
             // Ask parley for the word under the point, the same way a text
             // editor does (`Selection::word_from_point`), instead of deriving

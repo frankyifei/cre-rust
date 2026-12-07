@@ -36,6 +36,12 @@ pub(crate) trait TextQuery: DomRead {
         slice: Range<usize>,
         viewport_scale: f32,
     ) -> Option<(f32, f32)>;
+    /// Origin of the block's content box (its padding and border inset) in
+    /// chunk CSS pixels.
+    fn content_origin(&self, block: NodeKey) -> Option<(f32, f32)>;
+    /// Byte offset in the block's layout text for a point in the block's local
+    /// CSS coordinates (relative to `content_origin`).
+    fn text_offset_at_point(&self, block: NodeKey, x: f32, y: f32) -> Option<usize>;
 }
 
 impl TextQuery for HtmlDocument {
@@ -163,5 +169,19 @@ impl TextQuery for HtmlDocument {
             return Some((left * viewport_scale, right * viewport_scale));
         }
         None
+    }
+
+    fn content_origin(&self, block: NodeKey) -> Option<(f32, f32)> {
+        let node = self.root_element().with(block.into_engine());
+        node.element_data()?;
+        let layout = node.unrounded_layout();
+        let inset = layout.padding + layout.border;
+        let origin = node.absolute_position(inset.left, inset.top);
+        Some((origin.x, origin.y))
+    }
+
+    fn text_offset_at_point(&self, block: NodeKey, x: f32, y: f32) -> Option<usize> {
+        let node = self.root_element().with(block.into_engine());
+        node.text_offset_at_point(x, y)
     }
 }
