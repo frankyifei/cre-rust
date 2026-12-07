@@ -7,5 +7,6 @@
 //! them out of release builds.
 
 mod bench;
+mod contracts;
 mod golden;
 mod page_window_consistency;
