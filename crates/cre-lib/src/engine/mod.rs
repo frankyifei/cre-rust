@@ -19,7 +19,7 @@ mod dom_port;
 mod ids;
 mod tags;
 
-pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead};
+pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle};
 
 pub(crate) use ids::NodeKey;
 pub(crate) use tags::{Tag, element_is_tag};
@@ -27,8 +27,8 @@ pub(crate) use tags::{Tag, element_is_tag};
 // Layout engine (HTML parsing, CSS, line boxes).
 pub(crate) use blitz_dom::node::TextLayout;
 pub(crate) use blitz_dom::{
-    BaseDocument, DocumentConfig, ElementData, LocalName, Node, NodeId, Point, QualName,
-    SelectorList, StyleThreading, local_name, ns,
+    DocumentConfig, ElementData, LocalName, Node, NodeId, Point, QualName, SelectorList,
+    StyleThreading, local_name, ns,
 };
 pub(crate) use blitz_html::HtmlDocument;
 pub(crate) use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};

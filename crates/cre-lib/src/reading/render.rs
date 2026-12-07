@@ -393,8 +393,7 @@ impl Document {
         let mut lines = collect_lines(doc.root_element());
         let math_boxes = collect_math_boxes(&doc);
         extend_lines_for_math(&mut lines, &math_boxes);
-        let forced_breaks =
-            crate::pagination::page_breaks::collect_forced_breaks(&doc, doc.root_element());
+        let forced_breaks = crate::pagination::page_breaks::collect_forced_breaks(&doc);
         let mut boxes = collect_content_boxes(&doc);
         for (top, bottom, display) in &math_boxes {
             if *display {

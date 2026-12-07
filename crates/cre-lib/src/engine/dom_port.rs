@@ -13,7 +13,7 @@
 //!
 //! Methods are added when a migrated caller needs them, not up front.
 
-use super::{HtmlDocument, Node};
+use super::{HtmlDocument, Node, SelectorList};
 use crate::{NodeKey, Tag};
 
 /// A layout rectangle in CSS pixels, matching the engine's coordinate space.
@@ -44,6 +44,7 @@ pub(crate) enum AttrName {
     Id,
     Name,
     Src,
+    Style,
 }
 
 impl AttrName {
@@ -57,12 +58,16 @@ impl AttrName {
             AttrName::Id => "id",
             AttrName::Name => "name",
             AttrName::Src => "src",
+            AttrName::Style => "style",
         }
     }
 }
 
+/// A selector list parsed by the engine, opaque to the upper layers.
+pub(crate) struct SelectorHandle(pub(super) SelectorList);
+
 /// Read access to a laid-out document: its root, any node by key, and the
-/// document-level geometry queries callers need.
+/// document-level queries callers need.
 pub(crate) trait DomRead {
     type Node<'a>: DomNode<'a>
     where
@@ -72,6 +77,8 @@ pub(crate) trait DomRead {
     fn node(&self, key: NodeKey) -> Self::Node<'_>;
     fn client_rect(&self, key: NodeKey) -> Option<DomRect>;
     fn client_rects(&self, key: NodeKey) -> Vec<DomRect>;
+    /// Parses a selector list in the document's URL context.
+    fn parse_selector(&self, text: &str) -> Option<SelectorHandle>;
 }
 
 /// One node handle. `Copy`, cheap to pass, and the only way upper layers read
@@ -81,11 +88,21 @@ pub(crate) trait DomNode<'a>: Copy {
     fn parent(self) -> Option<Self>;
     /// Child nodes in document order, lazily (no `Box`, no `Vec`).
     fn children(self) -> impl Iterator<Item = Self> + 'a;
+    /// Number of children in layout order (anonymous boxes included).
+    fn layout_children_len(self) -> usize;
+    /// Child number `index` in layout order.
+    fn layout_child(self, index: usize) -> Option<Self>;
     fn is_element(self) -> bool;
     fn is_tag(self, tag: Tag) -> bool;
     fn attr(self, name: AttrName) -> Option<&'a str>;
+    /// A text node's content.
+    fn text(self) -> Option<&'a str>;
     /// The block's inline-layout text, when it has one.
     fn inline_text(self) -> Option<&'a str>;
+    /// Top and bottom of the element's box (padding and border included), when
+    /// it has a non-empty layout box.
+    fn box_vertical_bounds(self) -> Option<(f32, f32)>;
+    fn matches_selector(self, selector: &SelectorHandle) -> bool;
 }
 
 /// The Blitz implementation: a `Copy` wrapper around the engine node.
@@ -117,6 +134,20 @@ impl<'a> DomNode<'a> for BlitzNode<'a> {
             .map(move |id| BlitzNode(self.0.with(*id)))
     }
 
+    fn layout_children_len(self) -> usize {
+        self.0
+            .layout_children
+            .borrow()
+            .as_ref()
+            .map_or(0, |ids| ids.len())
+    }
+
+    fn layout_child(self, index: usize) -> Option<Self> {
+        let ids = self.0.layout_children.borrow();
+        let id = *(*ids).as_ref()?.get(index)?;
+        Some(BlitzNode(self.0.with(id)))
+    }
+
     #[inline(always)]
     fn is_element(self) -> bool {
         self.0.is_element()
@@ -143,12 +174,33 @@ impl<'a> DomNode<'a> for BlitzNode<'a> {
     }
 
     #[inline(always)]
+    fn text(self) -> Option<&'a str> {
+        self.0.text_data().map(|data| data.content.as_str())
+    }
+
+    #[inline(always)]
     fn inline_text(self) -> Option<&'a str> {
         self.0
             .element_data()?
             .inline_layout_data
             .as_ref()
             .map(|layout| layout.text.as_str())
+    }
+
+    fn box_vertical_bounds(self) -> Option<(f32, f32)> {
+        self.0.element_data()?;
+        let layout = self.0.unrounded_layout();
+        let height = layout.size.height;
+        if !(layout.size.width > 0.0 && height > 0.0) {
+            return None;
+        }
+        let inset = layout.padding + layout.border;
+        let origin = self.0.absolute_position(inset.left, inset.top);
+        Some((origin.y, origin.y + height))
+    }
+
+    fn matches_selector(self, selector: &SelectorHandle) -> bool {
+        self.0.matches_selector_raw(&selector.0)
     }
 }
 
@@ -188,5 +240,9 @@ impl DomRead for HtmlDocument {
                 height: rect.height,
             })
             .collect()
+    }
+
+    fn parse_selector(&self, text: &str) -> Option<SelectorHandle> {
+        self.try_parse_selector_list(text).ok().map(SelectorHandle)
     }
 }

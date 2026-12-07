@@ -340,7 +340,7 @@ fn layout_chunk_html(
         collect_line_flows(doc.root(), 0, &mut max_flow, &line_indices, &mut line_flows);
         let line_has_text: Vec<bool> = lines.iter().map(|line| line_has_text(&doc, line)).collect();
         timer.mark("flows");
-        let forced_breaks = crate::pagination::page_breaks::collect_forced_breaks(&doc, root);
+        let forced_breaks = crate::pagination::page_breaks::collect_forced_breaks(&doc);
         let mut boxes = collect_content_boxes(&doc);
         timer.mark("boxes");
         for (top, bottom, display) in &math_boxes {
