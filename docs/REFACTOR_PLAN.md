@@ -422,8 +422,9 @@ Options, briefly:
 
 Recommendation: A, with the seam below so B/C stay open.
 
-The seam (landed 2026-12-07 as the `engine` module in `cre-lib`, completed
-as a port seam 2026-12-08 - see `docs/ARCHITECTURE.md`, The engine seam):
+The seam (landed 2026-12-07 as the `engine` module in `cre-lib`; completed
+as a two-crate port seam on 2026-12-08 - `cre-engine-api` plus
+`cre-engine-blitz`, see `docs/ARCHITECTURE.md`, The engine seam):
 
 - One `engine` module names every `blitz_*`, `anyrender` and `parley` item;
   every other module in `cre-lib` consumes them through `crate::engine`, so
@@ -449,7 +450,8 @@ as a port seam 2026-12-08 - see `docs/ARCHITECTURE.md`, The engine seam):
   raster backend (tiny-skia, optional vello-cpu). The W/K workaround
   inventory is per upstream Blitz version, not per backend.
 
-Status after the port work: the module exposes the four ports
+Status after the port work (Phase 7 then executed the split): the API crate
+exposes the four ports
 (`LayoutEngine`, `DomRead`/`DomNode`, `InlineRead`, `TextQuery`) and
 engine-neutral values (`NodeKey`, `Tag`, `AttrName`, `DomRect`,
 `InlineLine`, `TextPiece`, `LayoutRequest`, `PaintRequest`), with the Blitz
@@ -489,8 +491,9 @@ crate APIs without necessity.
    KINDLE tooling or debugging rely on them?
 4. Is the "one engine module inside cre-lib" seam enough for the reviewer, or
    should it be a separate `cre-engine` crate from the start?
-   **Answered 2026-12-08**: one engine module inside `cre-lib` is enough for
-   now; a separate crate is deferred (D2) - revisit when a second engine is a
-   real candidate (conditions in `docs/ARCHITECTURE.md`, The engine seam).
+   **Answered 2026-12-08**: initially one engine module inside `cre-lib`;
+   the user then directed the full split, so `cre-engine-api` and
+   `cre-engine-blitz` now exist and `cre-lib` selects the adapter through the
+   `engine-blitz` feature (D2 resolved).
 5. Which phases should be committed directly to `main` (small, mechanical) and
    which need a review branch?

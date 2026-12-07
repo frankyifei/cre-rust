@@ -233,6 +233,40 @@ they live in the adapter and stay tagged here.
   ports) cannot compile and must never be made possible by object-safe
   rewrites. CI fails on the pattern.
 
+## Phase 7 — split findings
+
+- **Orphan rule needs a local document type.** `cre-engine-blitz` cannot
+  `impl cre_engine_api::DomRead for blitz_html::HtmlDocument` (both
+  foreign). `LayoutEngine::Doc` is therefore a local `BlitzDocument`
+  wrapper with `Deref`/`DerefMut`; the trait impls target the wrapper and
+  all bodies keep operating on the inner document.
+- **Selector handles.** The engine representation behind `SelectorHandle`
+  sits in a `Box<dyn Any>` that only the adapter downcasts. One small
+  allocation per parsed break-rule selector; page-break rules are parsed
+  once per chunk, so this is off the hot path.
+- **Cross-crate inlining is a size gate, not only a speed gate.** Without
+  hints, ThinLTO left the armv7 `.so` 88 KiB larger (the symbol sum barely
+  moved; `.text`, unwind tables and relocations grew, i.e. functions were
+  no longer merged). `#[inline]` on the port implementations brought it to
+  +12 KiB. If a second engine is added, add the same hints to its port
+  impls before reading G6.
+- **`NetProvider` bridge.** Providers return `Arc<[u8]>`; the adapter
+  converts with `Bytes::from_owner` (no copy). `EmptyNet` deliberately
+  returns `is_noop == false`: the engine treats a no-op provider specially
+  when registering pending resources, and the pre-split behaviour answered
+  synchronously.
+- **Where neutral glue lives.** `ImageRaster` and the SVG/PNG helpers are
+  in `cre-engine-api` because the paint request, the resource providers
+  and the public SVG API all use them; the HTML/CSS compatibility rewrites
+  are in `cre_book::preprocess` because both the adapter and the
+  stylesheet provider need them (the plan's D3 "adapter pipeline" is
+  split across the adapter crate and that shared module for this reason).
+- **Three scroll/paint bypasses existed, not one.** After the colour
+  render path (`97e0be9`) came `document/query.rs`'s pre-render scroll
+  (`7558101`). The lesson stands: when a port method replaces an engine
+  call, grep for the engine spelling everywhere (`set_viewport_scroll`,
+  `paint_scene`, `handle_messages`) at every phase end.
+
 ## Measurement method
 
 G5 micro-benchmarks move by a few percent with WSL2 load; at a phase end, an
@@ -243,16 +277,13 @@ regressions (Phase 3: line collection 5.1 vs 5.4 ms/chunk, render 53.2 vs
 
 ## Tracked leaks (D1)
 
-- `FontHandle = Arc<FontContext>` crosses the `LayoutEngine` port in Phase 5.
-- D1 font allowlist: `lib.rs`, `layout.rs`, `document/mod.rs`,
-  `support/font_support.rs` (`paint/ink.rs` moved into `engine/`). 0 outside.
-- Parley stays a named dependency of `engine/`; Phase 4's `TextQuery` lives
-  inside it.
+Resolved in Phase 7: the font handle is the engine's own opaque `Fonts`
+type, and no `cre-lib` file names a font symbol (allowlist empty).
 
 ## Deferred (D2)
 
-No crate split. Phase 7 stays out of scope; the Blitz adapter lives in
-`cre-lib/src/engine/`.
+Resolved in Phase 7: `cre-engine-api` and `cre-engine-blitz` are separate
+crates; `cre-lib` selects the adapter through the `engine-blitz` feature.
 
 ## Problems needing a human decision
 

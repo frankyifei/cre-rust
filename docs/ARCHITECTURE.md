@@ -48,38 +48,39 @@ spine item. The chunk size comes from a memory budget.
 | `cre-mobi` | MOBI 6 links, images, chapter split |
 | `cre-kf8` | KF8/AZW3 flows, CSS, links, images |
 | `cre-lib` | The engine. Open, layout, paginate, page lookup, fonts, images, paint |
+| `cre-engine-api` | Neutral engine ports and values (no engine dependencies) |
+| `cre-engine-blitz` | The Blitz adapter: the only crate that depends on `blitz-*`/`parley` |
 | `cre-paint` | Scene to pixmap, page bitmaps, font gamma |
 | `cre-lua` | LuaJIT C API, document userdata, module functions |
 | `cre-render` | Small CLI that renders pages to PGM |
 
 ## The engine seam
 
-`cre-lib` names the HTML/CSS/layout engine (Blitz), the text shaper (parley),
-the paint-command list (`anyrender`) and the in-document engine types in one
-module, `cre-lib/src/engine`. Every other module imports through
-`crate::engine`, which the crate root re-exports. Upgrading, forking or
-replacing the engine starts in that module, never at the call sites.
+The engine seam is two crates:
 
-The module has two halves:
-
-- **Ports and neutral values** (`engine_port.rs`, `dom_port.rs`, `inline.rs`,
-  `text_query.rs`, `ids.rs`, `tags.rs`): `LayoutEngine`
-  (`create`/`settle`/`scroll`/`paint`), `DomRead`/`DomNode`, `InlineRead` and
-  `TextQuery`, with the values they exchange - `NodeKey`, `Tag`, `AttrName`,
-  `DomRect`, `InlineLine`, `TextPiece`, `LayoutRequest`, `MarginRequest`,
-  `PaintRequest`. Upper layers (layout, pagination, reading, render,
-  document) name only these; the one shared paint interface is the `Scene`
-  command list.
-- **The Blitz adapter** (`blitz.rs`, the Blitz impls in `dom_port.rs`,
-  `inline.rs` and `text_query.rs`, `image.rs`, `mathml/`, `math_measure.rs`,
-  `ink.rs`): the only code that touches the engine. It runs the HTML
+- **`cre-engine-api`** - the neutral half: `LayoutEngine`
+  (`create`/`settle`/`scroll`/`paint`, with an engine-owned `Fonts` handle),
+  `DomRead`/`DomNode`, `InlineRead`, `TextQuery`, the neutral
+  `NetProvider` protocol and the values they exchange - `NodeKey`, `Tag`,
+  `AttrName`, `DomRect`, `InlineLine`, `TextPiece`, `LayoutRequest`,
+  `MarginRequest`, `PaintRequest`, the page geometry helper and the
+  image/SVG raster glue (`ImageRaster`, raster helpers, `href_key`). It has
+  no `blitz-*`/`parley` dependency; the one shared drawing interface is
+  `anyrender`'s `Scene` command list.
+- **`cre-engine-blitz`** - the adapter and the only crate that names
+  `blitz-*` or `parley`: `BlitzEngine`, the DOM/inline/text port
+  implementations for a local `BlitzDocument` wrapper, the chunk
   preprocessing pipeline (author-style stripping, multi-column, table, ruby
-  and MathML rewrites - workarounds that exist because of Blitz gaps), builds
-  and settles the document, answers the read ports from the Blitz tree and
-  parley layouts, and places the page's pictures before recording the scene.
-  The active engine is a type alias (`ActiveEngine`) selected by the
-  `engine-blitz` default feature; a build with no engine fails through a
-  `compile_error!` guard.
+  and MathML rewrites - workarounds that exist because of Blitz gaps),
+  Blitz-side image placement, ink metrics, fence measurement, the MathML
+  translator and the bridge from `NetProvider` into Blitz's callback API.
+
+`cre-lib` depends on the API and pulls the adapter through the optional
+`engine-blitz` feature (on by default); its `engine` module is a re-export
+shim plus the `ActiveEngine`/`EngineDoc`/`EngineFonts` aliases and the
+one-of-one feature `compile_error!` guard. Upper layers (layout,
+pagination, reading, render, document) import through `crate::engine` and
+name only neutral values.
 
 The surface keeps this contract:
 
@@ -102,8 +103,10 @@ engine that implements every port - the guard against a Blitz-shaped leak.
 Both are `#[cfg(test)]` and never ship.
 
 `cre-paint` consumes only the scene command list and never depends on Blitz.
-CI fails if that rule or the module boundary is broken (`cargo tree` checks,
-`scripts/engine_seam_metrics.sh` and a `dyn`-trait grep in `ci.yml`).
+CI fails if that rule or the crate boundary is broken (`cargo tree` checks:
+only `cre-engine-blitz` may depend on `blitz-*`/`parley`, and `cre-lib` and
+`cre-engine-api` must stay engine-free; `scripts/engine_seam_metrics.sh` and
+a `dyn`-trait grep in `ci.yml`).
 
 ### How to add an engine
 
@@ -114,9 +117,11 @@ CI fails if that rule or the module boundary is broken (`cargo tree` checks,
 2. Keep engine-gap workarounds in the adapter's own pipeline, never in
    shared code: preprocessing that exists only because of an engine defect is
    the adapter's responsibility (D3).
-3. Add the engine as a Cargo feature and a type alias, and extend the
-   `compile_error!` guard. Features are additive, so the guard must also fail
-   when two engines are selected.
+3. Add the engine as a crate implementing the API ports and a `cre-lib`
+   feature that selects it (plus the `ActiveEngine`/`EngineDoc`/`EngineFonts`
+   aliases), and extend the `compile_error!` guard. Features are additive, so
+   the guard must also fail when two engines are selected; keep the engine
+   crates' dependencies disjoint so `cargo tree` can tell them apart.
 4. Run the contracts against the new engine. A contract that cannot be
    expressed without changing a trait is a port leak: record it in
    `docs/ENGINE_PORT_NOTES.md` and revise the trait in its own commit, with
@@ -124,21 +129,18 @@ CI fails if that rule or the module boundary is broken (`cargo tree` checks,
 5. Run G5/G6 (performance, memory, `.so` size and exported symbols) before
    and after; an engine swap changes the backend's cost profile.
 
-### Deferred, with revisit conditions
+### Deferrals resolved by Phase 7
 
-- **D1 - fonts stay bound to parley.** `FontHandle = Arc<FontContext>` is the
-  one engine type crossing the port; font files, fallback selection and
-  `FontContext` construction stay in `support/font_support.rs`, and the D1
-  allowlist is `lib.rs`, `layout.rs`, `document/mod.rs` and
-  `support/font_support.rs`. Revisit when a second production engine becomes
-  a real candidate: fonts must then be expressed in neutral terms (font data
-  plus resolved metrics) before any engine-crate split.
-- **D2 - one engine module, not a crate split.** The neutral types and
-  traits live in `engine/` inside `cre-lib`; there is no `cre-engine-api` /
-  `cre-engine-blitz` split. Revisit when a second engine becomes a real
-  candidate, or when a release must ship without Blitz in its dependency set;
-  the split plan is kept in `REFACTOR_PLAN.md` section 7 and Phase 7 of the
-  port plan.
+- **D1 resolved.** The `Arc<FontContext>` handle no longer crosses the port:
+  `LayoutEngine` owns an opaque `Fonts` type built through
+  `create_fonts(fonts, preferred_family)`, and the Blitz adapter builds and
+  owns the fontique context. No `cre-lib` file names a font symbol; the seam
+  metrics' D1 allowlist is empty.
+- **D2 resolved.** The crate split is done: `cre-engine-api` and
+  `cre-engine-blitz` above. The remaining engine-adjacent coupling is
+  deliberate and checked by `cargo tree`: the API crate borrows
+  `cre_book::ResourceSource` and `cre_paint::PlacedImage` in the paint
+  request, both format/raster-layer types that never name an engine.
 
 ## The page model
 

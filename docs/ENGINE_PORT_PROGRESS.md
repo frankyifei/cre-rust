@@ -167,7 +167,53 @@ the Phase 8 code changes are the colour-render call sequence (covered by
 `tests/render/*` and the golden master) and a type alias, neither of which
 the benchmark paths exercise.
 
+## Phase 7 — full neutralisation: the API and adapter crates (done)
+
+Done (the user directed Phase 7 after Phase 8):
+
+- **Prerequisite moves.** The engine-gap HTML/CSS rewrites left `cre-lib`
+  for `cre_book::preprocess` (and `normalize_family_name` for
+  `cre_book::fonts`), because an adapter crate cannot depend on `cre-lib`;
+  the function tests moved with them. `parse_fixed_layout`/`FixedLayout`
+  joined `cre_book::html` in the split commit's preparation.
+- **D1 fonts** (`efd7886`): `LayoutEngine` gained an opaque
+  `Fonts: Clone + Send + Sync` and `create_fonts(fonts, preferred_family)`;
+  the adapter builds and owns the fontique context, and `cre-lib` no longer
+  names a font symbol anywhere (the D1 metrics allowlist is empty).
+- **Neutral resources** (`b4b797e`): `NetProvider::fetch(url) ->
+  Result<Arc<[u8]>, String>` replaced the containers implementing Blitz's
+  callback provider; a bridge in the adapter converts with
+  `Bytes::from_owner`, so shared buffers stay shared, and `EmptyNet` keeps
+  `is_noop == false` to preserve the engine's pending-resource timing.
+- **The split** (`c2f9dd7`): `cre-engine-api` holds every neutral type,
+  trait and request plus the raster glue and `page_geometry`;
+  `cre-engine-blitz` holds the adapter (engine, DOM/inline/text impls,
+  image placement, ink, fence measurement, MathML) and is the only crate
+  that depends on `blitz-*`/`parley`. The orphan rule forces a local
+  `BlitzDocument` wrapper (`Deref` to `HtmlDocument`) as
+  `LayoutEngine::Doc`; `SelectorHandle` now carries a `Box<dyn Any>` the
+  adapter downcasts; `NodeKey`'s `NodeId` conversions became an adapter
+  trait. `cre-lib` is the API plus a re-export shim, the engine aliases and
+  the one-of-one feature guard, with no direct engine dependency.
+- **A third hidden paint-path leak** surfaced during the split:
+  `document/query.rs` (image hit-testing before the first render) still
+  called `set_viewport_scroll`; it now uses `ActiveEngine::scroll`
+  (`7558101`).
+- **Size recovery.** Without cross-crate inlining hints the device `.so`
+  grew 88 KiB (unwind tables included), over G6. `#[inline]` on the port
+  implementations restored ThinLTO's merging: the final armv7 `.so` is
+  21 190 532 B, +12 288 B vs the pre-split build (inside +16 KiB) with the
+  exported symbol set unchanged (same SHA-256).
+- **G5** (interleaved A/B against a worktree at `7558101`): open+layout
+  224-231 ms vs 225-248 ms; hit_test 4.34-4.45 vs 4.30-4.49 µs; word_at
+  9.41-9.57 vs 9.16-9.53 µs; accounted memory fields identical. The
+  differences sit inside both trees' run-to-run spread.
+- **Guard rails**: CI now requires `cre-engine-blitz` to be the only
+  dependent of `blitz-*`/`parley` and `cre-lib`/`cre-engine-api` to stay
+  engine-free (direct dependencies); the D1 allowlist is empty. Gates:
+  332 tests, fmt, clippy, deslop, golden master byte-for-byte identical.
+
 ## Blocked / open
 
-Nothing is waiting on a human. Phases 0-6 and 8 are complete; Phase 7 stays
-deferred per D2.
+Nothing is waiting on a human. Phases 0-8 are complete, including the
+Phase 7 crate split the plan had deferred; D1 and D2 are resolved.
