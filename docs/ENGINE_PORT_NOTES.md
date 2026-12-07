@@ -101,6 +101,37 @@ glyph-run extent includes the hanging whitespace past the line end. Both were
 corrected locally; another engine may or may not need the same corrections, so
 they live in the adapter and stay tagged here.
 
+## Phase 4 — `TextQuery` findings
+
+- **Dense sampling.** Five points per line (10/30/50/70/90 % of the width at
+  mid-height) with hit_test and word_at, recorded as one SHA-256 per line; the
+  golden grew 2.5 MB -> 4.4 MB and the verify run to ~50 s. The plan's "every
+  word boundary" is approximated by the five word_at probes per line: a wider
+  x sweep multiplied the run time without exercising a different code path
+  (word_at itself resolves the boundary). The three-run determinism check was
+  repeated after the change.
+- **Branch.** Phase 4 was developed on `engine-port/phase4-text-query` as the
+  plan asks, with the dense goldens generated and committed before any text
+  code moved; the branch was fast-forward merged to main at the phase end.
+- **Port shape.** `TextQuery` (supertrait `DomRead`) carries `word_range`,
+  `word_from_point`, `segment_x_bounds`, `content_origin` and
+  `text_offset_at_point`. Each was moved as an unchanged body first; no logic
+  changed while moving.
+- **W7.** `Selection::geometry` reports a middle line's width as its plain
+  advance (justification missing) and glyph runs include hanging whitespace;
+  `segment_x_bounds` keeps the glyph-run measurement for whole lines and the
+  selection geometry for partial ranges. Another engine may need the same
+  corrections, so they stay in the adapter and tagged.
+- **Zero-engine text.rs.** `reading/text.rs` no longer names an engine node
+  type, inline-layout field or parley interaction type. The K2 U+FFFC drop
+  remains in `page_text` because it is a string-level trim over TextBoxes, not
+  an engine read.
+- **Measurement nuance.** The per-chunk `lines=` stage timer read ~9 % high in
+  one window while a 30-round order-controlled A/B showed open+layout −0.7 %
+  and the layout pass within noise; the per-stage timer is a single
+  `Instant` window per chunk and was treated as distribution noise, with the
+  gated metrics (open, render, hit_test, word_at, memory) as the decision.
+
 ## Measurement method
 
 G5 micro-benchmarks move by a few percent with WSL2 load; at a phase end, an
