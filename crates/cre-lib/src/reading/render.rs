@@ -63,31 +63,23 @@ impl Document {
                 ActiveEngine::scroll(&mut active.doc, 0.0);
                 let (fit, offset_x, offset_y) = geometry.fixed_page_transform(fixed);
                 let scale = viewport_scale * fit;
-                ActiveEngine::paint(
-                    &mut active.doc,
-                    &PaintRequest {
-                        scale: scale as f64,
-                        width: self.width,
-                        height: self.height,
-                        offset_x: (offset_x * viewport_scale).round().max(0.0) as u32,
-                        offset_y: (offset_y * viewport_scale).round().max(0.0) as u32,
-                    },
-                    &mut scene,
-                );
-                {
-                    collect_placed_images(
-                        &active.doc,
-                        &active.image_nodes,
-                        f32::MAX,
-                        viewport_scale * fit,
-                        offset_x * viewport_scale,
-                        offset_y * viewport_scale,
-                        &self.images,
-                        &self.resources,
-                        &self.base_url,
-                        &mut placed,
-                    );
-                }
+                let mut request = PaintRequest {
+                    scale: scale as f64,
+                    width: self.width,
+                    height: self.height,
+                    offset_x: (offset_x * viewport_scale).round().max(0.0) as u32,
+                    offset_y: (offset_y * viewport_scale).round().max(0.0) as u32,
+                    image_nodes: &active.image_nodes,
+                    image_page_bottom: f32::MAX,
+                    image_scale: viewport_scale * fit,
+                    image_offset_x: offset_x * viewport_scale,
+                    image_offset_y: offset_y * viewport_scale,
+                    images: &self.images,
+                    resources: &self.resources,
+                    base_url: &self.base_url,
+                    placed: &mut placed,
+                };
+                ActiveEngine::paint(&mut active.doc, &mut request, &mut scene);
                 let (paint_left, paint_top, paint_right, paint_bottom) =
                     geometry.fixed_page_rect(fixed);
                 let (image_arc, paint_count, paint_surface) = paint_page(
@@ -111,33 +103,23 @@ impl Document {
             } else {
                 let record_started = std::time::Instant::now();
                 ActiveEngine::scroll(&mut active.doc, f64::from(snapshot.window().origin));
-                // Images the page only carries as a size placeholder are not in
-                // the scene; decode their originals for this paint.
-                {
-                    collect_placed_images(
-                        &active.doc,
-                        &active.image_nodes,
-                        paint_bottom,
-                        viewport_scale,
-                        0.0,
-                        0.0,
-                        &self.images,
-                        &self.resources,
-                        &self.base_url,
-                        &mut placed,
-                    );
-                }
-                ActiveEngine::paint(
-                    &mut active.doc,
-                    &PaintRequest {
-                        scale: viewport_scale as f64,
-                        width: self.width,
-                        height: self.height,
-                        offset_x: 0,
-                        offset_y: 0,
-                    },
-                    &mut scene,
-                );
+                let mut request = PaintRequest {
+                    scale: viewport_scale as f64,
+                    width: self.width,
+                    height: self.height,
+                    offset_x: 0,
+                    offset_y: 0,
+                    image_nodes: &active.image_nodes,
+                    image_page_bottom: paint_bottom,
+                    image_scale: viewport_scale,
+                    image_offset_x: 0.0,
+                    image_offset_y: 0.0,
+                    images: &self.images,
+                    resources: &self.resources,
+                    base_url: &self.base_url,
+                    placed: &mut placed,
+                };
+                ActiveEngine::paint(&mut active.doc, &mut request, &mut scene);
                 if std::env::var_os("CRE_RENDER_PROFILE").is_some() {
                     eprintln!(
                         "render profile page {page}: record={:.2}ms commands={}",

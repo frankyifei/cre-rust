@@ -241,7 +241,19 @@ impl LayoutEngine for BlitzEngine {
         doc.set_viewport_scroll(Point { x: 0.0, y });
     }
 
-    fn paint(doc: &mut HtmlDocument, request: &PaintRequest, scene: &mut Scene) {
+    fn paint(doc: &mut HtmlDocument, request: &mut PaintRequest<'_>, scene: &mut Scene) {
+        super::collect_placed_images(
+            doc,
+            request.image_nodes,
+            request.image_page_bottom,
+            request.image_scale,
+            request.image_offset_x,
+            request.image_offset_y,
+            request.images,
+            request.resources,
+            request.base_url,
+            request.placed,
+        );
         super::paint_scene(
             scene,
             doc,

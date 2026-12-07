@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use super::{FontContext, NetProvider, Scene};
+use super::{FontContext, ImageRaster, NetProvider, NodeKey, Scene};
 
 /// The font handle crossing the layout-engine port.
 ///
@@ -23,12 +23,24 @@ pub(crate) type FontHandle = Arc<FontContext>;
 /// One page's paint geometry: everything `paint` needs that is not the
 /// document itself. Offsets are device pixels; `scale` is applied by the
 /// engine's scene recorder.
-pub(crate) struct PaintRequest {
+pub(crate) struct PaintRequest<'a> {
     pub(crate) scale: f64,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) offset_x: u32,
     pub(crate) offset_y: u32,
+    /// Ids of the chunk's `<img>` elements, in document order.
+    pub(crate) image_nodes: &'a [NodeKey],
+    /// Paint bottom of the page's chunk slice, in chunk CSS pixels.
+    pub(crate) image_page_bottom: f32,
+    pub(crate) image_scale: f32,
+    pub(crate) image_offset_x: f32,
+    pub(crate) image_offset_y: f32,
+    pub(crate) images: &'a ImageRaster,
+    pub(crate) resources: &'a cre_book::ResourceSource,
+    pub(crate) base_url: &'a str,
+    /// Filled with the pictures placed on this page.
+    pub(crate) placed: &'a mut Vec<cre_paint::PlacedImage>,
 }
 
 /// Page margins as the reader configured them, without the upper-layer type.
@@ -80,7 +92,7 @@ pub(crate) trait LayoutEngine {
     fn scroll(doc: &mut Self::Doc, y: f64);
 
     /// Records one page's paint commands into `scene`.
-    fn paint(doc: &mut Self::Doc, request: &PaintRequest, scene: &mut Scene);
+    fn paint(doc: &mut Self::Doc, request: &mut PaintRequest<'_>, scene: &mut Scene);
 }
 
 #[cfg(not(feature = "engine-blitz"))]
