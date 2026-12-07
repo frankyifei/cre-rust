@@ -7,6 +7,8 @@ mod document;
 mod dom;
 mod engine;
 mod geometry;
+#[cfg(test)]
+mod golden;
 mod layout;
 mod mathml;
 mod net;
