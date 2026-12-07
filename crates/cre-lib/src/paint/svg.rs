@@ -8,7 +8,7 @@ use percent_encoding::percent_decode_str;
 use cre_book::{ResourceSource, plate::normalize_page_images};
 
 use crate::{
-    DocumentOptions, HtmlDocument, Node, NodeKey, normalize_path, paint::page_boxes::node_attr,
+    AttrName, BlitzNode, DocumentOptions, DomNode, HtmlDocument, Node, NodeKey, normalize_path,
     style::contains_ignore_ascii_case, support::font_support::FontBlob,
     support::hyperlinks::href_key,
 };
@@ -785,7 +785,7 @@ fn place_image_node(
     base_url: &str,
     out: &mut Vec<cre_paint::PlacedImage>,
 ) {
-    let Some(src) = node_attr(node, "src") else {
+    let Some(src) = BlitzNode::new(node).attr(AttrName::Src) else {
         return;
     };
     {

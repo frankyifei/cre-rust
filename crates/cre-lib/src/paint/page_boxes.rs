@@ -1,10 +1,11 @@
 //! Page-box snapshots and page lookup from a laid-out chunk.
 
-use crate::engine::{ColorScheme, HtmlDocument, Node, NodeId, Viewport};
+use crate::engine::{ColorScheme, DomNode, DomRead, Viewport};
 use anyhow::{Context, Result};
 
 use crate::{
-    ContentBox, LineBox, pagination::windows::PageWindow, pagination::windows::page_containing,
+    ContentBox, LineBox, NodeKey,
+    pagination::windows::{PageWindow, page_containing},
 };
 
 pub(crate) fn css_page_geometry(
@@ -22,38 +23,42 @@ pub(crate) fn css_page_geometry(
 }
 
 /// Y-position of the first laid-out node in document order at or after `target`.
-fn first_rect_after(doc: &HtmlDocument, target: NodeId) -> Option<f32> {
-    fn walk(doc: &HtmlDocument, node: &Node, target: NodeId, seen: &mut bool) -> Option<f32> {
-        if node.id == target {
+fn first_rect_after<D: DomRead>(doc: &D, target: NodeKey) -> Option<f32> {
+    fn walk<'d, D: DomRead>(
+        doc: &'d D,
+        node: D::Node<'d>,
+        target: NodeKey,
+        seen: &mut bool,
+    ) -> Option<f32> {
+        if node.key() == target {
             *seen = true;
         } else if *seen
             // Only elements have layout data; text and comment nodes panic.
-            && node.element_data().is_some()
-            && let Some(rect) = doc.get_client_bounding_rect(node.id)
+            && node.is_element()
+            && let Some(rect) = doc.client_rect(node.key())
             && rect.width > 0.0
         {
             return Some(rect.y as f32);
         }
-        for child in node.children.iter() {
-            if let Some(top) = walk(doc, node.with(*child), target, seen) {
+        for child in node.children() {
+            if let Some(top) = walk(doc, child, target, seen) {
                 return Some(top);
             }
         }
         None
     }
-    let root = doc.root_element();
     let mut seen = false;
-    walk(doc, root, target, &mut seen)
+    walk(doc, doc.root(), target, &mut seen)
 }
 
-pub(crate) fn page_for_spine_node(
-    doc: &HtmlDocument,
-    node_id: NodeId,
+pub(crate) fn page_for_spine_node<D: DomRead>(
+    doc: &D,
+    node_id: NodeKey,
     lines: &[LineBox],
     boxes: &[ContentBox],
     windows: &[PageWindow],
 ) -> Option<usize> {
-    let rect = doc.get_client_bounding_rect(node_id)?;
+    let rect = doc.client_rect(node_id)?;
     let top = rect.y as f32;
     let bottom = (rect.y + rect.height) as f32 + 1.0;
     let first_line = lines
@@ -79,12 +84,12 @@ pub(crate) fn page_for_spine_node(
     Some(page_containing(windows, target))
 }
 
-pub(crate) fn page_for_node(
-    doc: &HtmlDocument,
-    node_id: NodeId,
+pub(crate) fn page_for_node<D: DomRead>(
+    doc: &D,
+    node_id: NodeKey,
     windows: &[PageWindow],
 ) -> Result<usize> {
-    let top = match doc.get_client_bounding_rect(node_id) {
+    let top = match doc.client_rect(node_id) {
         Some(rect) => rect.y as f32,
         // Empty inline anchors (`<a id="fileposN"></a>`, which is what a MOBI
         // link pointing into the middle of a text run becomes) get no layout
@@ -93,11 +98,4 @@ pub(crate) fn page_for_node(
         None => first_rect_after(doc, node_id).context("navigation target has no layout rect")?,
     };
     Ok(page_containing(windows, top))
-}
-
-pub(crate) fn node_attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
-    node.attrs()?.iter().find_map(|attr| {
-        let local: &str = attr.name.local.as_ref();
-        (local == name).then_some(attr.value.as_str())
-    })
 }

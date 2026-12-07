@@ -81,6 +81,7 @@ pub(crate) trait DomNode<'a>: Copy {
     fn parent(self) -> Option<Self>;
     /// Child nodes in document order, lazily (no `Box`, no `Vec`).
     fn children(self) -> impl Iterator<Item = Self> + 'a;
+    fn is_element(self) -> bool;
     fn is_tag(self, tag: Tag) -> bool;
     fn attr(self, name: AttrName) -> Option<&'a str>;
     /// The block's inline-layout text, when it has one.
@@ -114,6 +115,11 @@ impl<'a> DomNode<'a> for BlitzNode<'a> {
             .children
             .iter()
             .map(move |id| BlitzNode(self.0.with(*id)))
+    }
+
+    #[inline(always)]
+    fn is_element(self) -> bool {
+        self.0.is_element()
     }
 
     #[inline(always)]

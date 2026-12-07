@@ -478,9 +478,9 @@ fn layout_chunk_html(
             // top, so use the first page start at or after the section top.
             // Fragment targets keep the page that contains the node.
             let local_page = if key.1.is_none() {
-                page_for_spine_node(&doc, node_id.into_engine(), &lines, &boxes, &page_starts)
+                page_for_spine_node(&doc, node_id, &lines, &boxes, &page_starts)
             } else {
-                page_for_node(&doc, node_id.into_engine(), &page_starts).ok()
+                page_for_node(&doc, node_id, &page_starts).ok()
             };
             if let Some(local_page) = local_page {
                 href_pages.entry(key).or_insert(local_page - 1);
