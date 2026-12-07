@@ -366,13 +366,6 @@ impl Document {
         let geometry = params.geometry();
         let options = params.options_for_index(index, &self.fixed_layouts);
         let margins = params.margins_for_index(index, &self.fixed_layouts);
-        let math_font = contains_ignore_ascii_case(&html, "<math")
-            .then(|| {
-                cre_mathml::MathFont::from_font_datas(
-                    self.font_blobs.iter().map(|blob| blob.as_ref().as_ref()),
-                )
-            })
-            .flatten();
         let request = LayoutRequest {
             html: &html,
             base_url: &self.base_url,
@@ -390,7 +383,7 @@ impl Document {
                 bottom: margins.bottom,
                 explicit: margins.is_explicit(),
             },
-            math_font,
+            fonts: &self.font_blobs,
             net: self.net.clone(),
             font_context: self.font_context.clone(),
         };

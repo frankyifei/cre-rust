@@ -1,5 +1,5 @@
-use crate::render::{fence_scale, stretched_fence_style};
-use crate::{CSS, FENCE_CHARS, MathFont, MathMetrics, css, rewrite_mathml};
+use super::render::{fence_scale, stretched_fence_style};
+use super::{CSS, FENCE_CHARS, MathFont, MathMetrics, css, rewrite_mathml};
 #[test]
 fn horizontal_operators_stretch_to_their_base() {
     let html = r#"<math><mover><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mo>&#x23DE;</mo></mover></math>"#;

@@ -1,7 +1,7 @@
 //! Math-capable font discovery from the reader font files.
-use crate::FENCE_CHARS;
-use crate::MathMetrics;
-use crate::metrics::font_family_name;
+use super::FENCE_CHARS;
+use super::MathMetrics;
+use super::metrics::font_family_name;
 
 /// A math-capable font found among the reader's loaded fonts.
 ///
@@ -19,12 +19,6 @@ pub struct MathFont {
 }
 
 impl MathFont {
-    /// Loads a font file (or TTC face) and returns it if it has a MATH table.
-    pub fn from_font_path(path: &std::path::Path) -> Option<Self> {
-        let data = std::fs::read(path).ok()?;
-        Self::from_font_data(&data)
-    }
-
     /// Finds the first face of one font blob with an OpenType MATH table.
     pub fn from_font_data(data: &[u8]) -> Option<Self> {
         let face_count = ttf_parser::fonts_in_collection(data).unwrap_or(1);

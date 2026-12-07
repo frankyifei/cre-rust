@@ -146,6 +146,7 @@ fn css_string(value: &str) -> String {
 
 /// Rewrite every `<math>...</math>` subtree in an HTML document into ordinary
 /// HTML elements. If a fragment cannot be parsed as XML it is left untouched.
+#[cfg(test)]
 pub fn rewrite_mathml(html: &str) -> String {
     rewrite_mathml_with(html, None)
 }

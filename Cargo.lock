@@ -505,7 +505,6 @@ dependencies = [
  "cre-fb2",
  "cre-kf8",
  "cre-markdown",
- "cre-mathml",
  "cre-mobi",
  "cre-paint",
  "cre-text",
@@ -520,6 +519,7 @@ dependencies = [
  "read-fonts",
  "regex",
  "resvg",
+ "roxmltree 0.21.1",
  "ttf-parser",
  "url",
  "zip",
@@ -543,14 +543,6 @@ dependencies = [
  "anyhow",
  "comrak",
  "cre-book",
-]
-
-[[package]]
-name = "cre-mathml"
-version = "0.1.0"
-dependencies = [
- "roxmltree 0.21.1",
- "ttf-parser",
 ]
 
 [[package]]

@@ -1,13 +1,13 @@
 //! MathML fence fitting, the engine half of the MathML support.
 //!
-//! `cre_mathml` generates the HTML and measures it through the same layout;
+//! The mathml module generates the HTML and measures it through the same layout;
 //! this adapter sizes the stretched fences from the DOM after layout.
 
 use super::{HtmlDocument, LocalName, NodeId, QualName, Tag, element_is_tag, local_name, ns};
 
 pub(crate) fn fit_stretched_fences(
     doc: &mut HtmlDocument,
-    metrics: cre_mathml::MathMetrics,
+    metrics: super::mathml::MathMetrics,
 ) -> bool {
     let Ok(fences) = doc.query_selector_all("[data-cre-fence]") else {
         return false;
@@ -69,7 +69,7 @@ pub(crate) fn fit_stretched_fences(
             target = f64::from(guess);
             align = 0.0;
         }
-        let style = cre_mathml::fence_style_for_measured(
+        let style = super::mathml::fence_style_for_measured(
             &glyph,
             guess,
             target as f32,
@@ -98,7 +98,7 @@ pub(crate) fn fit_stretched_fences(
 
 /// The `.cre-fence-body` span that belongs to `fence`.
 ///
-/// `cre-mathml` wraps the content a fence covers in that span, in place, and
+/// The mathml module wraps the content a fence covers in that span, in place, and
 /// marks on the fence whether the body is the following or the preceding
 /// sibling (`data-cre-fence-body-after`). A glyph cannot say it: `|` opens and
 /// closes groups, so guessing from the character paired the closing bar of a

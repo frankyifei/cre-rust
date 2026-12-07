@@ -312,13 +312,6 @@ fn layout_chunk_html(
             prepare_inline_svgs(html, &css, options.width, font_blobs)
         });
         let html = prepared_svg.as_deref().unwrap_or(html);
-        let math_font = contains_ignore_ascii_case(html, "<math")
-            .then(|| {
-                cre_mathml::MathFont::from_font_datas(
-                    font_blobs.iter().map(|blob| blob.as_ref().as_ref()),
-                )
-            })
-            .flatten();
         let request = LayoutRequest {
             html,
             base_url,
@@ -336,7 +329,7 @@ fn layout_chunk_html(
                 bottom: margins.bottom,
                 explicit: margins.is_explicit(),
             },
-            math_font,
+            fonts: font_blobs,
             net,
             font_context,
         };

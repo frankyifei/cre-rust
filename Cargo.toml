@@ -10,7 +10,6 @@ members = [
     "crates/cre-lib",
     "crates/cre-lua",
     "crates/cre-markdown",
-    "crates/cre-mathml",
     "crates/cre-paint",
     "crates/cre-render", "crates/cre-text",
 ]

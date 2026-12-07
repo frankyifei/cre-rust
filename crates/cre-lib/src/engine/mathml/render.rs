@@ -5,12 +5,12 @@
 
 use roxmltree::{Document, Node};
 
-use crate::measure::{
+use super::measure::{
     element_children, escape_attr, escape_html, estimate_height, estimate_ink_height,
     estimate_mspace_width, estimate_width, is_fence, is_large_operator, is_large_operator_node,
     operator_class, parse_length_em, token_text,
 };
-use crate::{FENCE_CHARS, MathMetrics};
+use super::{FENCE_CHARS, MathMetrics};
 
 pub(crate) fn rewrite_fragment(fragment: &str, metrics: MathMetrics) -> Option<String> {
     let normalized = fragment

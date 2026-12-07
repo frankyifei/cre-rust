@@ -68,7 +68,9 @@ pub(crate) struct LayoutRequest<'a> {
     pub(crate) stylesheet: Option<&'a str>,
     pub(crate) margins: MarginRequest,
     /// The reader font with an OpenType MATH table, when the chunk has math.
-    pub(crate) math_font: Option<cre_mathml::MathFont>,
+    /// Reader fonts, for MathML metrics (the math rewrite runs in the
+    /// adapter).
+    pub(crate) fonts: &'a [super::image::FontBytes],
     pub(crate) net: Arc<dyn NetProvider>,
     pub(crate) font_context: FontHandle,
 }

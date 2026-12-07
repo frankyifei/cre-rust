@@ -11,10 +11,10 @@ use super::engine_port::{LayoutEngine, LayoutRequest, PaintRequest};
 use super::{ColorScheme, DocumentConfig, HtmlDocument, Point, Scene, StyleThreading, Viewport};
 
 use crate::style::{
-    absolute_font_size_keywords_become_px, font_size_attributes_become_styles,
-    inline_borders_become_blocks, insert_style, move_table_captions, parse_fixed_layout,
-    strip_author_styles, strip_multi_column_declarations, strip_multi_column_styles,
-    widen_table_cell_widths,
+    absolute_font_size_keywords_become_px, contains_ignore_ascii_case,
+    font_size_attributes_become_styles, inline_borders_become_blocks, insert_style,
+    move_table_captions, parse_fixed_layout, strip_author_styles, strip_multi_column_declarations,
+    strip_multi_column_styles, widen_table_cell_widths,
 };
 
 pub(crate) struct BlitzEngine;
@@ -83,15 +83,18 @@ impl LayoutEngine for BlitzEngine {
         let mut html_source = html_source.into_owned();
         let stripped_at = started.elapsed().as_secs_f64() * 1000.0;
         let mut math_metrics = None;
-        if let Some(math_font) = request.math_font.as_ref() {
+        if contains_ignore_ascii_case(&html_source, "<math") {
             // Prefer a loaded font with an OpenType MATH table for math
             // content, the way Chromium's `math { font-family: math }` picks
             // the platform math font. KOReader ships FreeSerif (which has a
             // MATH table) in its fallback list; without one the reader font
             // stays in use.
-            html_source = cre_mathml::rewrite_mathml_with(&html_source, Some(math_font));
-            insert_style(&mut html_source, &cre_mathml::css(Some(math_font)));
-            math_metrics = Some(math_font.metrics);
+            let math_font = super::mathml::MathFont::from_font_datas(
+                request.fonts.iter().map(|blob| blob.as_ref().as_ref()),
+            );
+            html_source = super::mathml::rewrite_mathml_with(&html_source, math_font.as_ref());
+            insert_style(&mut html_source, &super::mathml::css(math_font.as_ref()));
+            math_metrics = math_font.as_ref().map(|font| font.metrics);
         }
         if let Some(stylesheet) = request.stylesheet.filter(|value| !value.is_empty())
             && !stylesheet.contains("</style")

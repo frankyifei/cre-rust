@@ -23,6 +23,7 @@ pub(crate) mod image;
 mod ink;
 mod inline;
 mod math_measure;
+pub(crate) mod mathml;
 mod tags;
 mod text_query;
 

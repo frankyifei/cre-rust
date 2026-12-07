@@ -34,7 +34,6 @@ cre-epub = { path = "../cre-epub" }
 cre-fb2 = { path = "../cre-fb2" }
 cre-kf8 = { path = "../cre-kf8" }
 cre-markdown = { path = "../cre-markdown" }
-cre-mathml = { path = "../cre-mathml" }
 cre-mobi = { path = "../cre-mobi" }
 cre-paint = { path = "../cre-paint" }
 cre-text = { path = "../cre-text" }
@@ -53,6 +52,9 @@ png = "0.18"
 # Font metadata (names, weight, style) for the reader's font list; kept on
 # the same version parley/skrifa resolve, so there is only one copy.
 read-fonts = "0.46.0"
+# MathML translation parses the math subtree as XML; moved here with the
+# MathML pipeline from the former cre-mathml crate.
+roxmltree = "0.21"
 # SVG rasteriser. `usvg` 0.50 (the parser) is already in the graph because
 # blitz's `anyrender_svg` uses the same release, so this adds only resvg's own
 # renderer plus the decoders `raster-images` turns on (gif/webp/jpeg). Dropping
