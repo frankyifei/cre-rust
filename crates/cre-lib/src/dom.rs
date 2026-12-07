@@ -372,6 +372,28 @@ pub(crate) fn line_has_text<D: DomRead>(doc: &D, line: &LineBox) -> bool {
         .is_some_and(|text| !text.trim().is_empty())
 }
 
+/// Nearest common ancestor of two nodes, for a range that spans elements.
+pub(crate) fn common_ancestor<D: DomRead>(
+    doc: &D,
+    left: NodeKey,
+    right: NodeKey,
+) -> Option<NodeKey> {
+    let mut ancestors = std::collections::HashSet::new();
+    let mut current = Some(doc.node(left));
+    while let Some(node) = current {
+        ancestors.insert(node.key());
+        current = node.parent();
+    }
+    let mut current = Some(doc.node(right));
+    while let Some(node) = current {
+        if ancestors.contains(&node.key()) {
+            return Some(node.key());
+        }
+        current = node.parent();
+    }
+    None
+}
+
 /// Nearest ancestor element and its `href`, for link hit testing.
 pub(crate) fn nearest_link<D: DomRead>(doc: &D, start: NodeKey) -> Option<String> {
     let mut current = Some(doc.node(start));

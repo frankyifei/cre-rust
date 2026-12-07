@@ -1143,20 +1143,3 @@ pub(crate) fn sorted_spine_chunks(map: &HashMap<u32, usize>) -> Vec<(u32, usize)
     entries.sort_unstable_by_key(|(spine, _)| *spine);
     entries
 }
-
-pub(crate) fn common_ancestor(root: &Node, left: NodeId, right: NodeId) -> Option<NodeId> {
-    let mut ancestors = std::collections::HashSet::new();
-    let mut current = Some(left);
-    while let Some(id) = current {
-        ancestors.insert(id);
-        current = root.with(id).parent;
-    }
-    let mut current = Some(right);
-    while let Some(id) = current {
-        if ancestors.contains(&id) {
-            return Some(id);
-        }
-        current = root.with(id).parent;
-    }
-    None
-}

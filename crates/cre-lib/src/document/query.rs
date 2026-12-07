@@ -443,18 +443,12 @@ impl Document {
         }
         let chunk_index = self.chunk_for_spine(start_position.spine_index)?;
         self.with_active_chunk(chunk_index, |active| {
-            let root = active.doc.root_element();
             let start_id =
                 crate::reading::xpointer::resolve_element_position(&active.doc, &start_position)?;
             let end_id =
                 crate::reading::xpointer::resolve_element_position(&active.doc, &end_position)?;
-            let ancestor = crate::reading::text::common_ancestor(
-                root,
-                start_id.into_engine(),
-                end_id.into_engine(),
-            )
-            .map(NodeKey::from_engine)
-            .unwrap_or(start_id);
+            let ancestor =
+                crate::dom::common_ancestor(&active.doc, start_id, end_id).unwrap_or(start_id);
             Ok(Some(active.doc.node(ancestor).outer_html()))
         })
     }
