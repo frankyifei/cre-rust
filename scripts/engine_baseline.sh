@@ -150,7 +150,7 @@ report_micro() {
     local test run name metric value
     for test in bench_xpointer bench_interaction bench_render; do
         for run in $(seq 1 "$runs"); do
-            run_test "bench::$test" >"$work/$test.$run.out" 2>"$work/$test.$run.err" \
+            run_test "testing::bench::$test" >"$work/$test.$run.out" 2>"$work/$test.$run.err" \
                 || { cat "$work/$test.$run.err"; exit 1; }
         done
     done
