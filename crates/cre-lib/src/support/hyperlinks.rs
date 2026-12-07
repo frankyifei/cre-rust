@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
+use crate::engine::href_key;
 use anyhow::{Context, Result};
-use percent_encoding::percent_decode_str;
 
-use crate::{PageLink, TextBox, normalize_path};
+use crate::{PageLink, TextBox};
 
 /// Whether a character takes part in a word for text navigation.
 pub(crate) fn is_word_char(ch: char) -> bool {
@@ -96,29 +96,6 @@ pub(crate) fn word_byte_range(text: &str, byte_offset: usize) -> Option<(usize, 
     (start_byte < end_byte).then_some((start_byte, end_byte))
 }
 
-/// Resource key and fragment of an href, decoded and normalized.
-pub(crate) fn href_key(href: &str) -> (String, Option<String>) {
-    let (path, fragment) = split_toc_href(href);
-    let path = if path.contains("://") {
-        url::Url::parse(path)
-            .map(|url| {
-                percent_decode_str(url.path().trim_start_matches('/'))
-                    .decode_utf8_lossy()
-                    .into_owned()
-            })
-            .unwrap_or_else(|_| path.to_string())
-    } else {
-        percent_decode_str(path).decode_utf8_lossy().into_owned()
-    };
-    let path = normalize_path(&path);
-    let fragment = fragment.map(|fragment| {
-        percent_decode_str(fragment)
-            .decode_utf8_lossy()
-            .into_owned()
-    });
-    (path, fragment)
-}
-
 /// Page of a navigation target, falling back to a resource-only match.
 pub(crate) fn page_for_href(
     href_pages: &HashMap<(String, Option<String>), usize>,
@@ -139,11 +116,4 @@ pub(crate) fn provisional_page_for_href(
 ) -> Option<usize> {
     let (path, _fragment) = href_key(href);
     first_pages.get(&path).copied()
-}
-
-fn split_toc_href(href: &str) -> (&str, Option<&str>) {
-    match href.find('#') {
-        Some(index) => (&href[..index], Some(&href[index + 1..])),
-        None => (href, None),
-    }
 }

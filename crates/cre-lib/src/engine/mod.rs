@@ -19,6 +19,7 @@ mod blitz;
 mod dom_port;
 mod engine_port;
 mod ids;
+pub(crate) mod image;
 mod ink;
 mod inline;
 mod math_measure;
@@ -28,6 +29,10 @@ mod text_query;
 pub(crate) use blitz::css_page_geometry;
 pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle};
 pub(crate) use engine_port::{LayoutEngine, LayoutRequest, MarginRequest, PaintRequest};
+pub(crate) use image::{
+    ImageRaster, collect_placed_images, default_svg_fonts, encode_png, href_key, render_svg_scaled,
+    svg_font_database,
+};
 pub(crate) use ink::{font_ink, glyph_bounds};
 pub(crate) use inline::{InlineLine, InlineRead};
 pub(crate) use math_measure::fit_stretched_fences;
