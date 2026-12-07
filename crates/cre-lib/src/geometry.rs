@@ -79,7 +79,7 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
                 };
                 let run_style = run.run();
                 let font = run_style.font();
-                let Some(font_ink) = crate::paint::ink::font_ink(font) else {
+                let Some(font_ink) = crate::engine::font_ink(font) else {
                     continue;
                 };
                 let scale = run_style.font_size() / font_ink.units_per_em;
@@ -92,7 +92,7 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
                 select_top = select_top.min(run_top);
                 select_bottom = select_bottom.max(run_top + (bottom - top));
                 for glyph in run.positioned_glyphs() {
-                    let Some((_, y_max)) = crate::paint::ink::glyph_bounds(font, glyph.id as u16)
+                    let Some((_, y_max)) = crate::engine::glyph_bounds(font, glyph.id as u16)
                     else {
                         continue;
                     };

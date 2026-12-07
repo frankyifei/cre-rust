@@ -31,7 +31,6 @@ d1_allowlist=(
     lib.rs
     layout.rs
     document/mod.rs
-    paint/ink.rs
     support/font_support.rs
 )
 font_symbols=(

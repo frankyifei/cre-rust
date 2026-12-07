@@ -17,9 +17,11 @@
 
 mod dom_port;
 mod ids;
+mod ink;
 mod tags;
 
 pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle};
+pub(crate) use ink::{font_ink, glyph_bounds};
 
 pub(crate) use ids::NodeKey;
 pub(crate) use tags::{Tag, element_is_tag};
