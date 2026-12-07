@@ -32,6 +32,17 @@ pub(crate) struct LineEntry {
     pub(crate) page: usize,
 }
 
+// C4: the page index must not grow. One entry is a key, a byte offset and a
+// page number: 24 B on 64-bit, 16 B on 32-bit.
+const _: () = {
+    let expected = if core::mem::size_of::<usize>() == 8 {
+        24
+    } else {
+        16
+    };
+    assert!(core::mem::size_of::<LineEntry>() == expected);
+};
+
 /// A spine section carried by a chunk's HTML, read from the markup rather than
 /// from a layout.
 ///
