@@ -93,11 +93,44 @@ branch already did); the golden page bitmaps are identical, so behaviour is
 preserved. The public SVG helpers and the inline-SVG rewriting stay in
 `paint/svg.rs` and call into the engine module.
 
-## Phase 6 — contract tests and `TextOnlyEngine` (next after the C9 decision)
+### MathML translator folded into the adapter (follow-up)
 
-Wrap engine-independent test modules as `contract_*<E: LayoutEngine>()`,
-instantiate for Blitz, add the test-only `TextOnlyEngine`, and use a method it
-cannot implement as a signal that a trait leaked a Blitz assumption.
+MathML exists only because Blitz does not implement it, so a separate
+`cre-mathml` crate claimed a general capability it does not have. The whole
+crate now lives in `engine/mathml/` (font, measure, metrics, render, CSS and
+tests); the workspace crate is gone, along with the `MathMetrics::from_font_*`
+/ `metrics_for_face` helpers that only the old public API needed. The adapter
+builds `MathFont` from `LayoutRequest::fonts` when the chunk contains
+`<math`, so `LayoutRequest` no longer names any MathML type. Call order and
+bytes are unchanged; the golden master stayed identical.
+
+## Phase 6 — contract tests and `TextOnlyEngine` (done)
+
+Done:
+
+- **Port-level contracts** (`testing/contracts.rs`, commit `6b249f1`):
+  XPointer round trip (page → XPointer → page, plus position → node →
+  position for text pages), line-table sanity (ordered ranges, inside the
+  block text, vertical order, exactly one owning page window), word
+  highlight (`hit_test`/`word_at` ↔ `segment_x_bounds` round trip via the
+  highlight midpoint) and hidden text (`display: none` text is a DOM node
+  but never a rendered one). Plan deviation: the plan proposed wrapping the
+  engine-independent parts of `tests/api`, `layout` and `render`, but those
+  drive the concrete `Document` facade, which stays non-generic (a type
+  alias selects the engine, D2); the contracts therefore cover the same
+  behaviours at the port level.
+- **`TextOnlyEngine`** (`testing/text_only.rs`, commit `587416a`): fixed
+  character width and line height, a tiny html/body/p/span model, no CSS,
+  no painting. It implements every port and passes every contract
+  unchanged, plus a lifecycle contract (create, settle, relayout at another
+  font size, drop) run for both engines. No contract needed rewriting, so
+  Phase 6 found no Blitz assumption leaking through the ports.
+- Sharing the contracts needed `DomRect` and `TextPiece` as `#[cfg(test)]`
+  re-exports from `engine/`; the product never names them.
+
+Gates: 332 tests, clippy, armv7 and deslop clean, golden master byte-for-byte
+identical (bitmaps included), seam metrics unchanged (TOTAL row identical,
+D1 violations 0).
 
 ## Phase 8 — documentation and guard rails
 
@@ -106,5 +139,5 @@ checks, size-of assertions, deslop at zero.
 
 ## Blocked / open
 
-Nothing is waiting on a human. Phase 5 is complete; Phase 6 is next, then
-Phase 8 (Phase 7 stays deferred per D2).
+Nothing is waiting on a human. Phases 5 and 6 are complete; Phase 8 is next
+(Phase 7 stays deferred per D2).

@@ -134,18 +134,22 @@ they live in the adapter and stay tagged here.
 
 ## Phase 5 — `LayoutEngine` findings
 
-- **Request without upper-layer types.** `LayoutRequest` carries primitives,
-  engine types and `cre_mathml::MathFont` only. Naming `DocumentOptions`,
+- **Request without upper-layer types.** `LayoutRequest` carries primitives
+  and engine types only (Phase 5 first carried `cre_mathml::MathFont`; the
+  follow-up fold removed it - see Phase 6). Naming `DocumentOptions`,
   `PageMargins` or `FontBlob` from `engine/` would close a module cycle (the
   root and `support` already depend on `engine/`), so `FixedLayout` moved to
   style.rs and `css_page_geometry` into the adapter first, and the request
   copies the reader settings field by field.
-- **Math font decision at the callers.** The old pipeline built
+- **Math font decision in the adapter.** The old pipeline built
   `cre_mathml::MathFont` from the font blobs only when the chunk contains
-  `<math`; the callers now do that check (on the pre-request HTML, which no
-  later rewrite changes in this respect) and pass the ready `MathFont`. The
-  fence measurement loop (`handle_messages` after styling) lives in
-  `engine/math_measure.rs` and is the plan's measurement entry point.
+  `<math`. The adapter now does that check inside `BlitzEngine::create`
+  (on the pre-rewrite HTML, which no later rewrite changes in this
+  respect), builds the font from `LayoutRequest::fonts` and inserts the
+  MathML style sheet; the follow-up fold moved the whole translator into
+  `engine/mathml/`. The fence measurement loop (`handle_messages` after
+  styling) lives in `engine/math_measure.rs` and is the plan's measurement
+  entry point.
 - **D3 classification.** Reader-setting inputs (font size, embedded styles,
   stylesheet, margins) are owned by the upper layer and carried by the
   request; rewrites that compensate for Blitz gaps (multi-column, table
@@ -173,6 +177,40 @@ they live in the adapter and stay tagged here.
   `compile_error!` guard fails a build with no engine selected. Adding a
   second engine must extend the guard to reject two selections (features are
   additive).
+
+## Phase 6 — contract findings
+
+- **Deviation from the plan's wording.** The plan proposed wrapping the
+  engine-independent parts of `tests/api`, `layout` and `render` as generic
+  `contract_*` functions. Those tests drive the concrete `Document` facade,
+  and Phase 5 deliberately kept it non-generic (an `ActiveEngine` alias,
+  D2), so a generic shell cannot compile without inventing a second facade.
+  The contracts instead exercise the same behaviours at the port level:
+  page ↔ XPointer round trip, line-table sanity, word highlight ↔ hit test,
+  hidden-text filtering and the document lifecycle.
+- **Word highlight is a round trip, not containment.** Sampling a point and
+  asserting it lies inside its word's highlight fails past the end of a
+  line's glyphs (trailing spaces and justified lines make the line box
+  wider than the paint), and production still returns the last word there.
+  The contract samples a point, asks for the word, measures the word's
+  highlight with `segment_x_bounds` and requires the highlight's midpoint to
+  resolve back to the same word - an invariant both engines satisfy.
+- **Lifecycle contract.** "Open, relayout after a settings change, close"
+  is expressed as: create and settle a document, run the walking contracts,
+  create a second document at another font size (the relayout), run the
+  contracts again, then drop both (closing is `Drop`). It is generic over
+  the engine and runs for Blitz and `TextOnlyEngine`.
+- **`TextOnlyEngine` found no leak.** Fixed-width lines, a minimal
+  html/body/p/span DOM and self-consistent word/hit-test semantics satisfy
+  every contract unchanged, so no trait had to be revised after the
+  contracts landed on Blitz. The `[data-spine-index]`, selector and
+  client-rect methods were simply never exercised on paths the contracts
+  take; that stays recorded rather than invented, and Phase 8's conventions
+  can extend the fixture if a second production engine ever needs them.
+- **Test-only re-exports.** A second engine must name `DomRect` and
+  `TextPiece` to implement the ports, while the product never does; they are
+  `#[cfg(test)]` re-exports from `engine/` so the unused-import lint stays
+  clean in release builds.
 
 ## Measurement method
 
