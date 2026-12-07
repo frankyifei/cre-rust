@@ -8,7 +8,7 @@ use percent_encoding::percent_decode_str;
 use cre_book::{ResourceSource, plate::normalize_page_images};
 
 use crate::{
-    DocumentOptions, HtmlDocument, Node, NodeId, normalize_path, paint::page_boxes::node_attr,
+    DocumentOptions, HtmlDocument, Node, NodeKey, normalize_path, paint::page_boxes::node_attr,
     style::contains_ignore_ascii_case, support::font_support::FontBlob,
     support::hyperlinks::href_key,
 };
@@ -745,7 +745,7 @@ pub(crate) fn encode_png(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn collect_placed_images(
     doc: &HtmlDocument,
-    image_nodes: &[NodeId],
+    image_nodes: &[NodeKey],
     page_bottom: f32,
     scale: f32,
     offset_x: f32,
@@ -759,7 +759,7 @@ pub(crate) fn collect_placed_images(
     for &id in image_nodes {
         place_image_node(
             doc,
-            root.with(id),
+            root.with(id.into_engine()),
             page_bottom,
             scale,
             offset_x,

@@ -298,7 +298,9 @@ impl Document {
             let root = active.doc.root_element();
             let current_id = xpointer::resolve_text_position(root, &position)?;
             let flat = flat_text_characters(root, &active.rendered_text_nodes);
-            let Some(current_start) = flat.iter().position(|entry| entry.node == current_id) else {
+            let current_key = NodeKey::from_engine(current_id);
+            let Some(current_start) = flat.iter().position(|entry| entry.node == current_key)
+            else {
                 return Ok(None);
             };
             let start_index = (current_start + position.codepoint_offset as usize).min(flat.len());
@@ -325,8 +327,12 @@ impl Document {
                 return Ok(None);
             };
             Ok(Some(
-                super::xpointer::position_for_text_node(root, entry.node, entry.offset)?
-                    .to_xpointer(),
+                super::xpointer::position_for_text_node(
+                    root,
+                    entry.node.into_engine(),
+                    entry.offset,
+                )?
+                .to_xpointer(),
             ))
         })
     }
@@ -520,14 +526,14 @@ enum NeighborUnit {
 }
 
 struct FlatCharacter {
-    node: NodeId,
+    node: NodeKey,
     offset: u32,
     ch: char,
 }
 
 fn flat_text_characters(
     root: &Node,
-    rendered: &std::collections::HashSet<NodeId>,
+    rendered: &std::collections::HashSet<NodeKey>,
 ) -> Vec<FlatCharacter> {
     let mut out = Vec::new();
     collect_flat_characters(root, rendered, &mut out);
@@ -536,15 +542,15 @@ fn flat_text_characters(
 
 fn collect_flat_characters(
     node: &Node,
-    rendered: &std::collections::HashSet<NodeId>,
+    rendered: &std::collections::HashSet<NodeKey>,
     out: &mut Vec<FlatCharacter>,
 ) {
     if let Some(text) = node.text_data()
-        && rendered.contains(&node.id)
+        && rendered.contains(&NodeKey::from_engine(node.id))
     {
         for (offset, ch) in text.content.chars().enumerate() {
             out.push(FlatCharacter {
-                node: node.id,
+                node: NodeKey::from_engine(node.id),
                 offset: offset as u32,
                 ch,
             });

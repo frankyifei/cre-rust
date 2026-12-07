@@ -938,7 +938,7 @@ fn line_for_layout_offset(lines: &[LineBox], block: NodeId, offset: usize) -> Op
 pub(crate) fn rendered_text_nodes(
     doc: &HtmlDocument,
     lines: &[LineBox],
-) -> std::collections::HashSet<NodeId> {
+) -> std::collections::HashSet<NodeKey> {
     let root = doc.root_element();
     let mut seen: std::collections::HashSet<NodeKey> = std::collections::HashSet::new();
     let mut rendered = std::collections::HashSet::new();
@@ -954,7 +954,7 @@ pub(crate) fn rendered_text_nodes(
             continue;
         };
         if let Some(map) = crate::reading::xpointer::LayoutTextMap::new(block, layout) {
-            rendered.extend(map.source_nodes());
+            rendered.extend(map.source_nodes().map(NodeKey::from_engine));
         }
     }
     rendered

@@ -288,12 +288,12 @@ pub(crate) fn collect_content_boxes_into(
 }
 
 /// Fills `out` with the chunk's `<img>` elements, in document order.
-pub(crate) fn collect_image_nodes(node: &Node, out: &mut Vec<NodeId>) {
+pub(crate) fn collect_image_nodes(node: &Node, out: &mut Vec<NodeKey>) {
     if node.element_data().is_some_and(|element| {
         let local: &str = element.name.local.as_ref();
         local == "img"
     }) {
-        out.push(node.id);
+        out.push(NodeKey::from_engine(node.id));
     }
     for child in node.children.iter() {
         collect_image_nodes(node.with(*child), out);
@@ -303,7 +303,7 @@ pub(crate) fn collect_image_nodes(node: &Node, out: &mut Vec<NodeId>) {
 /// Which images a page carries at a point, returning their resource keys.
 pub(crate) fn find_image_keys_at(
     doc: &HtmlDocument,
-    image_nodes: &[NodeId],
+    image_nodes: &[NodeKey],
     page_bottom: f32,
     x: f32,
     y: f32,
@@ -311,7 +311,7 @@ pub(crate) fn find_image_keys_at(
 ) -> Vec<String> {
     let root = doc.root_element();
     for &id in image_nodes {
-        let node = root.with(id);
+        let node = root.with(id.into_engine());
         let mut rects = doc.node_client_rects(node.id);
         if rects.is_empty() {
             rects.extend(doc.get_client_bounding_rect(node.id));

@@ -415,7 +415,7 @@ struct ActiveChunk {
     /// Ids of the chunk's `<img>` elements, in document order. The set is
     /// fixed while the chunk is active, and per-page rendering used to walk
     /// the whole DOM to rediscover it for every page.
-    image_nodes: Vec<NodeId>,
+    image_nodes: Vec<NodeKey>,
     lines: Vec<LineBox>,
     page_starts: Vec<PageWindow>,
     /// Layout maps of recently queried blocks; see `crate::reading::xpointer::TextMapCache`.
@@ -423,7 +423,7 @@ struct ActiveChunk {
     /// Text nodes that took part in a block's inline layout. Hidden nodes
     /// (`display: none`) are not in here, so text navigation never moves into
     /// text that is not rendered.
-    rendered_text_nodes: std::collections::HashSet<NodeId>,
+    rendered_text_nodes: std::collections::HashSet<NodeKey>,
 }
 
 #[derive(Clone)]
