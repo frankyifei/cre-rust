@@ -132,12 +132,42 @@ Gates: 332 tests, clippy, armv7 and deslop clean, golden master byte-for-byte
 identical (bitmaps included), seam metrics unchanged (TOTAL row identical,
 D1 violations 0).
 
-## Phase 8 — documentation and guard rails
+## Phase 8 — documentation and guard rails (done)
 
-ARCHITECTURE.md rewrite, deferral records (D1/D2), CI metrics/convention
-checks, size-of assertions, deslop at zero.
+Done:
+
+- **ARCHITECTURE.md** ("The engine seam", commit `2c7bb04`): the module's
+  two halves (ports and neutral values vs the Blitz adapter), the neutral
+  types, adapter responsibilities, feature/alias selection, a five-step
+  "how to add an engine" checklist, and the D1/D2 deferrals with their
+  revisit conditions. The crate table no longer lists `cre-mathml`, and the
+  MathML section points at `engine/mathml/`.
+- **REFACTOR_PLAN.md section 7** records the seam's status after the port
+  work; section 9 question 4 is answered (one module now, crate split
+  deferred per D2).
+- **CI guard rails** (commit `5aa56d7`): the rust job runs
+  `scripts/engine_seam_metrics.sh` and fails on any font symbol outside the
+  D1 allowlist or any `paint_scene` outside `src/engine/`, and greps for
+  `dyn` uses of the five engine traits. The `size_of` assertions for
+  `NodeKey` and the line-table entry already run in the test step, and
+  deslop stays at zero diagnostics.
+- **Residual leak fixes found while preparing the gate**:
+  `render_page_color_with_stats` still called `set_viewport_scroll`,
+  `collect_placed_images` and `paint_scene` directly (commit `97e0be9` -
+  now `scroll` + `PaintRequest` + `paint`; the colour-render tests and the
+  golden bitmaps are unchanged), and the layout functions still named
+  `HtmlDocument` (commit `16f5366` - `engine::EngineDoc` names the
+  associated type once).
+
+Final metrics: `HtmlDocument` 4 -> 0, `paint_scene` 2 -> 0. `Scene` stays 2
+(anyrender's command list is the shared paint interface, the one allowed
+exception), the `Node` cells are generic `D::Node` port projections, and two
+doc comments still spell `BaseDocument` and `Cluster`. G5/G6 were not re-run:
+the Phase 8 code changes are the colour-render call sequence (covered by
+`tests/render/*` and the golden master) and a type alias, neither of which
+the benchmark paths exercise.
 
 ## Blocked / open
 
-Nothing is waiting on a human. Phases 5 and 6 are complete; Phase 8 is next
-(Phase 7 stays deferred per D2).
+Nothing is waiting on a human. Phases 0-6 and 8 are complete; Phase 7 stays
+deferred per D2.

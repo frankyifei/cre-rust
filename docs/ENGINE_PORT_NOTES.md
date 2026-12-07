@@ -212,6 +212,27 @@ they live in the adapter and stay tagged here.
   `#[cfg(test)]` re-exports from `engine/` so the unused-import lint stays
   clean in release builds.
 
+## Phase 8 — guard-rail notes
+
+- **The metrics script counts text, comments included.** "Zero Blitz /
+  parley symbols outside `engine/`" is therefore enforced as the D1
+  allowlist being clean plus `paint_scene` being zero; `Scene` stays
+  allowed (anyrender's command list is the plan's exception), the `Node`
+  cells are generic `D::Node` projections and two comments mention
+  `BaseDocument`/`Cluster` for explanation. Stripping comments in the
+  script was rejected: it changes the recorded baseline for no behavioural
+  win.
+- **A second paint path survived Phase 5.** `render_page_color_with_stats`
+  still called the Blitz document directly because the grayscale path and
+  the colour path were ported separately; the guard-rail grep for
+  `paint_scene` found it. When a port method exists, grep for the engine
+  spelling it replaced (`set_viewport_scroll` next to `scroll`) at every
+  phase end.
+- **Trait objects.** The engine traits are generic over the document type
+  and return `impl Trait`, so `dyn LayoutEngine` (or any of the read
+  ports) cannot compile and must never be made possible by object-safe
+  rewrites. CI fails on the pattern.
+
 ## Measurement method
 
 G5 micro-benchmarks move by a few percent with WSL2 load; at a phase end, an
