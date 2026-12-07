@@ -25,3 +25,9 @@ CRE_MOBI_TEST_FILE=/path/to/book.azw3 cargo test -p cre-lib --test mobi_kf8
 ```
 
 Check the license of a test book before you publish it again.
+
+## Fonts
+
+| File | Source | Use |
+|---|---|---|
+| `fonts/cjk-subset.ttf` | Subset of Droid Sans Fallback (Apache-2.0), glyphs for `第一回灵根育孕源流出心性修持大道生西遊記` only | Selection boxes of a CJK-only subset face: no Latin glyphs, no `漢` |

@@ -17,6 +17,14 @@
 //! starts at the first line's actual ink so the page above is not clipped
 //! through a descender; `glyph_bounds` caches those lookups.
 //!
+//! A subset font embedded in a book often keeps only the ideographs its text
+//! uses: no Latin glyphs at all, and maybe not the sampled `漢` either. If the
+//! only sample hit is `一`, a low horizontal stroke at ~0.45em, the box starts
+//! a third of an em below the text (`西游记.epub`'s chapter titles). When no
+//! Latin sample glyph exists the face is therefore treated as CJK-only and the
+//! reference is the tallest outline among its ideographs - the analogue of
+//! taking the tallest capital - sampled and capped so a huge face stays cheap.
+//!
 //! Both caches are thread-local (layout runs on worker threads) and bounded by
 //! [`MAX_GLYPH_ENTRIES`], so they do not grow with the book.
 
@@ -33,6 +41,15 @@ const MAX_GLYPH_ENTRIES: usize = 4096;
 /// Chars whose outlines are taken to be the top of normal text: Latin capitals
 /// and ascenders, plus ideographs so a CJK font is measured by them.
 const TOP_SAMPLE: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz一漢";
+
+/// Cap on the ideographs measured when [`TOP_SAMPLE`] gives no Latin glyph.
+const MAX_IDEOGRAPH_SAMPLES: usize = 512;
+
+/// Whether `codepoint` is a CJK ideograph: the normal text of a CJK-only face,
+/// as opposed to its punctuation or symbols.
+fn is_ideograph(codepoint: u32) -> bool {
+    matches!(codepoint, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct FontKey {
@@ -97,22 +114,36 @@ pub(crate) fn font_ink(font: &FontData) -> Option<FontInk> {
 
 fn measure(font: &FontData) -> Option<FaceMetrics> {
     let face = ttf_parser::Face::parse(font.data.as_ref(), font.index).ok()?;
+    measure_face(&face)
+}
+
+fn measure_face(face: &ttf_parser::Face) -> Option<FaceMetrics> {
     let units_per_em = f32::from(face.units_per_em());
     if units_per_em <= 0.0 {
         return None;
     }
     let mut top = f32::NEG_INFINITY;
+    let mut latin = false;
     for ch in TOP_SAMPLE.chars() {
         let Some(glyph) = face.glyph_index(ch) else {
             continue;
         };
         if let Some(bounds) = face.glyph_bounding_box(glyph) {
             top = top.max(f32::from(bounds.y_max));
+            latin |= ch.is_ascii_alphabetic();
+        }
+    }
+    if !latin {
+        // No Latin sample glyph: (nearly always) a CJK-only subset face. Its
+        // one matching ideograph can be a low stroke (`一` tops out at
+        // ~0.45em), so measure the face's ideographs themselves.
+        if let Some(ideographs) = ideograph_top(face) {
+            top = top.max(ideographs);
         }
     }
     if !top.is_finite() {
-        // A font without the Latin sample: its own outline extent, else its
-        // declared ascent, is the best reference left.
+        // A font without the Latin sample and without ideographs: its own
+        // outline extent, else its declared ascent, is the best reference left.
         let global = face.global_bounding_box();
         top = if global.y_max > 0 {
             f32::from(global.y_max)
@@ -121,6 +152,50 @@ fn measure(font: &FontData) -> Option<FaceMetrics> {
         };
     }
     Some(FaceMetrics { top, units_per_em })
+}
+
+/// Tallest ideograph outline of `face`, in font units. At most
+/// [`MAX_IDEOGRAPH_SAMPLES`] ideographs are measured per Unicode cmap subtable,
+/// evenly spaced so the sample covers the whole script block.
+fn ideograph_top(face: &ttf_parser::Face) -> Option<f32> {
+    let cmap = face.tables().cmap?;
+    for subtable in cmap.subtables {
+        if !subtable.is_unicode() {
+            continue;
+        }
+        let mut count = 0usize;
+        subtable.codepoints(|codepoint| {
+            if is_ideograph(codepoint) {
+                count += 1;
+            }
+        });
+        if count == 0 {
+            continue;
+        }
+        let stride = count.div_ceil(MAX_IDEOGRAPH_SAMPLES);
+        let mut seen = 0usize;
+        let mut top = f32::NEG_INFINITY;
+        subtable.codepoints(|codepoint| {
+            if !is_ideograph(codepoint) {
+                return;
+            }
+            let sampled = seen.is_multiple_of(stride);
+            seen += 1;
+            if !sampled {
+                return;
+            }
+            let Some(glyph) = subtable.glyph_index(codepoint) else {
+                return;
+            };
+            if let Some(bounds) = face.glyph_bounding_box(glyph) {
+                top = top.max(f32::from(bounds.y_max));
+            }
+        });
+        if top.is_finite() {
+            return Some(top);
+        }
+    }
+    None
 }
 
 /// Ink bounds `(y_min, y_max)` of one glyph in font units, cached with a hard
@@ -177,16 +252,38 @@ mod tests {
         assert!(f32::from(face.global_bounding_box().y_max) > expected);
     }
 
+    /// A CJK-only subset face has no Latin sample and often no `漢`; the lone
+    /// `一` is a low stroke, so the reference must come from the ideographs.
+    #[test]
+    fn cjk_only_font_reference_is_ideograph_height() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/fonts/cjk-subset.ttf"
+        );
+        let Ok(data) = std::fs::read(path) else {
+            return;
+        };
+        let face = ttf_parser::Face::parse(&data, 0).unwrap();
+        let units = f32::from(face.units_per_em());
+        // Sanity: the old sample hit only `一`, not `漢` or any Latin letter.
+        assert!(face.glyph_index('A').is_none());
+        assert!(face.glyph_index('漢').is_none());
+        let low = face
+            .glyph_index('一')
+            .and_then(|glyph| face.glyph_bounding_box(glyph))
+            .map(|bounds| f32::from(bounds.y_max))
+            .expect("fixture has 一");
+        let top = measure_units(&data).unwrap();
+        assert!(
+            top >= 0.75 * units,
+            "reference {top} must be ideograph height, not the lone low sample {low}"
+        );
+        // But not the face's global box: it includes taller non-ideograph ink.
+        assert!(top < f32::from(face.global_bounding_box().y_max));
+    }
+
     fn measure_units(data: &[u8]) -> Option<f32> {
         let face = ttf_parser::Face::parse(data, 0).ok()?;
-        let mut top = f32::NEG_INFINITY;
-        for ch in TOP_SAMPLE.chars() {
-            if let Some(glyph) = face.glyph_index(ch)
-                && let Some(bounds) = face.glyph_bounding_box(glyph)
-            {
-                top = top.max(f32::from(bounds.y_max));
-            }
-        }
-        Some(top)
+        Some(measure_face(&face)?.top)
     }
 }

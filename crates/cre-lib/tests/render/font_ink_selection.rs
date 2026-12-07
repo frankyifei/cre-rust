@@ -78,3 +78,44 @@ fn selection_box_top_tracks_glyph_ink() {
          the box must follow the painted glyphs, not the font metrics"
     );
 }
+
+// A book's embedded subset fonts keep only the ideographs their text uses:
+// no Latin glyphs, and often not the `漢` the font sample was built around. If
+// the only sample hit is `一` (a low horizontal stroke at ~0.45em) the box
+// starts a third of an em below the text - `西游记.epub`'s chapter titles and
+// poems, set in embedded subset faces, showed exactly that. The reference must
+// come from the ideographs the face does contain.
+#[test]
+fn selection_box_top_tracks_ideograph_ink_in_a_cjk_subset_face() {
+    let font = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/fonts/cjk-subset.ttf"
+    ));
+    if !font.exists() {
+        eprintln!("skipping: missing test font {}", font.display());
+        return;
+    }
+    let dir = std::env::temp_dir().join("cre-ink-selection");
+    std::fs::create_dir_all(&dir).unwrap();
+    let page = dir.join("cjk-subset.html");
+    std::fs::write(
+        &page,
+        "<html><body><p style=\"font-size:24px\">第一回灵根育孕</p></body></html>",
+    )
+    .unwrap();
+
+    let mut doc = Document::with_options(&page, &options(font)).unwrap();
+    let box_y = doc.page_text_boxes(1).unwrap()[0].y;
+    let bitmap = doc.render_page(1).unwrap();
+    let width = bitmap.width as usize;
+    let first_ink = (0..bitmap.height as usize)
+        .find(|y| (0..width).any(|x| bitmap.data[y * width + x] < 128))
+        .expect("the glyphs must paint some ink");
+
+    assert!(
+        (box_y - first_ink as f32).abs() <= 2.0,
+        "selection box starts at {box_y:.1} but glyph ink starts at {first_ink}; \
+         a CJK-only subset face must be measured by its ideographs, not by its \
+         one low sample glyph"
+    );
+}
