@@ -391,11 +391,11 @@ impl Document {
             params.margins_for_index(index, &self.fixed_layouts),
         );
         let mut lines = collect_lines(doc.root_element());
-        let math_boxes = collect_math_boxes(&doc, doc.root_element());
+        let math_boxes = collect_math_boxes(&doc);
         extend_lines_for_math(&mut lines, &math_boxes);
         let forced_breaks =
             crate::pagination::page_breaks::collect_forced_breaks(&doc, doc.root_element());
-        let mut boxes = collect_content_boxes(&doc, doc.root_element());
+        let mut boxes = collect_content_boxes(&doc);
         for (top, bottom, display) in &math_boxes {
             if *display {
                 boxes.push(ContentBox {
@@ -444,7 +444,7 @@ impl Document {
             )
         };
         let mut image_nodes = Vec::new();
-        collect_image_nodes(doc.root_element(), &mut image_nodes);
+        collect_image_nodes(&doc, &mut image_nodes);
         *self.active.borrow_mut() = Some(ActiveChunk {
             index,
             image_nodes,

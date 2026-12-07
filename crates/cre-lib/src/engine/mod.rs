@@ -15,8 +15,11 @@
 //! against. CI enforces the boundary with `cargo tree` checks: only this crate
 //! (via this module) may depend on the engine crates, and `cre-paint` must not.
 
+mod dom_port;
 mod ids;
 mod tags;
+
+pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead};
 
 pub(crate) use ids::NodeKey;
 pub(crate) use tags::{Tag, element_is_tag};

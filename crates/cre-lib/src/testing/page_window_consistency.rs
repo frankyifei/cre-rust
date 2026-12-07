@@ -140,7 +140,7 @@ fn check_page(doc: &Document, page: usize) {
             let mut mapped = owned.clone();
             mapped.retain(|&line_index| {
                 let line = &active.lines[line_index];
-                line_text_from_root(root, line).is_some_and(|text| !text.trim().is_empty())
+                line_text_from_root(&active.doc, line).is_some_and(|text| !text.trim().is_empty())
             });
 
             // (b) `line_for_page` names a line that is on the page.

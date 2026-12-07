@@ -325,7 +325,7 @@ fn layout_chunk_html(
         let root = doc.root_element();
         let mut lines = collect_lines(root);
         timer.mark("lines");
-        let math_boxes = collect_math_boxes(&doc, root);
+        let math_boxes = collect_math_boxes(&doc);
         extend_lines_for_math(&mut lines, &math_boxes);
         timer.mark("math");
         let mut line_indices: HashMap<NodeKey, Vec<usize>> = HashMap::new();
@@ -337,11 +337,11 @@ fn layout_chunk_html(
         }
         let mut max_flow = 0i64;
         let mut line_flows = lines.iter().map(|_| 0i64).collect::<Vec<i64>>();
-        collect_line_flows(root, 0, &mut max_flow, &line_indices, &mut line_flows);
-        let line_has_text: Vec<bool> = lines.iter().map(|line| line_has_text(root, line)).collect();
+        collect_line_flows(doc.root(), 0, &mut max_flow, &line_indices, &mut line_flows);
+        let line_has_text: Vec<bool> = lines.iter().map(|line| line_has_text(&doc, line)).collect();
         timer.mark("flows");
         let forced_breaks = crate::pagination::page_breaks::collect_forced_breaks(&doc, root);
-        let mut boxes = collect_content_boxes(&doc, root);
+        let mut boxes = collect_content_boxes(&doc);
         timer.mark("boxes");
         for (top, bottom, display) in &math_boxes {
             if *display {
@@ -472,7 +472,7 @@ fn layout_chunk_html(
             }
         }
         let mut href_pages = HashMap::new();
-        for (key, node_id) in collect_anchor_maps(root) {
+        for (key, node_id) in collect_anchor_maps(&doc) {
             // A file-level target is a spine document. Its forced page break is
             // applied at the first line that carries text, not at the section
             // top, so use the first page start at or after the section top.

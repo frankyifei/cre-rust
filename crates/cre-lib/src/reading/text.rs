@@ -129,7 +129,7 @@ impl Document {
             let source_id = source_element_at_line_offset(root, line, byte_offset)
                 .or(line.source_element_id.map(NodeKey::into_engine))
                 .unwrap_or(line.node_id.into_engine());
-            let link = nearest_link(root, source_id);
+            let link = nearest_link(&active.doc, NodeKey::from_engine(source_id));
 
             Ok(Some(HitResult {
                 page: position.page,
@@ -664,8 +664,9 @@ impl Document {
                 let mut current: Option<(String, usize, usize)> = None;
 
                 for (char_index, (byte_offset, _)) in rect.text.char_indices().enumerate() {
-                    let href = source_element_at_line_offset(root, line, byte_offset)
-                        .and_then(|source_id| nearest_link(root, source_id));
+                    let href = source_element_at_line_offset(root, line, byte_offset).and_then(
+                        |source_id| nearest_link(&active.doc, NodeKey::from_engine(source_id)),
+                    );
                     match (&mut current, href) {
                         (Some((active_href, _, end)), Some(href)) if *active_href == href => {
                             *end = char_index + 1;
@@ -988,8 +989,12 @@ impl Document {
         let (chunk_index, window) = (meta.chunk(), meta.window());
         let line_base = self.page_table.line_base(chunk_index);
         let boxes = self.with_active_chunk(chunk_index, |active| {
-            let root = active.doc.root_element();
-            Ok(snapshot_page_boxes(root, &active.lines, &window, line_base))
+            Ok(snapshot_page_boxes(
+                &active.doc,
+                &active.lines,
+                &window,
+                line_base,
+            ))
         })?;
         *self.page_boxes_cache.borrow_mut() = Some((page, boxes.clone()));
         Ok(boxes)

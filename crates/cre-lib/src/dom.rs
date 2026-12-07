@@ -1,20 +1,21 @@
-//! Helpers that read geometry and identity from a laid-out Blitz DOM.
+//! Helpers that read geometry and identity from a laid-out chunk's DOM.
 //!
 //! Layout, rendering, navigation and snapshots all need the same answers to
 //! small questions (which text nodes were rendered, where a line's source
 //! element is, which box belongs to a page). They live here so the crate
 //! facade does not have to own DOM walking code or re-export it under many
 //! names; callers import the helpers from this module.
+//!
+//! Every function takes the document through the read-only port
+//! (`DomRead`/`DomNode`), not Blitz's node type: the engine seam plan's Phase 2.
 
 use std::collections::HashMap;
 
-use crate::paint::page_boxes::node_attr;
-
-use crate::engine::{HtmlDocument, Node, NodeId};
+use crate::engine::{AttrName, DomNode, DomRead, Tag};
 use percent_encoding::percent_decode_str;
 
 use crate::{
-    ContentBox, LineBox, NodeKey, SnapshotLine, Tag, TocAnchorId, normalize_path,
+    ContentBox, LineBox, NodeKey, SnapshotLine, TocAnchorId, normalize_path,
     pagination::windows::PageWindow,
 };
 
@@ -23,8 +24,8 @@ pub(crate) fn selection_box_span(line: &LineBox) -> (f32, f32) {
     (line.select_top, line.select_bottom)
 }
 
-pub(crate) fn snapshot_page_boxes(
-    root: &Node,
+pub(crate) fn snapshot_page_boxes<D: DomRead>(
+    doc: &D,
     lines: &[LineBox],
     window: &PageWindow,
     line_base: usize,
@@ -36,7 +37,7 @@ pub(crate) fn snapshot_page_boxes(
         if !window.owns_top(line.top) {
             continue;
         }
-        let Some(text) = line_text_from_root(root, line) else {
+        let Some(text) = line_text_from_root(doc, line) else {
             continue;
         };
         if text.trim().is_empty() {
@@ -72,27 +73,24 @@ pub(crate) fn snapshot_page_boxes(
     boxes
 }
 
-pub(crate) fn line_text_from_root(root: &Node, line: &LineBox) -> Option<String> {
-    let node = root.with(line.node_id.into_engine());
-    let inline_layout = node.element_data()?.inline_layout_data.as_ref()?;
-    inline_layout
-        .text
+pub(crate) fn line_text_from_root<D: DomRead>(doc: &D, line: &LineBox) -> Option<String> {
+    doc.node(line.node_id)
+        .inline_text()?
         .get(line.text_start..line.text_end)
         .map(str::to_string)
 }
 
-/// Attribute value of an element, by local name.
 /// The `id` of an element as an owned string.
-pub(crate) fn element_id(node: &Node) -> Option<String> {
-    node.element_data()
-        .and_then(|element| element.id.as_ref())
-        .map(|id| id.to_string())
+fn element_id<'a, N: DomNode<'a>>(node: N) -> Option<String> {
+    node.attr(AttrName::Id).map(str::to_string)
 }
 
 /// Collects the anchors of a chunk: resource starts, `id`s and `name`s.
-pub(crate) fn collect_anchor_maps(root: &Node) -> HashMap<(String, Option<String>), NodeKey> {
+pub(crate) fn collect_anchor_maps<D: DomRead>(
+    doc: &D,
+) -> HashMap<(String, Option<String>), NodeKey> {
     let mut ids = Vec::new();
-    collect_toc_anchors(root, None, &mut ids);
+    collect_toc_anchors(doc.root(), None, &mut ids);
     let mut anchors = HashMap::new();
     for anchor in ids {
         anchors
@@ -102,19 +100,19 @@ pub(crate) fn collect_anchor_maps(root: &Node) -> HashMap<(String, Option<String
     anchors
 }
 
-pub(crate) fn collect_toc_anchors(
-    node: &Node,
+pub(crate) fn collect_toc_anchors<'a, N: DomNode<'a>>(
+    node: N,
     current_resource: Option<String>,
     out: &mut Vec<TocAnchorId>,
 ) {
     let mut resource = current_resource;
 
-    if let Some(href) = node_attr(node, "data-spine-href") {
+    if let Some(href) = node.attr(AttrName::DataSpineHref) {
         let href = normalize_path(&percent_decode_str(href).decode_utf8_lossy());
         out.push(TocAnchorId {
             resource: href.clone(),
             fragment: None,
-            node_id: NodeKey::from_engine(node.id),
+            node_id: node.key(),
         });
         resource = Some(href);
     }
@@ -123,53 +121,50 @@ pub(crate) fn collect_toc_anchors(
     if let Some(id) = element_id(node) {
         out.push(TocAnchorId {
             resource: resource.to_string(),
-            fragment: Some(id.to_string()),
-            node_id: NodeKey::from_engine(node.id),
+            fragment: Some(id),
+            node_id: node.key(),
         });
     }
-    if let Some(name) = node_attr(node, "name") {
+    if let Some(name) = node.attr(AttrName::Name) {
         out.push(TocAnchorId {
             resource: resource.to_string(),
             fragment: Some(name.to_string()),
-            node_id: NodeKey::from_engine(node.id),
+            node_id: node.key(),
         });
     }
 
     let inherited_resource = (!resource.is_empty()).then(|| resource.to_string());
-    for child in node.children.iter() {
-        collect_toc_anchors(node.with(*child), inherited_resource.clone(), out);
+    for child in node.children() {
+        collect_toc_anchors(child, inherited_resource.clone(), out);
     }
 }
 
 /// Maps every rendered line to the reading flow its spine section belongs to.
-pub(crate) fn collect_line_flows(
-    node: &Node,
+pub(crate) fn collect_line_flows<'a, N: DomNode<'a>>(
+    node: N,
     current_flow: i64,
     max_flow: &mut i64,
     line_indices: &HashMap<NodeKey, Vec<usize>>,
     line_flows: &mut Vec<i64>,
 ) {
-    let local_flow = if node_attr(node, "data-spine-nonlinear").is_some_and(|value| value == "1") {
+    let local_flow = if node
+        .attr(AttrName::DataSpineNonlinear)
+        .is_some_and(|value| value == "1")
+    {
         *max_flow += 1;
         *max_flow
     } else {
         current_flow
     };
-    if let Some(indices) = line_indices.get(&NodeKey::from_engine(node.id)) {
+    if let Some(indices) = line_indices.get(&node.key()) {
         for index in indices {
             if *index < line_flows.len() {
                 line_flows[*index] = local_flow;
             }
         }
     }
-    for child in &node.children {
-        collect_line_flows(
-            node.with(*child),
-            local_flow,
-            max_flow,
-            line_indices,
-            line_flows,
-        );
+    for child in node.children() {
+        collect_line_flows(child, local_flow, max_flow, line_indices, line_flows);
     }
 }
 
@@ -196,31 +191,31 @@ pub(crate) fn first_non_blank_line_flow(
 }
 
 /// Rects of the generated math spans, with a flag for block-level formulas.
-pub(crate) fn collect_math_boxes(doc: &HtmlDocument, root: &Node) -> Vec<(f32, f32, bool)> {
+pub(crate) fn collect_math_boxes<D: DomRead>(doc: &D) -> Vec<(f32, f32, bool)> {
     let mut boxes = Vec::new();
-    collect_math_boxes_into(doc, root, &mut boxes);
+    collect_math_boxes_into(doc, doc.root(), &mut boxes);
     boxes.sort_by(|left, right| left.0.total_cmp(&right.0));
     boxes
 }
 
-pub(crate) fn collect_math_boxes_into(
-    doc: &HtmlDocument,
-    node: &Node,
+pub(crate) fn collect_math_boxes_into<'d, D: DomRead>(
+    doc: &'d D,
+    node: D::Node<'d>,
     out: &mut Vec<(f32, f32, bool)>,
 ) {
-    if let Some(element) = node.element_data()
-        && node_attr(node, "class")
-            .is_some_and(|class| class.split_whitespace().any(|name| name == "cre-math"))
-        && crate::engine::element_is_tag(element, Tag::Span)
-        && let Some(rect) = doc.get_client_bounding_rect(node.id)
+    if node
+        .attr(AttrName::Class)
+        .is_some_and(|class| class.split_whitespace().any(|name| name == "cre-math"))
+        && node.is_tag(Tag::Span)
+        && let Some(rect) = doc.client_rect(node.key())
         && rect.height > 0.0
     {
-        let display = node_attr(node, "data-display") == Some("block");
+        let display = node.attr(AttrName::DataDisplay) == Some("block");
         out.push((rect.y as f32, (rect.y + rect.height) as f32, display));
         return;
     }
-    for child in &node.children {
-        collect_math_boxes_into(doc, node.with(*child), out);
+    for child in node.children() {
+        collect_math_boxes_into(doc, child, out);
     }
 }
 
@@ -239,7 +234,7 @@ pub(crate) fn extend_lines_for_math(lines: &mut [LineBox], math: &[(f32, f32, bo
 
 /// True for elements whose box is replaced by outside content: an image, an
 /// inline SVG, a video.
-pub(crate) fn is_replaced_element(element: &crate::engine::ElementData) -> bool {
+pub(crate) fn is_replaced_element<'a, N: DomNode<'a>>(node: N) -> bool {
     [
         Tag::Img,
         Tag::Svg,
@@ -249,26 +244,24 @@ pub(crate) fn is_replaced_element(element: &crate::engine::ElementData) -> bool 
         Tag::Embed,
     ]
     .into_iter()
-    .any(|tag| crate::engine::element_is_tag(element, tag))
+    .any(|tag| node.is_tag(tag))
 }
 
 /// Collects the absolute rects of replaced elements (images and friends).
-pub(crate) fn collect_content_boxes(doc: &HtmlDocument, root: &Node) -> Vec<ContentBox> {
+pub(crate) fn collect_content_boxes<D: DomRead>(doc: &D) -> Vec<ContentBox> {
     let mut boxes = Vec::new();
-    collect_content_boxes_into(doc, root, &mut boxes);
+    collect_content_boxes_into(doc, doc.root(), &mut boxes);
     boxes.sort_by(|left, right| left.top.total_cmp(&right.top));
     boxes
 }
 
-pub(crate) fn collect_content_boxes_into(
-    doc: &HtmlDocument,
-    node: &Node,
+pub(crate) fn collect_content_boxes_into<'d, D: DomRead>(
+    doc: &'d D,
+    node: D::Node<'d>,
     out: &mut Vec<ContentBox>,
 ) {
-    if let Some(element) = node.element_data()
-        && is_replaced_element(element)
-    {
-        let rects = doc.node_client_rects(node.id);
+    if is_replaced_element(node) {
+        let rects = doc.client_rects(node.key());
         let mut pushed = false;
         for rect in &rects {
             if rect.height > 0.0 {
@@ -280,7 +273,7 @@ pub(crate) fn collect_content_boxes_into(
             }
         }
         if !pushed
-            && let Some(rect) = doc.get_client_bounding_rect(node.id)
+            && let Some(rect) = doc.client_rect(node.key())
             && rect.height > 0.0
         {
             out.push(ContentBox {
@@ -290,39 +283,41 @@ pub(crate) fn collect_content_boxes_into(
         }
         return;
     }
-    for child in &node.children {
-        collect_content_boxes_into(doc, node.with(*child), out);
+    for child in node.children() {
+        collect_content_boxes_into(doc, child, out);
     }
 }
 
 /// Fills `out` with the chunk's `<img>` elements, in document order.
-pub(crate) fn collect_image_nodes(node: &Node, out: &mut Vec<NodeKey>) {
-    if node
-        .element_data()
-        .is_some_and(|element| crate::engine::element_is_tag(element, Tag::Img))
-    {
-        out.push(NodeKey::from_engine(node.id));
+pub(crate) fn collect_image_nodes<D: DomRead>(doc: &D, out: &mut Vec<NodeKey>) {
+    collect_image_nodes_into(doc.root(), out);
+}
+
+fn collect_image_nodes_into<'a, N: DomNode<'a>>(node: N, out: &mut Vec<NodeKey>) {
+    if node.is_tag(Tag::Img) {
+        out.push(node.key());
     }
-    for child in node.children.iter() {
-        collect_image_nodes(node.with(*child), out);
+    for child in node.children() {
+        collect_image_nodes_into(child, out);
     }
 }
 
 /// Which images a page carries at a point, returning their resource keys.
-pub(crate) fn find_image_keys_at(
-    doc: &HtmlDocument,
+pub(crate) fn find_image_keys_at<D: DomRead>(
+    doc: &D,
     image_nodes: &[NodeKey],
     page_bottom: f32,
     x: f32,
     y: f32,
     base_url: &str,
 ) -> Vec<String> {
-    let root = doc.root_element();
-    for &id in image_nodes {
-        let node = root.with(id.into_engine());
-        let mut rects = doc.node_client_rects(node.id);
-        if rects.is_empty() {
-            rects.extend(doc.get_client_bounding_rect(node.id));
+    for &key in image_nodes {
+        let node = doc.node(key);
+        let mut rects = doc.client_rects(key);
+        if rects.is_empty()
+            && let Some(rect) = doc.client_rect(key)
+        {
+            rects.push(rect);
         }
         let hit = rects.iter().any(|rect| {
             let local_top = rect.y as f32;
@@ -334,7 +329,7 @@ pub(crate) fn find_image_keys_at(
                 && y >= visible_top
                 && y <= visible_bottom
         });
-        if hit && let Some(src) = node_attr(node, "src") {
+        if hit && let Some(src) = node.attr(AttrName::Src) {
             return image_key_candidates(src, base_url);
         }
     }
@@ -368,35 +363,23 @@ pub(crate) fn image_key_candidates(src: &str, base_url: &str) -> Vec<String> {
     keys
 }
 
-/// Y-position of the first laid-out node in document order at or after `target`.
 /// Whether a line carries non-whitespace text.
-pub(crate) fn line_has_text(root: &Node, line: &LineBox) -> bool {
-    let node = root.with(line.node_id.into_engine());
-    let Some(data) = node.element_data() else {
+pub(crate) fn line_has_text<D: DomRead>(doc: &D, line: &LineBox) -> bool {
+    let Some(text) = doc.node(line.node_id).inline_text() else {
         return false;
     };
-    let Some(inline_layout) = data.inline_layout_data.as_ref() else {
-        return false;
-    };
-    inline_layout
-        .text
-        .get(line.text_start..line.text_end)
+    text.get(line.text_start..line.text_end)
         .is_some_and(|text| !text.trim().is_empty())
 }
 
-/// The text nodes that took part in a block's inline layout.
 /// Nearest ancestor element and its `href`, for link hit testing.
-pub(crate) fn nearest_link(root: &Node, start_id: NodeId) -> Option<String> {
-    let mut current = Some(start_id);
-    while let Some(id) = current {
-        let node = root.with(id);
-        if node
-            .element_data()
-            .is_some_and(|element| crate::engine::element_is_tag(element, Tag::A))
-        {
-            return node_attr(node, "href").map(str::to_string);
+pub(crate) fn nearest_link<D: DomRead>(doc: &D, start: NodeKey) -> Option<String> {
+    let mut current = Some(doc.node(start));
+    while let Some(node) = current {
+        if node.is_tag(Tag::A) {
+            return node.attr(AttrName::Href).map(str::to_string);
         }
-        current = node.parent;
+        current = node.parent();
     }
     None
 }
