@@ -60,17 +60,19 @@ impl Document {
             let mut scene = Scene::default();
             let mut placed: Vec<cre_paint::PlacedImage> = Vec::new();
             if let Some(fixed) = fixed_layout {
-                active.doc.set_viewport_scroll(Point { x: 0.0, y: 0.0 });
+                ActiveEngine::scroll(&mut active.doc, 0.0);
                 let (fit, offset_x, offset_y) = geometry.fixed_page_transform(fixed);
                 let scale = viewport_scale * fit;
-                paint_scene(
-                    &mut scene,
+                ActiveEngine::paint(
                     &mut active.doc,
-                    scale as f64,
-                    self.width,
-                    self.height,
-                    (offset_x * viewport_scale).round().max(0.0) as u32,
-                    (offset_y * viewport_scale).round().max(0.0) as u32,
+                    &PaintRequest {
+                        scale: scale as f64,
+                        width: self.width,
+                        height: self.height,
+                        offset_x: (offset_x * viewport_scale).round().max(0.0) as u32,
+                        offset_y: (offset_y * viewport_scale).round().max(0.0) as u32,
+                    },
+                    &mut scene,
                 );
                 {
                     collect_placed_images(
@@ -108,10 +110,7 @@ impl Document {
                 )
             } else {
                 let record_started = std::time::Instant::now();
-                active.doc.set_viewport_scroll(Point {
-                    x: 0.0,
-                    y: f64::from(snapshot.window().origin),
-                });
+                ActiveEngine::scroll(&mut active.doc, f64::from(snapshot.window().origin));
                 // Images the page only carries as a size placeholder are not in
                 // the scene; decode their originals for this paint.
                 {
@@ -128,14 +127,16 @@ impl Document {
                         &mut placed,
                     );
                 }
-                paint_scene(
-                    &mut scene,
+                ActiveEngine::paint(
                     &mut active.doc,
-                    viewport_scale as f64,
-                    self.width,
-                    self.height,
-                    0,
-                    0,
+                    &PaintRequest {
+                        scale: viewport_scale as f64,
+                        width: self.width,
+                        height: self.height,
+                        offset_x: 0,
+                        offset_y: 0,
+                    },
+                    &mut scene,
                 );
                 if std::env::var_os("CRE_RENDER_PROFILE").is_some() {
                     eprintln!(

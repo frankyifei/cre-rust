@@ -7,8 +7,8 @@
 
 use std::time::Instant;
 
-use super::engine_port::{LayoutEngine, LayoutRequest};
-use super::{ColorScheme, DocumentConfig, HtmlDocument, StyleThreading, Viewport};
+use super::engine_port::{LayoutEngine, LayoutRequest, PaintRequest};
+use super::{ColorScheme, DocumentConfig, HtmlDocument, Point, Scene, StyleThreading, Viewport};
 
 use crate::style::{
     absolute_font_size_keywords_become_px, font_size_attributes_become_styles,
@@ -235,6 +235,22 @@ impl LayoutEngine for BlitzEngine {
                 started.elapsed().as_secs_f64() * 1000.0 - first_resolve
             );
         }
+    }
+
+    fn scroll(doc: &mut HtmlDocument, y: f64) {
+        doc.set_viewport_scroll(Point { x: 0.0, y });
+    }
+
+    fn paint(doc: &mut HtmlDocument, request: &PaintRequest, scene: &mut Scene) {
+        super::paint_scene(
+            scene,
+            doc,
+            request.scale,
+            request.width,
+            request.height,
+            request.offset_x,
+            request.offset_y,
+        );
     }
 }
 

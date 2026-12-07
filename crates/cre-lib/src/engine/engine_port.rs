@@ -12,7 +12,24 @@
 
 use std::sync::Arc;
 
-use super::{FontContext, NetProvider};
+use super::{FontContext, NetProvider, Scene};
+
+/// The font handle crossing the layout-engine port.
+///
+/// D1 defers the font work, so this is a known, tracked leak: the replacement
+/// engine gets the same Parley context until a neutral font registry exists.
+pub(crate) type FontHandle = Arc<FontContext>;
+
+/// One page's paint geometry: everything `paint` needs that is not the
+/// document itself. Offsets are device pixels; `scale` is applied by the
+/// engine's scene recorder.
+pub(crate) struct PaintRequest {
+    pub(crate) scale: f64,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) offset_x: u32,
+    pub(crate) offset_y: u32,
+}
 
 /// Page margins as the reader configured them, without the upper-layer type.
 #[derive(Clone, Copy, Debug)]
@@ -41,7 +58,7 @@ pub(crate) struct LayoutRequest<'a> {
     /// The reader font with an OpenType MATH table, when the chunk has math.
     pub(crate) math_font: Option<cre_mathml::MathFont>,
     pub(crate) net: Arc<dyn NetProvider>,
-    pub(crate) font_context: Arc<FontContext>,
+    pub(crate) font_context: FontHandle,
 }
 
 pub(crate) trait LayoutEngine {
@@ -57,6 +74,13 @@ pub(crate) trait LayoutEngine {
     /// through `handle_messages`; re-resolving until messages stop is what
     /// makes the first paint exact.
     fn settle(doc: &mut Self::Doc);
+
+    /// Scrolls the document to a page's top, so the scene records page-local
+    /// geometry.
+    fn scroll(doc: &mut Self::Doc, y: f64);
+
+    /// Records one page's paint commands into `scene`.
+    fn paint(doc: &mut Self::Doc, request: &PaintRequest, scene: &mut Scene);
 }
 
 #[cfg(not(feature = "engine-blitz"))]
