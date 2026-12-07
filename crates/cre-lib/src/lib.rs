@@ -666,7 +666,6 @@ pub(crate) use geometry::{StageTimer, collect_lines, paginate};
 pub(crate) use mathml::fit_stretched_fences;
 pub(crate) use style::*;
 pub(crate) use support::hyperlinks::*;
-pub(crate) use support::ids::NodeKey;
 pub(crate) use support::open::{detect_format, epub_cover_image, validate_options};
 pub(crate) use support::process_memory::{resident_bytes, trim_memory};
 

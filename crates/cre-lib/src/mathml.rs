@@ -1,6 +1,6 @@
 //! MathML fence fitting helpers used after a chunk is laid out.
 
-use crate::engine::{HtmlDocument, LocalName, NodeId, QualName, local_name, ns};
+use crate::engine::{HtmlDocument, LocalName, NodeId, QualName, element_is_tag, local_name, ns};
 
 pub(crate) fn fit_stretched_fences(
     doc: &mut HtmlDocument,
@@ -136,7 +136,7 @@ pub(crate) fn is_fence_body(doc: &HtmlDocument, node: NodeId) -> bool {
     let Some(element) = doc.get_node(node).and_then(|node| node.element_data()) else {
         return false;
     };
-    element.name.local.to_string() == "span"
+    element_is_tag(element, crate::Tag::Span)
         && element.attrs().iter().any(|attr| {
             attr.name.local.to_string() == "class"
                 && attr

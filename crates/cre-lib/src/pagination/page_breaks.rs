@@ -12,7 +12,7 @@
 //! `page-break-inside: avoid` is not implemented, nor are `left`/`right`
 //! forced verso semantics (they behave like `always`).
 
-use crate::engine::{BaseDocument, Node, SelectorList};
+use crate::engine::{BaseDocument, Node, SelectorList, element_is_tag};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum BreakDirection {
@@ -68,10 +68,7 @@ pub(crate) fn collect_forced_breaks(doc: &BaseDocument, root: &Node) -> Vec<f32>
 
 fn collect_style_text(node: &Node, out: &mut Vec<String>) {
     if let Some(element) = node.element_data()
-        && {
-            let local: &str = element.name.local.as_ref();
-            local == "style"
-        }
+        && element_is_tag(element, crate::Tag::Style)
     {
         let mut text = String::new();
         for child in node.children.iter() {

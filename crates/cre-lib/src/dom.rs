@@ -14,7 +14,7 @@ use crate::engine::{HtmlDocument, Node, NodeId};
 use percent_encoding::percent_decode_str;
 
 use crate::{
-    ContentBox, LineBox, NodeKey, SnapshotLine, TocAnchorId, normalize_path,
+    ContentBox, LineBox, NodeKey, SnapshotLine, Tag, TocAnchorId, normalize_path,
     pagination::windows::PageWindow,
 };
 
@@ -211,7 +211,7 @@ pub(crate) fn collect_math_boxes_into(
     if let Some(element) = node.element_data()
         && node_attr(node, "class")
             .is_some_and(|class| class.split_whitespace().any(|name| name == "cre-math"))
-        && element.name.local.to_string() == "span"
+        && crate::engine::element_is_tag(element, Tag::Span)
         && let Some(rect) = doc.get_client_bounding_rect(node.id)
         && rect.height > 0.0
     {
@@ -239,8 +239,17 @@ pub(crate) fn extend_lines_for_math(lines: &mut [LineBox], math: &[(f32, f32, bo
 
 /// True for elements whose box is replaced by outside content: an image, an
 /// inline SVG, a video.
-pub(crate) fn is_replaced_element(tag: &str) -> bool {
-    matches!(tag, "img" | "svg" | "video" | "canvas" | "object" | "embed")
+pub(crate) fn is_replaced_element(element: &crate::engine::ElementData) -> bool {
+    [
+        Tag::Img,
+        Tag::Svg,
+        Tag::Video,
+        Tag::Canvas,
+        Tag::Object,
+        Tag::Embed,
+    ]
+    .into_iter()
+    .any(|tag| crate::engine::element_is_tag(element, tag))
 }
 
 /// Collects the absolute rects of replaced elements (images and friends).
@@ -256,31 +265,30 @@ pub(crate) fn collect_content_boxes_into(
     node: &Node,
     out: &mut Vec<ContentBox>,
 ) {
-    if let Some(element) = node.element_data() {
-        let tag = element.name.local.to_string();
-        if is_replaced_element(&tag) {
-            let rects = doc.node_client_rects(node.id);
-            let mut pushed = false;
-            for rect in &rects {
-                if rect.height > 0.0 {
-                    out.push(ContentBox {
-                        top: rect.y as f32,
-                        bottom: (rect.y + rect.height) as f32,
-                    });
-                    pushed = true;
-                }
-            }
-            if !pushed
-                && let Some(rect) = doc.get_client_bounding_rect(node.id)
-                && rect.height > 0.0
-            {
+    if let Some(element) = node.element_data()
+        && is_replaced_element(element)
+    {
+        let rects = doc.node_client_rects(node.id);
+        let mut pushed = false;
+        for rect in &rects {
+            if rect.height > 0.0 {
                 out.push(ContentBox {
                     top: rect.y as f32,
                     bottom: (rect.y + rect.height) as f32,
                 });
+                pushed = true;
             }
-            return;
         }
+        if !pushed
+            && let Some(rect) = doc.get_client_bounding_rect(node.id)
+            && rect.height > 0.0
+        {
+            out.push(ContentBox {
+                top: rect.y as f32,
+                bottom: (rect.y + rect.height) as f32,
+            });
+        }
+        return;
     }
     for child in &node.children {
         collect_content_boxes_into(doc, node.with(*child), out);
@@ -289,10 +297,10 @@ pub(crate) fn collect_content_boxes_into(
 
 /// Fills `out` with the chunk's `<img>` elements, in document order.
 pub(crate) fn collect_image_nodes(node: &Node, out: &mut Vec<NodeKey>) {
-    if node.element_data().is_some_and(|element| {
-        let local: &str = element.name.local.as_ref();
-        local == "img"
-    }) {
+    if node
+        .element_data()
+        .is_some_and(|element| crate::engine::element_is_tag(element, Tag::Img))
+    {
         out.push(NodeKey::from_engine(node.id));
     }
     for child in node.children.iter() {
@@ -382,10 +390,10 @@ pub(crate) fn nearest_link(root: &Node, start_id: NodeId) -> Option<String> {
     let mut current = Some(start_id);
     while let Some(id) = current {
         let node = root.with(id);
-        if node.element_data().is_some_and(|element| {
-            let local: &str = element.name.local.as_ref();
-            local == "a"
-        }) {
+        if node
+            .element_data()
+            .is_some_and(|element| crate::engine::element_is_tag(element, Tag::A))
+        {
             return node_attr(node, "href").map(str::to_string);
         }
         current = node.parent;

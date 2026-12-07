@@ -1,25 +1,76 @@
-//! `NodeKey` ↔ `NodeId` conversions for the Blitz engine.
+//! `NodeKey`: the reader's engine-neutral identity for a DOM node, and the
+//! conversions to Blitz's `NodeId`.
 //!
-//! These are the only places that turn a stored key back into an engine id (and
-//! the reverse), so a replacement engine implements this file and nothing else
-//! in the upper layers changes. The number of `into_engine` call sites is the
-//! Phase 2 work list (`scripts/engine_seam_metrics.sh` counts it).
+//! The line table, the page index, the visible-navigation set and the XPointer
+//! text maps store `NodeKey` instead of the engine's id, so a replacement engine
+//! changes this file and nothing that sorts, hashes or compares keys.
 //!
-//! The size, alignment and ordering assertions live here because this is the
-//! only module allowed to name both types.
+//! It is `#[repr(transparent)]` over the same `u64` as `NodeId`, with the same
+//! ordering (slot index first, version second) and the same `Hash`, so sorting a
+//! chunk's line table and hashing a node set behave exactly as before.
+//!
+//! The type lives in `engine/` rather than in a separate `model/` module: adding
+//! a root module would break the deslop wide-directory gate, and putting it in
+//! `support` makes `engine` depend on `support` while `support` already depends
+//! on `engine` (a module cycle deslop rejects). Keeping the definition beside its
+//! only conversions is the one placement with no back-edge; a future crate split
+//! (deferred, D2) moves it to the engine-api crate with the traits.
+
+use std::cmp::Ordering;
 
 use super::NodeId;
-use crate::NodeKey;
+
+#[repr(transparent)]
+#[derive(Clone, Copy, Default, Eq, Hash, PartialEq)]
+pub(crate) struct NodeKey(u64);
 
 impl NodeKey {
+    #[inline(always)]
+    pub(crate) const fn from_raw(raw: u64) -> Self {
+        Self(raw)
+    }
+
     #[inline(always)]
     pub(crate) fn from_engine(id: NodeId) -> Self {
         Self::from_raw(id.as_u64())
     }
 
     #[inline(always)]
+    pub(crate) const fn as_raw(self) -> u64 {
+        self.0
+    }
+
+    #[inline(always)]
     pub(crate) fn into_engine(self) -> NodeId {
         NodeId::from_u64(self.as_raw())
+    }
+}
+
+/// Matches `NodeId`'s order: slot index (low 32 bits) first, then version (high
+/// 32 bits), which roughly follows node creation order.
+impl Ord for NodeKey {
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        let parts = |raw: u64| (raw as u32, (raw >> 32) as u32);
+        parts(self.0).cmp(&parts(other.0))
+    }
+}
+
+impl PartialOrd for NodeKey {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl std::fmt::Debug for NodeKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "NodeKey({}v{})",
+            self.0 as u32,
+            (self.0 >> 32) as u32
+        )
     }
 }
 

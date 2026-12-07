@@ -46,7 +46,7 @@ fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
     if let Some(element) = node.element_data()
         // A replaced element's own line box holds only the object replacement
         // character; its rect is paginated as a content box instead.
-        && !is_replaced_element(element.name.local.as_ref())
+        && !is_replaced_element(element)
         && let Some(inline_layout) = element.inline_layout_data.as_ref()
     {
         let root_layout = node.unrounded_layout();
