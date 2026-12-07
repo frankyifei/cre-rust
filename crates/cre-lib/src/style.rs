@@ -7,8 +7,6 @@
 
 use std::borrow::Cow;
 
-use crate::FixedLayout;
-
 pub(crate) fn normalize_family_name(name: &str) -> String {
     name.chars()
         .filter(|ch| ch.is_alphanumeric())
@@ -786,3 +784,23 @@ pub(crate) fn base_style_block_is_marker(body: &[u8]) -> bool {
 }
 
 pub(crate) const MARKER_INNER: &[u8] = b"cre-render-base";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum FixedLayout {
+    Pixel {
+        width: f32,
+        height: f32,
+    },
+    /// `width=device-width, height=device-height`: the initial containing block
+    /// is the reader viewport, resolved when the chunk is laid out.
+    Device,
+}
+
+impl FixedLayout {
+    pub(crate) fn size(self, reader_width: f32, reader_height: f32) -> (f32, f32) {
+        match self {
+            FixedLayout::Pixel { width, height } => (width, height),
+            FixedLayout::Device => (reader_width.max(1.0), reader_height.max(1.0)),
+        }
+    }
+}

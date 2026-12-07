@@ -388,26 +388,6 @@ impl ChunkSink {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum FixedLayout {
-    Pixel {
-        width: f32,
-        height: f32,
-    },
-    /// `width=device-width, height=device-height`: the initial containing block
-    /// is the reader viewport, resolved when the chunk is laid out.
-    Device,
-}
-
-impl FixedLayout {
-    pub(crate) fn size(self, reader_width: f32, reader_height: f32) -> (f32, f32) {
-        match self {
-            FixedLayout::Pixel { width, height } => (width, height),
-            FixedLayout::Device => (reader_width.max(1.0), reader_height.max(1.0)),
-        }
-    }
-}
-
 struct ActiveChunk {
     index: usize,
     doc: <ActiveEngine as LayoutEngine>::Doc,
@@ -656,7 +636,7 @@ impl Drop for Document {
 
 mod style;
 pub(crate) use crate::paint::image_boxes::placed_image_area;
-pub(crate) use crate::paint::page_boxes::{css_page_geometry, page_for_node, page_for_spine_node};
+pub(crate) use crate::paint::page_boxes::{page_for_node, page_for_spine_node};
 pub(crate) use crate::paint::svg::*;
 pub use crate::paint::svg::{render_svg_image, render_svg_image_fit};
 pub(crate) use crate::reading::render::{render_length_to_i64, render_length_to_u64};

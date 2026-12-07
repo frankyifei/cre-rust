@@ -25,6 +25,7 @@ mod math_measure;
 mod tags;
 mod text_query;
 
+pub(crate) use blitz::css_page_geometry;
 pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle};
 pub(crate) use engine_port::LayoutEngine;
 pub(crate) use ink::{font_ink, glyph_bounds};

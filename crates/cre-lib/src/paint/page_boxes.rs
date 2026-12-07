@@ -1,26 +1,12 @@
 //! Page-box snapshots and page lookup from a laid-out chunk.
 
-use crate::engine::{ColorScheme, DomNode, DomRead, Viewport};
+use crate::engine::{DomNode, DomRead};
 use anyhow::{Context, Result};
 
 use crate::{
     ContentBox, LineBox, NodeKey,
     pagination::windows::{PageWindow, page_containing},
 };
-
-pub(crate) fn css_page_geometry(
-    width: u32,
-    height: u32,
-    viewport_scale: f32,
-    page_margin: f32,
-) -> (u32, f32, f32) {
-    let viewport = Viewport::new(width, height, viewport_scale, ColorScheme::Light);
-    let (_css_width, css_height) = viewport.logical_size();
-    let css_height = css_height.max(1.0);
-    let css_margin = page_margin / viewport_scale;
-    let css_height_u32 = css_height as u32;
-    (css_height_u32, css_height, css_margin)
-}
 
 /// Y-position of the first laid-out node in document order at or after `target`.
 fn first_rect_after<D: DomRead>(doc: &D, target: NodeKey) -> Option<f32> {
