@@ -27,7 +27,7 @@ mod text_query;
 
 pub(crate) use blitz::css_page_geometry;
 pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle};
-pub(crate) use engine_port::LayoutEngine;
+pub(crate) use engine_port::{LayoutEngine, LayoutRequest, MarginRequest};
 pub(crate) use ink::{font_ink, glyph_bounds};
 pub(crate) use inline::{InlineLine, InlineRead};
 pub(crate) use math_measure::fit_stretched_fences;

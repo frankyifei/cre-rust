@@ -381,15 +381,37 @@ impl Document {
         trim_memory();
         let params = self.layout_params();
         let geometry = params.geometry();
-        let doc = create_document(
-            &html,
-            &self.base_url,
-            self.net.clone(),
-            self.font_context.clone(),
-            &self.font_blobs,
-            &params.options_for_index(index, &self.fixed_layouts),
-            params.margins_for_index(index, &self.fixed_layouts),
-        );
+        let options = params.options_for_index(index, &self.fixed_layouts);
+        let margins = params.margins_for_index(index, &self.fixed_layouts);
+        let math_font = contains_ignore_ascii_case(&html, "<math")
+            .then(|| {
+                cre_mathml::MathFont::from_font_datas(
+                    self.font_blobs.iter().map(|blob| blob.as_ref().as_ref()),
+                )
+            })
+            .flatten();
+        let request = LayoutRequest {
+            html: &html,
+            base_url: &self.base_url,
+            width: options.width,
+            height: options.height,
+            page_margin: options.page_margin,
+            font_size: options.font_size,
+            viewport_scale: options.viewport_scale,
+            embedded_styles_enabled: options.embedded_styles_enabled,
+            stylesheet: options.stylesheet.as_deref(),
+            margins: MarginRequest {
+                left: margins.left,
+                top: margins.top,
+                right: margins.right,
+                bottom: margins.bottom,
+                explicit: margins.is_explicit(),
+            },
+            math_font,
+            net: self.net.clone(),
+            font_context: self.font_context.clone(),
+        };
+        let doc = ActiveEngine::create(&request);
         let mut lines = collect_lines(&doc);
         let math_boxes = collect_math_boxes(&doc);
         extend_lines_for_math(&mut lines, &math_boxes);

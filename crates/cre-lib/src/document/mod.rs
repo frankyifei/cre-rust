@@ -312,15 +312,35 @@ fn layout_chunk_html(
             prepare_inline_svgs(html, &css, options.width, font_blobs)
         });
         let html = prepared_svg.as_deref().unwrap_or(html);
-        let doc = create_document(
+        let math_font = contains_ignore_ascii_case(html, "<math")
+            .then(|| {
+                cre_mathml::MathFont::from_font_datas(
+                    font_blobs.iter().map(|blob| blob.as_ref().as_ref()),
+                )
+            })
+            .flatten();
+        let request = LayoutRequest {
             html,
             base_url,
+            width: options.width,
+            height: options.height,
+            page_margin: options.page_margin,
+            font_size: options.font_size,
+            viewport_scale: options.viewport_scale,
+            embedded_styles_enabled: options.embedded_styles_enabled,
+            stylesheet: options.stylesheet.as_deref(),
+            margins: MarginRequest {
+                left: margins.left,
+                top: margins.top,
+                right: margins.right,
+                bottom: margins.bottom,
+                explicit: margins.is_explicit(),
+            },
+            math_font,
             net,
             font_context,
-            font_blobs,
-            options,
-            margins,
-        );
+        };
+        let doc = ActiveEngine::create(&request);
         timer.mark("parse");
         let mut lines = collect_lines(&doc);
         timer.mark("lines");
