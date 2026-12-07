@@ -198,62 +198,47 @@ impl Document {
         let mut placed: Vec<cre_paint::PlacedImage> = Vec::new();
         let geometry = self.view_geometry();
         let (paint_left, paint_right, local_top, local_bottom) = if let Some(fixed) = fixed_layout {
-            active.doc.set_viewport_scroll(Point { x: 0.0, y: 0.0 });
+            ActiveEngine::scroll(&mut active.doc, 0.0);
             let (fit, offset_x, offset_y) = geometry.fixed_page_transform(fixed);
             let scale = viewport_scale * fit;
-            paint_scene(
-                &mut scene,
-                &mut active.doc,
-                scale as f64,
-                self.width,
-                self.height,
-                (offset_x * viewport_scale).round().max(0.0) as u32,
-                (offset_y * viewport_scale).round().max(0.0) as u32,
-            );
-            {
-                collect_placed_images(
-                    &active.doc,
-                    &active.image_nodes,
-                    f32::MAX,
-                    viewport_scale * fit,
-                    offset_x * viewport_scale,
-                    offset_y * viewport_scale,
-                    &self.images,
-                    &self.resources,
-                    &self.base_url,
-                    &mut placed,
-                );
-            }
+            let mut request = PaintRequest {
+                scale: scale as f64,
+                width: self.width,
+                height: self.height,
+                offset_x: (offset_x * viewport_scale).round().max(0.0) as u32,
+                offset_y: (offset_y * viewport_scale).round().max(0.0) as u32,
+                image_nodes: &active.image_nodes,
+                image_page_bottom: f32::MAX,
+                image_scale: viewport_scale * fit,
+                image_offset_x: offset_x * viewport_scale,
+                image_offset_y: offset_y * viewport_scale,
+                images: &self.images,
+                resources: &self.resources,
+                base_url: &self.base_url,
+                placed: &mut placed,
+            };
+            ActiveEngine::paint(&mut active.doc, &mut request, &mut scene);
             let (left, top, right, bottom) = geometry.fixed_page_rect(fixed);
             (left, right, top, bottom)
         } else {
-            active.doc.set_viewport_scroll(Point {
-                x: 0.0,
-                y: f64::from(snapshot.window().origin),
-            });
-            {
-                collect_placed_images(
-                    &active.doc,
-                    &active.image_nodes,
-                    paint_bottom,
-                    viewport_scale,
-                    0.0,
-                    0.0,
-                    &self.images,
-                    &self.resources,
-                    &self.base_url,
-                    &mut placed,
-                );
-            }
-            paint_scene(
-                &mut scene,
-                &mut active.doc,
-                viewport_scale as f64,
-                self.width,
-                self.height,
-                0,
-                0,
-            );
+            ActiveEngine::scroll(&mut active.doc, f64::from(snapshot.window().origin));
+            let mut request = PaintRequest {
+                scale: viewport_scale as f64,
+                width: self.width,
+                height: self.height,
+                offset_x: 0,
+                offset_y: 0,
+                image_nodes: &active.image_nodes,
+                image_page_bottom: paint_bottom,
+                image_scale: viewport_scale,
+                image_offset_x: 0.0,
+                image_offset_y: 0.0,
+                images: &self.images,
+                resources: &self.resources,
+                base_url: &self.base_url,
+                placed: &mut placed,
+            };
+            ActiveEngine::paint(&mut active.doc, &mut request, &mut scene);
             (
                 0.0,
                 self.width as f32,
