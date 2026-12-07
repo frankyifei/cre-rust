@@ -160,11 +160,15 @@ they live in the adapter and stay tagged here.
 - **D1 leak.** `FontHandle = Arc<FontContext>` is the one engine type crossing
   the port; font construction is untouched (C10). Remove it with the font
   work.
-- **Paint order.** `scroll` and `paint` are separate methods because image
-  placement runs between them. Moving that placement into `paint` needs an
-  image-source port or moving `ImageRaster`/`ResourceSource` glue into
-  `engine/`; the plan defines neither, so this is the C9 open decision. The
-  upper layer keeps the scroll → place images → record order meanwhile.
+- **Paint order.** `scroll` is separate from `paint` because the document
+  must be scrolled before page-local rectangles are read. The C9 decision
+  (reviewer: move the raster glue) put `ImageRaster`, the SVG rasteriser and
+  `collect_placed_images` in `engine/image.rs`; `paint` now collects the
+  page's pictures and then records the scene. `href_key` moved with them
+  (support/hyperlinks imports it back), and `FontBytes` names the same trait
+  object as `FontBlob` so no support type crosses the seam. The fixed-layout
+  branch now places images before recording; the two orders had no observable
+  interaction (golden page bitmaps identical).
 - **Feature guard.** `engine-blitz` is the default feature; the
   `compile_error!` guard fails a build with no engine selected. Adding a
   second engine must extend the guard to reject two selections (features are

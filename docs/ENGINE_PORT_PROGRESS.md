@@ -36,7 +36,7 @@ names no engine node or inline-layout type; dense interaction goldens identical
 at every step. G5: open −0.7 % (30-round A/B), render/hit/word in band, memory
 exact. .so 21 182 340 B.
 
-## Phase 5 — `LayoutEngine` (in progress; one C9 decision needed)
+## Phase 5 — `LayoutEngine` (done; the C9 image decision resolved)
 
 | commit | what |
 | --- | --- |
@@ -45,6 +45,8 @@ exact. .so 21 182 340 B.
 | `6200ccd` | `FixedLayout` and `css_page_geometry` moved to leaf modules (cycle-free create) |
 | `fbf5a4e` | chunk creation moved to `BlitzEngine::create(LayoutRequest)` |
 | `6ba21ef` | `scroll` / `paint` port, `FontHandle = Arc<FontContext>` (D1 leak) |
+| `ebe832d` | image/SVG raster glue and `href_key` moved into `engine/image.rs` (C9 decision) |
+| `8a9d0b4` | image placement merged into `paint` (`PaintRequest` carries ids, cache, resources, output) |
 
 Done:
 
@@ -59,9 +61,11 @@ Done:
   stylesheet, margins) come from the upper layer through the request; rewrites
   that exist because of a Blitz gap live in the adapter's pipeline; call order
   and bytes are unchanged (the golden master proves it).
-- **Painting (first half)** — `scroll(doc, y)` and `paint(doc, PaintRequest,
-  scene)` moved; `render.rs` passes only primitives and keeps the
-  scroll → place images → record order.
+- **Painting** — `scroll(doc, y)` and `paint(doc, &mut PaintRequest, scene)`
+  moved. The raster glue (`ImageRaster`, SVG rasterising, placeholders,
+  `collect_placed_images`) now lives in `engine/image.rs`, so `paint` places
+  the page's pictures and then records the scene; `render.rs` passes only
+  primitives, engine-owned types and an output vector.
 - **Resources decision (5.4)** — the provider logic stays in `net.rs` (it
   implements `blitz_traits` net traits re-exported by `engine/`); only the
   `Arc<dyn NetProvider>` handle crosses the port. Revisit when a second engine
@@ -69,25 +73,25 @@ Done:
 - **Fonts (D1)** — `FontHandle = Arc<FontContext>` is the tracked leak; font
   construction untouched (C10).
 
-Checkpoint gates: golden master byte-for-byte identical (bitmaps included),
-330 tests, clippy, armv7 and deslop clean; 20-round order-controlled A/B:
-render +0.15 %, 30-round open +0.40 %, hit_test/word_at in band; accounted
-resident bytes exactly equal; `.so` 21 178 244 B (−4 KiB) with the same
-symbols. Metrics: `NodeId` 0, `Node` 8, `HtmlDocument` 7,
+Final gates: golden master byte-for-byte identical (bitmaps included),
+330 tests, clippy, armv7 and deslop clean; order-controlled A/B against the
+Phase 4 commit: render +0.46 % (15 rounds), open −0.67 % (15 rounds),
+hit_test +0.16 % and word_at −2.2 % (20 rounds); accounted resident bytes
+exactly equal; `.so` 21 178 244 B (−4 KiB) with the same symbols. Metrics:
+`NodeId` 0, `Node` 6, `HtmlDocument` 4,
 `ParleySelection`/`PositionedLayoutItem`/`TextLayout` 0; into_engine 13,
 from_engine 11.
 
-### OPEN (C9) — image placement inside `paint`
+### C9 resolved — image placement inside `paint`
 
-The plan merges `collect_placed_images` into `paint`. That function needs
-`ImageRaster` and `ResourceSource`, which live in `paint/svg.rs`/upper layers
-and themselves use `cre-lib` types; naming them from `engine/` closes a module
-cycle, and the plan does not define an image-source port. Per C9 this is
-written down instead of inventing a design: either an image-source port
-(engine-side trait returning decoded plates/decode requests) or moving the
-raster/cache glue into `engine/` must be chosen by a human. Until then,
-`render.rs` keeps the scroll → `collect_placed_images` → `paint` order and the
-upper layer feeds `cre_paint::PlacedImage`s to the rasterizer as before.
+The reviewer chose moving the raster glue into `engine/`: `ImageRaster`, the
+SVG rasteriser, the placeholder/page-fit caches, `collect_placed_images` and
+the resource-key helper now live in `engine/image.rs`, so `paint` can place
+the page's pictures before recording the scene without naming an upper-layer
+type. The fixed-layout branch now places images before recording (the reflow
+branch already did); the golden page bitmaps are identical, so behaviour is
+preserved. The public SVG helpers and the inline-SVG rewriting stay in
+`paint/svg.rs` and call into the engine module.
 
 ## Phase 6 — contract tests and `TextOnlyEngine` (next after the C9 decision)
 
@@ -102,5 +106,5 @@ checks, size-of assertions, deslop at zero.
 
 ## Blocked / open
 
-- **C9 decision** above (image placement in `paint`). Everything else in
-  Phase 5 that does not depend on it is landed.
+Nothing is waiting on a human. Phase 5 is complete; Phase 6 is next, then
+Phase 8 (Phase 7 stays deferred per D2).
