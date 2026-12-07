@@ -297,7 +297,7 @@ impl Document {
         self.with_active_chunk(chunk_index, |active| {
             let root = active.doc.root_element();
             let current_id = xpointer::resolve_text_position(root, &position)?;
-            let flat = flat_text_characters(root, &active.rendered_text_nodes);
+            let flat = flat_text_characters(&active.doc, &active.rendered_text_nodes);
             let current_key = NodeKey::from_engine(current_id);
             let Some(current_start) = flat.iter().position(|entry| entry.node == current_key)
             else {
@@ -358,10 +358,11 @@ impl Document {
             if start_id != end_id {
                 return Ok(None);
             }
-            let Some(text) = root
-                .with(start_id)
-                .text_data()
-                .map(|data| data.content.clone())
+            let Some(text) = active
+                .doc
+                .node(NodeKey::from_engine(start_id))
+                .text()
+                .map(str::to_string)
             else {
                 return Ok(None);
             };
@@ -456,10 +457,11 @@ impl Document {
         self.with_active_chunk(chunk_index, |active| {
             let root = active.doc.root_element();
             let text_id = xpointer::resolve_text_position(root, &position)?;
-            Ok(root
-                .with(text_id)
-                .text_data()
-                .map(|text| text.content.clone())
+            Ok(active
+                .doc
+                .node(NodeKey::from_engine(text_id))
+                .text()
+                .map(str::to_string)
                 .unwrap_or_default())
         })
     }
@@ -531,33 +533,33 @@ struct FlatCharacter {
     ch: char,
 }
 
-fn flat_text_characters(
-    root: &Node,
+fn flat_text_characters<D: DomRead>(
+    doc: &D,
     rendered: &std::collections::HashSet<NodeKey>,
 ) -> Vec<FlatCharacter> {
     let mut out = Vec::new();
-    collect_flat_characters(root, rendered, &mut out);
+    collect_flat_characters(doc.root(), rendered, &mut out);
     out
 }
 
-fn collect_flat_characters(
-    node: &Node,
+fn collect_flat_characters<'a, N: DomNode<'a>>(
+    node: N,
     rendered: &std::collections::HashSet<NodeKey>,
     out: &mut Vec<FlatCharacter>,
 ) {
-    if let Some(text) = node.text_data()
-        && rendered.contains(&NodeKey::from_engine(node.id))
+    if let Some(text) = node.text()
+        && rendered.contains(&node.key())
     {
-        for (offset, ch) in text.content.chars().enumerate() {
+        for (offset, ch) in text.chars().enumerate() {
             out.push(FlatCharacter {
-                node: NodeKey::from_engine(node.id),
+                node: node.key(),
                 offset: offset as u32,
                 ch,
             });
         }
     }
-    for child in node.children.iter() {
-        collect_flat_characters(node.with(*child), rendered, out);
+    for child in node.children() {
+        collect_flat_characters(child, rendered, out);
     }
 }
 
