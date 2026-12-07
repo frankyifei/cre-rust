@@ -69,6 +69,7 @@ fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
         let own_top = node.0.absolute_position(0.0, 0.0).y;
         let own_bottom = own_top + root_layout.size.height;
         let block = NodeKey::from_engine(node.0.id);
+        let mut lines = Vec::new();
         for (line_index, line) in inline_layout.layout.lines().enumerate() {
             let metrics = line.metrics();
             let line_x = metrics.offset + metrics.inline_min_coord;
@@ -80,50 +81,40 @@ fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
                 .0
                 .absolute_position(inset.left, origin_y + metrics.block_max_coord)
                 .y;
-            // Parley's line box is quantized from the font's declared
-            // metrics, while the painter draws at the glyphs' real positions.
-            // The selection box uses one reference per font (`font_ink`), so
-            // it does not move with the glyphs a line happens to contain. The
-            // per-line glyph extent is still measured for the paint window.
+            // The selection box follows the ink this line actually paints: the
+            // highest outline top among the glyphs the line contains, in any
+            // script. Parley's quantized line box can sit several pixels above
+            // the painted outlines; the same glyph extent is where the paint
+            // window starts, so the page above is not clipped through a
+            // descender.
             let mut ink_top = f32::INFINITY;
-            let mut select_top = f32::INFINITY;
-            let mut select_bottom = f32::NEG_INFINITY;
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
                 let run_style = run.run();
                 let font = run_style.font();
-                let Some(font_ink) = super::font_ink(font) else {
-                    continue;
-                };
-                let scale = run_style.font_size() / font_ink.units_per_em;
-                let baseline = node
-                    .0
-                    .absolute_position(inset.left, origin_y + run.baseline())
-                    .y;
-                let run_top = baseline - font_ink.top * scale;
-                select_top = select_top.min(run_top);
-                select_bottom = select_bottom.max(run_top + (bottom - top));
+                let font_size = run_style.font_size();
                 for glyph in run.positioned_glyphs() {
                     let Some((_, y_max)) = super::glyph_bounds(font, glyph.id as u16) else {
                         continue;
                     };
+                    if y_max <= 0.0 {
+                        continue;
+                    }
                     // parley_engine stores glyph.y relative to the baseline
                     // (its positioned_glyphs adds run.baseline), while
                     // cre-paint places the outline there too. The outline's
                     // y-down displacement is -font-space y, so a CFF/TrueType
                     // bound above the baseline becomes a negative y-offset.
                     let baseline = node.0.absolute_position(inset.left, origin_y + glyph.y).y;
-                    ink_top = ink_top.min(baseline - f32::from(y_max) * scale);
+                    ink_top = ink_top.min(baseline - y_max * font_size);
                 }
             }
             if !ink_top.is_finite() {
+                // A line with no outline above the baseline (a picture
+                // placeholder, only spaces): its metric top is all there is.
                 ink_top = top;
-            }
-            if !select_top.is_finite() {
-                select_top = top;
-                select_bottom = bottom;
             }
             let left = node
                 .0
@@ -164,7 +155,7 @@ fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
                         .chars()
                         .all(|ch| ch == '\u{FFFC}' || ch.is_whitespace())
             });
-            visit(InlineLine {
+            lines.push(InlineLine {
                 block,
                 text,
                 left,
@@ -173,13 +164,29 @@ fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
                 visual_top,
                 bottom,
                 ink_top,
-                select_top,
-                select_bottom,
+                select_bottom: ink_top + (bottom - top),
                 own_top,
                 own_bottom,
                 source_element,
                 placeholder,
             });
+        }
+        // A paragraph's boxes tile: each line's box ends where the next line's
+        // ink begins, so adjacent boxes meet exactly even when their tops
+        // differ (an x-height line's box starts lower than a line's with
+        // capitals, as the ink does). The last line keeps its metric height,
+        // which is also what the box would be if the following line were in
+        // another block.
+        for index in 0..lines.len() {
+            let next_top = lines.get(index + 1).map(|next| next.ink_top);
+            if let Some(next_top) = next_top
+                && next_top > lines[index].ink_top
+            {
+                lines[index].select_bottom = next_top;
+            }
+        }
+        for line in lines {
+            visit(line);
         }
     }
     if let Some(children) = node.0.layout_children.borrow().as_ref() {

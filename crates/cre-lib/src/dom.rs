@@ -21,7 +21,7 @@ use crate::{
 
 /// Turns the line boxes of a laid-out chunk into page box snapshots.
 pub(crate) fn selection_box_span(line: &LineBox) -> (f32, f32) {
-    (line.select_top, line.select_bottom)
+    (line.ink_top, line.select_bottom)
 }
 
 pub(crate) fn snapshot_page_boxes<D: DomRead>(

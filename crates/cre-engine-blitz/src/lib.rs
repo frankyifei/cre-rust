@@ -47,7 +47,7 @@ pub(crate) use cre_engine_api::page_geometry;
 use dom::{BlitzNode, element_is_tag};
 use ids_ext::NodeKeyEngine;
 use image::collect_placed_images;
-use ink::{font_ink, glyph_bounds};
+use ink::glyph_bounds;
 use math_measure::fit_stretched_fences;
 
 /// The adapter's laid-out Blitz document.

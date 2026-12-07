@@ -27,11 +27,11 @@ pub struct InlineLine {
     /// `top`, extended to the element's own box top for a decorated first line.
     pub visual_top: f32,
     pub bottom: f32,
-    /// Top of the line's actual glyph ink.
+    /// Top of the line's actual glyph ink: the selection box starts here,
+    /// measured from the glyphs the line contains, in any script.
     pub ink_top: f32,
-    /// Selection box reference: the font-level ink top.
-    pub select_top: f32,
-    /// Selection box bottom: `select_top` grown to the metric line height.
+    /// Selection box bottom: the next line's ink top, so a paragraph's boxes
+    /// tile; the last line of a block uses the metric line height.
     pub select_bottom: f32,
     /// The block's own box, used to shrink a formula token's selection box.
     pub own_top: f32,

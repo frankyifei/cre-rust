@@ -466,16 +466,20 @@ fn t4_first_line_local_y_spread() {
     }
 }
 
-/// T5: selection boxes depend on the font, not on the glyphs a line contains.
-/// A line of only x-height letters and a line of capitals get the same box
-/// geometry (same font, same size), and boxes of adjacent lines meet within a
-/// pixel, so a paragraph highlights without gaps or overlap.
+/// T5: a line's selection box follows that line's own ink, in any script, and
+/// adjacent boxes meet exactly.
+///
+/// The box top is the highest glyph outline the line paints, so a line of only
+/// x-height letters starts lower than a line of capitals - the difference is
+/// the text's, not a font sample's. Within a paragraph each box ends where the
+/// next line's ink begins, so a highlighted paragraph has no gaps or overlaps
+/// (and a tap between two lines still belongs to exactly one of them).
 #[test]
-fn selection_boxes_are_font_level() {
+fn selection_boxes_follow_the_line_ink() {
     if !font_available() {
         return;
     }
-    let dir = std::env::temp_dir().join("cre-selection-font-level");
+    let dir = std::env::temp_dir().join("cre-selection-line-ink");
     std::fs::create_dir_all(&dir).unwrap();
     let open = |name: &str, body: &str| {
         let path = dir.join(name);
@@ -488,9 +492,12 @@ fn selection_boxes_are_font_level() {
     let x_boxes = x_doc.page_text_boxes(1).unwrap();
     let h_boxes = h_doc.page_text_boxes(1).unwrap();
     assert!(x_boxes.len() >= 3 && h_boxes.len() >= 3);
+    // The x-height line's ink (and so its box) starts several pixels below a
+    // capital line's; measuring the font instead made the two equal.
     assert!(
-        (x_boxes[0].y - h_boxes[0].y).abs() <= 0.5,
-        "an x-height line's box starts at {:.3} but a capital line's at {:.3}",
+        x_boxes[0].y > h_boxes[0].y + 1.0,
+        "an x-height line's box starts at {:.3}, a capital line's at {:.3}; \
+         the box must follow the line's own ink",
         x_boxes[0].y,
         h_boxes[0].y
     );

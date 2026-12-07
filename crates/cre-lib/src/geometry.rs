@@ -41,7 +41,6 @@ pub(crate) fn collect_lines<D: InlineRead>(doc: &D) -> Vec<LineBox> {
             visual_top: line.visual_top,
             bottom: line.bottom,
             ink_top: line.ink_top,
-            select_top: line.select_top,
             select_bottom: line.select_bottom,
             box_top,
             box_bottom,
@@ -117,13 +116,6 @@ impl StageTimer {
     }
 }
 
-/// reference grown to the metric line height (computed once in `collect_lines`).
-/// Shared by pagination and `snapshot_page_boxes` so the break decision uses
-/// exactly the box the reader sees.
-fn selection_box_span(line: &LineBox) -> (f32, f32) {
-    (line.select_top, line.select_bottom)
-}
-
 /// Paginates a chunk: maps the line boxes and image boxes into the pure
 /// spans `pagination` works on.
 pub(crate) fn paginate(
@@ -140,10 +132,11 @@ pub(crate) fn paginate(
             top: line.top,
             visual_top: line.visual_top,
             bottom: line.bottom,
-            // Same full-height box snapshot_page_boxes uses for selections:
-            // painted ink grown to the metric line height. This keeps page
-            // breaks consistent with the boxes the reader sees.
-            full_box_bottom: selection_box_span(line).1,
+            // The line's own box: its ink grown to the metric line height.
+            // Not the selection box, whose bottom is tiled onto the next
+            // line's ink (that would leave a page holding fewer lines than
+            // fit).
+            full_box_bottom: line.ink_top + (line.bottom - line.top),
             ink_top: line.ink_top,
             has_text: line.text_end > line.text_start,
         })

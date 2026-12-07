@@ -37,13 +37,15 @@ pub(crate) struct LineSpan {
     /// a decoration or a float; the page break keys off this.
     pub(crate) visual_top: f32,
     pub(crate) bottom: f32,
-    /// Bottom of the same full-height box the selection UI uses: the line's
-    /// painted ink extended to the metric line height. Pagination compares
-    /// this with the page bottom so a line's descender cannot be split off
-    /// onto the next page.
+    /// Bottom of the line's own full-height box: its painted ink extended to
+    /// the metric line height. Pagination compares this with the page bottom
+    /// so a line's descender cannot be split off onto the next page. (The
+    /// selection box's bottom is tiled onto the next line's ink instead, which
+    /// would leave a page holding fewer lines than fit.)
     pub(crate) full_box_bottom: f32,
-    /// Top of the shared selection box. A text page starts here so the
-    /// previous page is clipped below the last glyph's ink.
+    /// Top of the line's painted ink; the selection box starts here. A text
+    /// page starts here so the previous page is clipped below the last glyph's
+    /// ink.
     pub(crate) ink_top: f32,
     pub(crate) has_text: bool,
 }

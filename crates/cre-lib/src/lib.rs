@@ -302,17 +302,14 @@ pub(crate) struct LineBox {
     pub(crate) bottom: f32,
     /// Top of the line's actual glyph ink, in document coordinates. Parley's
     /// quantized line box can sit several pixels above the painted glyphs for
-    /// fonts whose metrics differ from their outlines. A text page's paint
-    /// window starts here so the page above is not clipped through a
-    /// descender.
+    /// fonts whose metrics differ from their outlines; measuring the glyphs
+    /// the line contains is right for any script. The selection box starts
+    /// here, and a text page's paint window too, so the page above is not
+    /// clipped through a descender.
     pub(crate) ink_top: f32,
-    /// Top of the selection box: the line's font-level ink reference (see
-    /// `ink`), in document coordinates. It depends on the font, not on the
-    /// glyphs this line happens to contain, so a paragraph's boxes meet
-    /// exactly.
-    pub(crate) select_top: f32,
-    /// Bottom of the selection box: `select_top` grown to the metric line
-    /// height.
+    /// Bottom of the selection box: the next line's `ink_top`, so adjacent
+    /// boxes meet exactly; the last line of a block uses the metric line
+    /// height instead.
     pub(crate) select_bottom: f32,
     /// Vertical extent of the element's own box when it is smaller than the
     /// line. A MathML token is an inline-block glyph inside the formula's line,

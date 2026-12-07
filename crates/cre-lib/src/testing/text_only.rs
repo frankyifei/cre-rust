@@ -358,7 +358,6 @@ impl InlineRead for TextDoc {
                     visual_top: line_top,
                     bottom: line_top + LINE_HEIGHT,
                     ink_top: line_top,
-                    select_top: line_top,
                     select_bottom: line_top + LINE_HEIGHT,
                     own_top: node.top,
                     own_bottom: node.top + lines as f32 * LINE_HEIGHT,
