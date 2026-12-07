@@ -337,7 +337,7 @@ pub(crate) use crate::pagination::windows::PageWindow;
 struct TocAnchorId {
     resource: String,
     fragment: Option<String>,
-    node_id: NodeId,
+    node_id: NodeKey,
 }
 
 /// What one laid-out chunk is measured to cost, per byte of generated HTML.

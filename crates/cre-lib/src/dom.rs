@@ -90,7 +90,7 @@ pub(crate) fn element_id(node: &Node) -> Option<String> {
 }
 
 /// Collects the anchors of a chunk: resource starts, `id`s and `name`s.
-pub(crate) fn collect_anchor_maps(root: &Node) -> HashMap<(String, Option<String>), NodeId> {
+pub(crate) fn collect_anchor_maps(root: &Node) -> HashMap<(String, Option<String>), NodeKey> {
     let mut ids = Vec::new();
     collect_toc_anchors(root, None, &mut ids);
     let mut anchors = HashMap::new();
@@ -114,7 +114,7 @@ pub(crate) fn collect_toc_anchors(
         out.push(TocAnchorId {
             resource: href.clone(),
             fragment: None,
-            node_id: node.id,
+            node_id: NodeKey::from_engine(node.id),
         });
         resource = Some(href);
     }
@@ -124,14 +124,14 @@ pub(crate) fn collect_toc_anchors(
         out.push(TocAnchorId {
             resource: resource.to_string(),
             fragment: Some(id.to_string()),
-            node_id: node.id,
+            node_id: NodeKey::from_engine(node.id),
         });
     }
     if let Some(name) = node_attr(node, "name") {
         out.push(TocAnchorId {
             resource: resource.to_string(),
             fragment: Some(name.to_string()),
-            node_id: node.id,
+            node_id: NodeKey::from_engine(node.id),
         });
     }
 
