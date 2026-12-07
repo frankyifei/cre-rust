@@ -149,7 +149,7 @@ fn line_table_hash(document: &Document, chunk_count: usize) -> String {
         bytes.extend_from_slice(&(chunk as u64).to_le_bytes());
         bytes.extend_from_slice(&(layout.lines.len() as u64).to_le_bytes());
         for line in &layout.lines {
-            bytes.extend_from_slice(&line.block.as_u64().to_le_bytes());
+            bytes.extend_from_slice(&line.block.as_raw().to_le_bytes());
             bytes.extend_from_slice(&line.offset.to_le_bytes());
             bytes.extend_from_slice(&(line.page as u64).to_le_bytes());
         }

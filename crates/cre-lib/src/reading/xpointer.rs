@@ -277,13 +277,13 @@ pub(crate) fn block_and_layout_offset(
     root: &Node,
     cache: &TextMapCache,
     position: &TextPosition,
-) -> Option<(NodeId, usize)> {
+) -> Option<(NodeKey, usize)> {
     let text_id = resolve_text_position(root, position).ok()?;
     let text = root.with(text_id);
     let block = text.inline_root_ancestor()?;
     let map = cache.map_for(block)?;
     let offset = map.layout_offset(text_id, position.codepoint_offset)?;
-    Some((block.id, offset))
+    Some((NodeKey::from_engine(block.id), offset))
 }
 
 /// Layout byte offset of a source position inside `block`, or `None` when the
@@ -294,8 +294,9 @@ pub(crate) fn layout_offset_in_block(
     block: &Node,
     position: &TextPosition,
 ) -> Option<usize> {
-    block_and_layout_offset(root, cache, position)
-        .and_then(|(block_id, offset)| (block_id == block.id).then_some(offset))
+    block_and_layout_offset(root, cache, position).and_then(|(block_id, offset)| {
+        (block_id == NodeKey::from_engine(block.id)).then_some(offset)
+    })
 }
 
 pub(crate) fn position_for_layout_offset(
@@ -927,8 +928,7 @@ fn page_for_text_position(
 
 /// The line that holds layout byte `offset` of `block`: the last line of the
 /// block that starts at or before it (a line runs to the next line's start).
-fn line_for_layout_offset(lines: &[LineBox], block: NodeId, offset: usize) -> Option<&LineBox> {
-    let block = NodeKey::from_engine(block);
+fn line_for_layout_offset(lines: &[LineBox], block: NodeKey, offset: usize) -> Option<&LineBox> {
     lines
         .iter()
         .rev()

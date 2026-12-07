@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use crate::engine::NodeId;
+use crate::NodeKey;
 use anyhow::Context;
 
 use crate::pagination::windows::PageWindow;
@@ -15,13 +15,11 @@ use cre_book::html::attr_value;
 
 /// The DOM node a stored line belongs to.
 ///
-/// This is Blitz's id, and the only upstream type that survives a chunk being
-/// laid out: the search and XPointer paths look a line up by node, and a chunk's
-/// DOM is dropped once its pages exist, so there is nothing else to point with.
-/// It is named here rather than spelled `NodeId` so an upgrade has one place to
-/// change - see §2.5 of `docs/blitz-dom-adoption-plan.md` for the rest of the
-/// surface, which is deliberately small.
-pub(crate) type BlockId = NodeId;
+/// This is the engine-neutral key, not Blitz's id: the search and XPointer
+/// paths look a line up by node, and a chunk's DOM is dropped once its pages
+/// exist, so the key is the only thing that has to outlive it. Conversions
+/// live in `engine/`.
+pub(crate) type BlockId = NodeKey;
 
 /// One line's place in the book: the text node holding its first character, the
 /// offset in it and the 0-based local page. Kept XPointer-free on purpose: a

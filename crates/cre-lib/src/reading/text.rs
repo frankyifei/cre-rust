@@ -796,7 +796,7 @@ impl Document {
                     .ok()
                     .and_then(|position| xpointer::resolve_text_position(root, &position).ok());
                     let from_byte = match start_key {
-                        Some((id, offset)) if id == block.id => {
+                        Some((id, offset)) if id == NodeKey::from_engine(block.id) => {
                             if offset >= end_byte {
                                 continue;
                             }
@@ -814,7 +814,7 @@ impl Document {
                         None => start_byte,
                     };
                     let to_byte = match end_key {
-                        Some((id, offset)) if id == block.id => {
+                        Some((id, offset)) if id == NodeKey::from_engine(block.id) => {
                             if offset <= start_byte {
                                 continue;
                             }

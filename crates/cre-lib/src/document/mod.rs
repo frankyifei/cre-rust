@@ -402,7 +402,7 @@ fn layout_chunk_html(
             // `LayoutTextMap`, so they agree for every block (floats,
             // collapsed whitespace, text-transform included).
             line_positions.push(LineEntry {
-                block: line.node_id.into_engine(),
+                block: line.node_id,
                 offset: line.text_start.min(u32::MAX as usize) as u32,
                 page,
             });
@@ -438,16 +438,13 @@ fn layout_chunk_html(
             let Some(slot) = page_positions.get_mut(entry.page) else {
                 continue;
             };
-            if slot.is_some()
-                || !text_line_starts
-                    .contains(&(NodeKey::from_engine(entry.block), entry.offset as usize))
-            {
+            if slot.is_some() || !text_line_starts.contains(&(entry.block, entry.offset as usize)) {
                 continue;
             }
             *slot = crate::reading::xpointer::position_for_layout_offset(
                 root,
                 &text_maps,
-                root.with(entry.block),
+                root.with(entry.block.into_engine()),
                 entry.offset as usize,
             )
             .map(|position| position.to_xpointer());

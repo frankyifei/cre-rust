@@ -130,7 +130,7 @@ fn check_page(doc: &Document, page: usize) {
             // restricted to lines the snapshot would carry (visible text).
             let mut owned = HashSet::new();
             for entry in layout.lines.iter().filter(|entry| entry.page == local_page) {
-                if let Some(indices) = key_to_lines.get(&(NodeKey::from_engine(entry.block), entry.offset as usize)) {
+                if let Some(indices) = key_to_lines.get(&(entry.block, entry.offset as usize)) {
                     owned.extend(indices.iter().copied());
                 }
             }
