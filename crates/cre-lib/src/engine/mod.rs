@@ -20,10 +20,12 @@ mod ids;
 mod ink;
 mod inline;
 mod tags;
+mod text_query;
 
 pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle};
 pub(crate) use ink::{font_ink, glyph_bounds};
 pub(crate) use inline::{InlineLine, InlineRead};
+pub(crate) use text_query::TextQuery;
 
 pub(crate) use ids::NodeKey;
 pub(crate) use tags::{Tag, element_is_tag};

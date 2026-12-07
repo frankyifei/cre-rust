@@ -174,30 +174,11 @@ impl Document {
                 return Ok(None);
             }
 
-            let root = active.doc.root_element();
-            let node = root.with(line_box.node_id.into_engine());
-            let Some(inline_layout) = node
-                .element_data()
-                .and_then(|element| element.inline_layout_data.as_ref())
-            else {
+            let Some(word) = active.doc.word_range(line_box.node_id, absolute) else {
                 return Ok(None);
             };
-            let Some(cluster) = Cluster::from_byte_index(&inline_layout.layout, absolute) else {
-                return Ok(None);
-            };
-
-            let mut word_start_cluster = cluster;
-            if !word_start_cluster.is_word_boundary() {
-                let Some(prev) = word_start_cluster.previous_logical_word() else {
-                    return Ok(None);
-                };
-                word_start_cluster = prev;
-            }
-            let start = word_start_cluster.text_range().start;
-            let end = word_start_cluster
-                .next_logical_word()
-                .map(|boundary| boundary.text_range().start)
-                .unwrap_or(line_end);
+            let start = word.start;
+            let end = word.end;
 
             let rel_start = start
                 .saturating_sub(line_start)
