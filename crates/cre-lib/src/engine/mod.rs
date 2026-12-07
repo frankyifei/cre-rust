@@ -15,7 +15,9 @@
 //! against. CI enforces the boundary with `cargo tree` checks: only this crate
 //! (via this module) may depend on the engine crates, and `cre-paint` must not.
 
+mod blitz;
 mod dom_port;
+mod engine_port;
 mod ids;
 mod ink;
 mod inline;
@@ -23,9 +25,15 @@ mod tags;
 mod text_query;
 
 pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle};
+pub(crate) use engine_port::LayoutEngine;
 pub(crate) use ink::{font_ink, glyph_bounds};
 pub(crate) use inline::{InlineLine, InlineRead};
 pub(crate) use text_query::TextQuery;
+
+/// The engine the upper layers are built against (selected by a Cargo
+/// feature, `engine-blitz` by default).
+#[cfg(feature = "engine-blitz")]
+pub(crate) type ActiveEngine = blitz::BlitzEngine;
 
 pub(crate) use ids::NodeKey;
 pub(crate) use tags::{Tag, element_is_tag};

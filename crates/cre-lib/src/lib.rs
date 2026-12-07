@@ -411,7 +411,7 @@ impl FixedLayout {
 
 struct ActiveChunk {
     index: usize,
-    doc: HtmlDocument,
+    doc: <ActiveEngine as LayoutEngine>::Doc,
     /// Ids of the chunk's `<img>` elements, in document order. The set is
     /// fixed while the chunk is active, and per-page rendering used to walk
     /// the whole DOM to rediscover it for every page.
@@ -857,12 +857,7 @@ fn create_document(
     let from_html_at = started.elapsed().as_secs_f64() * 1000.0;
     let mut doc = HtmlDocument::from_html(html_source.as_str(), config);
     let parsed_at = started.elapsed().as_secs_f64() * 1000.0;
-    doc.resolve(0.0);
-    let first_resolve_at = started.elapsed().as_secs_f64() * 1000.0;
-    for _ in 0..4 {
-        doc.handle_messages();
-        doc.resolve(0.0);
-    }
+    ActiveEngine::settle(&mut doc);
     // Stretched MathML fences were sized from a model of the generated CSS.
     // The content they wrap is in the DOM now, so measure it and replace the
     // estimate with the height the layout actually gave it.
@@ -871,14 +866,11 @@ fn create_document(
     }
     if profile {
         eprintln!(
-            "  create_document: preprocess={:.2}ms strip={:.2}ms setup={:.2}ms from_html={:.2}ms \
-             resolve1={:.2}ms loop={:.2}ms",
+            "  create_document: preprocess={:.2}ms strip={:.2}ms setup={:.2}ms from_html={:.2}ms",
             preprocessed_at,
             stripped_at - preprocessed_at,
             from_html_at - stripped_at,
             parsed_at - from_html_at,
-            first_resolve_at - parsed_at,
-            started.elapsed().as_secs_f64() * 1000.0 - first_resolve_at
         );
     }
     doc
