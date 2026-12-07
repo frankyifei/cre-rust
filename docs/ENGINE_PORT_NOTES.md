@@ -132,6 +132,44 @@ they live in the adapter and stay tagged here.
   `Instant` window per chunk and was treated as distribution noise, with the
   gated metrics (open, render, hit_test, word_at, memory) as the decision.
 
+## Phase 5 — `LayoutEngine` findings
+
+- **Request without upper-layer types.** `LayoutRequest` carries primitives,
+  engine types and `cre_mathml::MathFont` only. Naming `DocumentOptions`,
+  `PageMargins` or `FontBlob` from `engine/` would close a module cycle (the
+  root and `support` already depend on `engine/`), so `FixedLayout` moved to
+  style.rs and `css_page_geometry` into the adapter first, and the request
+  copies the reader settings field by field.
+- **Math font decision at the callers.** The old pipeline built
+  `cre_mathml::MathFont` from the font blobs only when the chunk contains
+  `<math`; the callers now do that check (on the pre-request HTML, which no
+  later rewrite changes in this respect) and pass the ready `MathFont`. The
+  fence measurement loop (`handle_messages` after styling) lives in
+  `engine/math_measure.rs` and is the plan's measurement entry point.
+- **D3 classification.** Reader-setting inputs (font size, embedded styles,
+  stylesheet, margins) are owned by the upper layer and carried by the
+  request; rewrites that compensate for Blitz gaps (multi-column, table
+  widening, inline borders, captions, ruby, MathML, fixed-layout and
+  page-picture style insertion) live in the adapter pipeline. The call order
+  and every byte are unchanged — the golden master, including line-table
+  digests and page bitmaps, stayed identical when the whole pipeline moved.
+- **Resources.** `net.rs` keeps the provider implementations; they implement
+  `blitz_traits` net traits through the `engine/` re-exports, and only
+  `Arc<dyn NetProvider>` crosses the port. A neutral resource port is deferred
+  until a second engine exists; recorded rather than invented.
+- **D1 leak.** `FontHandle = Arc<FontContext>` is the one engine type crossing
+  the port; font construction is untouched (C10). Remove it with the font
+  work.
+- **Paint order.** `scroll` and `paint` are separate methods because image
+  placement runs between them. Moving that placement into `paint` needs an
+  image-source port or moving `ImageRaster`/`ResourceSource` glue into
+  `engine/`; the plan defines neither, so this is the C9 open decision. The
+  upper layer keeps the scroll → place images → record order meanwhile.
+- **Feature guard.** `engine-blitz` is the default feature; the
+  `compile_error!` guard fails a build with no engine selected. Adding a
+  second engine must extend the guard to reject two selections (features are
+  additive).
+
 ## Measurement method
 
 G5 micro-benchmarks move by a few percent with WSL2 load; at a phase end, an
