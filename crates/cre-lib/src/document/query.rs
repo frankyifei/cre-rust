@@ -380,14 +380,14 @@ impl Document {
             // the page origin explicit and treat the returned rects as
             // page-local. Subtracting `page_top` again shifted images by one
             // page and made long-press return the next page's image.
-            active.doc.set_viewport_scroll(Point {
-                x: 0.0,
-                y: f64::from(if fixed_layout.is_some() {
+            ActiveEngine::scroll(
+                &mut active.doc,
+                f64::from(if fixed_layout.is_some() {
                     0.0
                 } else {
                     page_top
                 }),
-            });
+            );
             // `position` is in rendered (device) pixels, like `TextBox`; the
             // document's layout rectangles are CSS pixels. Without dividing by
             // the viewport scale, a HiDPI view compares device coordinates to
