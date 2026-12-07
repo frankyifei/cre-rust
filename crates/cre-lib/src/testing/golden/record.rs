@@ -218,6 +218,7 @@ fn samples_value(document: &Document, book: &Book, xpointers: &[String], pages: 
         let points = points_value(document, book, *page, &boxes);
         let selection = selection_value(document, book, *page, &boxes);
         let navigation = navigation_value(document, *page, xpointers.get(page - 1));
+        let dense = dense_value(document, *page, &boxes);
         entries.push(Value::Obj(vec![
             ("page", Value::UInt(*page as u64)),
             ("text", text),
@@ -225,9 +226,78 @@ fn samples_value(document: &Document, book: &Book, xpointers: &[String], pages: 
             ("points", points),
             ("selection", selection),
             ("navigation", navigation),
+            ("dense", dense),
         ]));
     }
     Value::Arr(entries)
+}
+
+fn push_rect_bits(bytes: &mut Vec<u8>, rect: &TextBox) {
+    bytes.extend_from_slice(&(rect.page as u64).to_le_bytes());
+    for value in [rect.x, rect.y, rect.width, rect.height] {
+        bytes.extend_from_slice(&value.to_bits().to_le_bytes());
+    }
+}
+
+fn push_text(bytes: &mut Vec<u8>, text: &str) {
+    bytes.extend_from_slice(&(text.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(text.as_bytes());
+}
+
+/// Denser interaction sampling for the text-interaction phase: five points
+/// across every line of the page, recording the full hit_test and word_at
+/// result (text, f32 bits, XPointers) as a per-line digest. Hashed, not
+/// expanded, so the golden does not grow with the corpus.
+fn dense_value(document: &Document, page: usize, boxes: &[TextBox]) -> Value {
+    let mut lines = Vec::with_capacity(boxes.len());
+    for (index, box_) in boxes.iter().enumerate() {
+        let mut bytes = Vec::new();
+        let mut points = 0u32;
+        for fraction in [0.1f32, 0.3, 0.5, 0.7, 0.9] {
+            let x = box_.x + box_.width * fraction;
+            let y = box_.y + box_.height / 2.0;
+            let position = PagePosition { page, x, y };
+            bytes.extend_from_slice(&x.to_bits().to_le_bytes());
+            bytes.extend_from_slice(&y.to_bits().to_le_bytes());
+            match document.hit_test(position).ok().flatten() {
+                Some(hit) => {
+                    bytes.push(1);
+                    push_text(&mut bytes, &hit.text);
+                    bytes.extend_from_slice(&(hit.page as u64).to_le_bytes());
+                    push_text(&mut bytes, &hit.text_position.to_xpointer());
+                    push_rect_bits(&mut bytes, &hit.rect);
+                    match hit.link {
+                        Some(link) => {
+                            bytes.push(1);
+                            push_text(&mut bytes, &link);
+                        }
+                        None => bytes.push(0),
+                    }
+                }
+                None => bytes.push(0),
+            }
+            match document.word_at(position).ok().flatten() {
+                Some(word) => {
+                    bytes.push(1);
+                    push_text(&mut bytes, &word.text);
+                    push_text(&mut bytes, &word.xpointer_range.to_xpointer());
+                    bytes.extend_from_slice(&(word.rects.len() as u64).to_le_bytes());
+                    for rect in &word.rects {
+                        push_rect_bits(&mut bytes, rect);
+                    }
+                }
+                None => bytes.push(0),
+            }
+            points += 1;
+        }
+        lines.push(Value::Obj(vec![
+            ("line", Value::UInt(index as u64)),
+            ("rect", rect_value(box_)),
+            ("points", Value::UInt(points as u64)),
+            ("sha256", Value::str(sha256::hex_bytes(&bytes))),
+        ]));
+    }
+    Value::Arr(lines)
 }
 
 fn points_value(document: &Document, book: &Book, page: usize, boxes: &[TextBox]) -> Value {
