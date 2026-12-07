@@ -467,101 +467,13 @@ impl Document {
             let Some(line_box) = active.lines.get(local_line) else {
                 return Ok(None);
             };
-            let root = active.doc.root_element();
-            let node = root.with(line_box.node_id.into_engine());
-            let Some(inline_layout) = node
-                .element_data()
-                .and_then(|element| element.inline_layout_data.as_ref())
-            else {
-                return Ok(None);
-            };
-            let layout = &inline_layout.layout;
-
-            let Some((target_index, target_line)) = (0..layout.len())
-                .map(|line_number| (line_number, layout.get(line_number)))
-                .filter_map(|(line_number, line)| line.map(|value| (line_number, value)))
-                .find(|(_, line)| {
-                    let text_range = line.text_range();
-                    text_range.start <= line_box.text_start && text_range.end >= line_box.text_end
-                })
-            else {
-                return Ok(None);
-            };
-            let line_metrics = target_line.metrics();
-            // `bbox` is in the inline layout space, and `line_box.left` is
-            // already shifted by the line's inline start. Subtract that start
-            // (offset + inline_min_coord) before adding the absolute left.
-            // Without the inline_min_coord part, a line next to a float (a
-            // drop cap) is shifted right by the float width.
-            let line_start = line_metrics.offset + line_metrics.inline_min_coord;
-
-            let start_byte = line_box.text_start.saturating_add(slice_start);
-            let end_byte = line_box.text_start.saturating_add(slice_end);
-            if start_byte >= end_byte {
-                return Ok(None);
-            }
-
-            // A range that covers the whole line is highlighted over the
-            // line's painted glyphs. `Selection::geometry` reports a middle
-            // line's width as its plain advance, which leaves out
-            // justification: in a justified paragraph painting stretches the
-            // spaces out to the line's right edge, so the highlight stopped
-            // short of the text, by a different amount on every line (its
-            // free space). The positioned glyph runs carry the justification
-            // and drop the hanging whitespace past the line end, so their
-            // extent is what was drawn.
-            if start_byte <= line_box.text_start && end_byte >= line_box.text_end {
-                let mut left = f32::INFINITY;
-                let mut right = f32::NEG_INFINITY;
-                for item in target_line.items() {
-                    let PositionedLayoutItem::GlyphRun(run) = item else {
-                        continue;
-                    };
-                    for glyph in run.positioned_glyphs() {
-                        left = left.min(glyph.x);
-                        right = right.max(glyph.x + glyph.advance);
-                    }
-                }
-                // The run includes the collapsible whitespace that hangs past
-                // the line's end edge (nothing is painted there).
-                let hanging = line_metrics.hanging_advance;
-                if layout.is_rtl() {
-                    left += hanging;
-                } else {
-                    right -= hanging;
-                }
-                if left.is_finite() && right.is_finite() && right > left {
-                    let scale = self.viewport_scale;
-                    let x0 = line_box.left + (left - line_start);
-                    let x1 = line_box.left + (right - line_start);
-                    return Ok(Some((x0 * scale, x1 * scale)));
-                }
-                // A line made of boxes only has no glyphs to measure; fall
-                // back to the selection geometry below.
-            }
-
-            let start_cursor = Cursor::from_byte_index(layout, start_byte, Affinity::Upstream);
-            let end_cursor = Cursor::from_byte_index(layout, end_byte, Affinity::Downstream);
-            let selection = ParleySelection::new(start_cursor, end_cursor);
-
-            let mut left = f32::INFINITY;
-            let mut right = f32::NEG_INFINITY;
-            for (bbox, line_idx) in selection.geometry(layout) {
-                if line_idx != target_index {
-                    continue;
-                }
-                let x0 = line_box.left + ((bbox.x0 as f32) - line_start);
-                let x1 = line_box.left + ((bbox.x1 as f32) - line_start);
-                left = left.min(x0);
-                left = left.min(x1);
-                right = right.max(x0);
-                right = right.max(x1);
-            }
-            if left.is_finite() && right.is_finite() && right > left {
-                let scale = self.viewport_scale;
-                return Ok(Some((left * scale, right * scale)));
-            }
-            Ok(None)
+            Ok(active.doc.segment_x_bounds(
+                line_box.node_id,
+                line_box.text_start..line_box.text_end,
+                line_box.left,
+                slice_start..slice_end,
+                self.viewport_scale,
+            ))
         })
     }
 
