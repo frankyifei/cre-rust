@@ -45,6 +45,36 @@ jobs:
             fi
           done
 
+      - name: Check the engine seam metrics
+        run: |
+          bash scripts/engine_seam_metrics.sh > /tmp/seam.txt
+          cat /tmp/seam.txt
+          # Font handling is deferred (D1): no font symbol may appear outside
+          # the allowlist recorded in the script itself.
+          if ! grep -q '^D1 violations outside the allowlist: 0$' /tmp/seam.txt; then
+            echo 'error: font symbols outside the D1 allowlist (docs/ENGINE_PORT_NOTES.md)' >&2
+            exit 1
+          fi
+          # Paint is recorded only inside the adapter. `Scene` stays allowed
+          # (anyrender's command list is the shared paint interface) and
+          # `D::Node`/`N::Node` are port projections, not engine types.
+          paint_scene=$(awk -F'\t' '$1 == "TOTAL" { print $12 }' /tmp/seam.txt)
+          if [ "$paint_scene" != "0" ]; then
+            echo "error: paint_scene is named $paint_scene time(s) outside src/engine" >&2
+            exit 1
+          fi
+
+      - name: Check the engine traits stay generic
+        run: |
+          # The ports are generic over the document type (and return
+          # `impl Trait`); turning one into a trait object would erase the
+          # engine-neutral contract. `size_of` assertions for `NodeKey` and
+          # the line-table entry run in the Test step above.
+          if grep -RnE 'dyn[[:space:]]+(LayoutEngine|DomRead|DomNode|InlineRead|TextQuery)\b' crates --include='*.rs'; then
+            echo 'error: engine traits must not be used as trait objects' >&2
+            exit 1
+          fi
+
   build:
     name: build (host module)
     runs-on: ubuntu-latest
