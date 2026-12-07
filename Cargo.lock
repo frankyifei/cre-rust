@@ -460,6 +460,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "cre-engine-api"
+version = "0.1.0"
+dependencies = [
+ "anyrender",
+ "cre-book",
+ "cre-paint",
+ "image",
+ "percent-encoding",
+ "png",
+ "resvg",
+ "url",
+]
+
+[[package]]
+name = "cre-engine-blitz"
+version = "0.1.0"
+dependencies = [
+ "blitz-dom",
+ "blitz-html",
+ "blitz-paint",
+ "blitz-traits",
+ "cre-book",
+ "cre-engine-api",
+ "cre-paint",
+ "parley",
+ "roxmltree 0.21.1",
+ "ttf-parser",
+]
+
+[[package]]
 name = "cre-epub"
 version = "0.1.0"
 dependencies = [
@@ -495,13 +525,10 @@ name = "cre-lib"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "anyrender",
  "base64",
- "blitz-dom",
- "blitz-html",
- "blitz-paint",
- "blitz-traits",
  "cre-book",
+ "cre-engine-api",
+ "cre-engine-blitz",
  "cre-epub",
  "cre-fb2",
  "cre-kf8",
@@ -513,15 +540,12 @@ dependencies = [
  "libc",
  "lz4_flex",
  "memmap2",
- "parley",
  "percent-encoding",
  "png",
  "proptest",
  "read-fonts",
  "regex",
  "resvg",
- "roxmltree 0.21.1",
- "ttf-parser",
  "url",
  "zip",
 ]

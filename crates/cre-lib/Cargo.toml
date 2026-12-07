@@ -7,7 +7,7 @@ rust-version.workspace = true
 
 [features]
 default = ["engine-blitz"]
-engine-blitz = []
+engine-blitz = ["dep:cre-engine-blitz"]
 vello-cpu = ["cre-paint/vello-cpu"]
 
 [dependencies]
@@ -16,20 +16,9 @@ vello-cpu = ["cre-paint/vello-cpu"]
 lz4_flex = "0.11"
 base64 = "0.23"
 anyhow = "1"
-anyrender = "0.15"
-parley = { version = "0.13", default-features = false, features = ["complex-scripts"] }
-ttf-parser = "0.25"
-blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = [
-    "floats",
-    "complex-scripts",
-    "text-transform-icu",
-    "woff",
-    "svg",
-] }
-blitz-html = "=0.3.0-beta.6"
-blitz-paint = { version = "=0.3.0-beta.6", default-features = false, features = ["svg"] }
-blitz-traits = "=0.3.0-beta.6"
 cre-book = { path = "../cre-book" }
+cre-engine-api = { path = "../cre-engine-api" }
+cre-engine-blitz = { path = "../cre-engine-blitz", optional = true }
 cre-epub = { path = "../cre-epub" }
 cre-fb2 = { path = "../cre-fb2" }
 cre-kf8 = { path = "../cre-kf8" }
@@ -52,9 +41,6 @@ png = "0.18"
 # Font metadata (names, weight, style) for the reader's font list; kept on
 # the same version parley/skrifa resolve, so there is only one copy.
 read-fonts = "0.46.0"
-# MathML translation parses the math subtree as XML; moved here with the
-# MathML pipeline from the former cre-mathml crate.
-roxmltree = "0.21"
 # SVG rasteriser. `usvg` 0.50 (the parser) is already in the graph because
 # blitz's `anyrender_svg` uses the same release, so this adds only resvg's own
 # renderer plus the decoders `raster-images` turns on (gif/webp/jpeg). Dropping

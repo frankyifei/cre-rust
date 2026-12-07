@@ -1,0 +1,24 @@
+[package]
+name = "cre-engine-blitz"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+cre-book = { path = "../cre-book" }
+cre-engine-api = { path = "../cre-engine-api" }
+cre-paint = { path = "../cre-paint" }
+ttf-parser = "0.25"
+roxmltree = "0.21"
+parley = { version = "0.13", default-features = false, features = ["complex-scripts"] }
+blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = [
+    "floats",
+    "complex-scripts",
+    "text-transform-icu",
+    "woff",
+    "svg",
+] }
+blitz-html = "=0.3.0-beta.6"
+blitz-paint = { version = "=0.3.0-beta.6", default-features = false, features = ["svg"] }
+blitz-traits = "=0.3.0-beta.6"

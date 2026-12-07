@@ -14,7 +14,7 @@ pub mod text;
 
 pub use chunk::*;
 pub use fonts::{font_face_declarations, font_faces_in, loadable_font_faces, strip_font_faces};
-pub use html::{base64_encode, normalize_path, resolve_href};
+pub use html::{FixedLayout, base64_encode, normalize_path, parse_fixed_layout, resolve_href};
 pub use images::{
     ImageProbe, estimated_decoded_from_size, image_dimensions, image_header, image_sources_in,
     is_image_bytes, probe_image,

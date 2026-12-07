@@ -12,7 +12,8 @@
 
 use std::sync::Arc;
 
-use super::{ImageRaster, NodeKey, Scene};
+use crate::image::ImageRaster;
+use crate::{NodeKey, Scene};
 
 /// Fetches a document's resources for the layout engine.
 ///
@@ -20,7 +21,7 @@ use super::{ImageRaster, NodeKey, Scene};
 /// bytes (or an error message). The Blitz adapter wraps this into the
 /// engine's own callback-based provider, so the containers (`cre-lib`) never
 /// implement an engine trait.
-pub(crate) trait NetProvider: Send + Sync + 'static {
+pub trait NetProvider: Send + Sync + 'static {
     fn fetch(&self, url: &url::Url) -> Result<Arc<[u8]>, String>;
 
     /// Whether this provider never delivers resources (the engine must not
@@ -33,58 +34,58 @@ pub(crate) trait NetProvider: Send + Sync + 'static {
 /// One page's paint geometry: everything `paint` needs that is not the
 /// document itself. Offsets are device pixels; `scale` is applied by the
 /// engine's scene recorder.
-pub(crate) struct PaintRequest<'a> {
-    pub(crate) scale: f64,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) offset_x: u32,
-    pub(crate) offset_y: u32,
+pub struct PaintRequest<'a> {
+    pub scale: f64,
+    pub width: u32,
+    pub height: u32,
+    pub offset_x: u32,
+    pub offset_y: u32,
     /// Ids of the chunk's `<img>` elements, in document order.
-    pub(crate) image_nodes: &'a [NodeKey],
+    pub image_nodes: &'a [NodeKey],
     /// Paint bottom of the page's chunk slice, in chunk CSS pixels.
-    pub(crate) image_page_bottom: f32,
-    pub(crate) image_scale: f32,
-    pub(crate) image_offset_x: f32,
-    pub(crate) image_offset_y: f32,
-    pub(crate) images: &'a ImageRaster,
-    pub(crate) resources: &'a cre_book::ResourceSource,
-    pub(crate) base_url: &'a str,
+    pub image_page_bottom: f32,
+    pub image_scale: f32,
+    pub image_offset_x: f32,
+    pub image_offset_y: f32,
+    pub images: &'a ImageRaster,
+    pub resources: &'a cre_book::ResourceSource,
+    pub base_url: &'a str,
     /// Filled with the pictures placed on this page.
-    pub(crate) placed: &'a mut Vec<cre_paint::PlacedImage>,
+    pub placed: &'a mut Vec<cre_paint::PlacedImage>,
 }
 
 /// Page margins as the reader configured them, without the upper-layer type.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct MarginRequest {
-    pub(crate) left: f32,
-    pub(crate) top: f32,
-    pub(crate) right: f32,
-    pub(crate) bottom: f32,
+pub struct MarginRequest {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
     /// The reader configured the margins, so they replace the padding the
     /// format generator baked into the chunk.
-    pub(crate) explicit: bool,
+    pub explicit: bool,
 }
 
 /// Everything one chunk's parse needs.
-pub(crate) struct LayoutRequest<'a> {
-    pub(crate) html: &'a str,
-    pub(crate) base_url: &'a str,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) page_margin: f32,
-    pub(crate) font_size: f32,
-    pub(crate) viewport_scale: f32,
-    pub(crate) embedded_styles_enabled: bool,
-    pub(crate) stylesheet: Option<&'a str>,
-    pub(crate) margins: MarginRequest,
+pub struct LayoutRequest<'a> {
+    pub html: &'a str,
+    pub base_url: &'a str,
+    pub width: u32,
+    pub height: u32,
+    pub page_margin: f32,
+    pub font_size: f32,
+    pub viewport_scale: f32,
+    pub embedded_styles_enabled: bool,
+    pub stylesheet: Option<&'a str>,
+    pub margins: MarginRequest,
     /// The reader font with an OpenType MATH table, when the chunk has math.
     /// Reader fonts, for MathML metrics (the math rewrite runs in the
     /// adapter).
-    pub(crate) fonts: &'a [super::image::FontBytes],
-    pub(crate) net: Arc<dyn NetProvider>,
+    pub fonts: &'a [crate::image::FontBytes],
+    pub net: Arc<dyn NetProvider>,
 }
 
-pub(crate) trait LayoutEngine {
+pub trait LayoutEngine {
     /// The laid-out document type the upper layers hold in `ActiveChunk`.
     type Doc;
 
@@ -96,7 +97,7 @@ pub(crate) trait LayoutEngine {
 
     /// Builds the engine's font context from the reader's font files.
     fn create_fonts(
-        fonts: &[super::image::FontBytes],
+        fonts: &[crate::image::FontBytes],
         preferred_family: Option<&str>,
     ) -> Self::Fonts;
 
@@ -117,6 +118,3 @@ pub(crate) trait LayoutEngine {
     /// Records one page's paint commands into `scene`.
     fn paint(doc: &mut Self::Doc, request: &mut PaintRequest<'_>, scene: &mut Scene);
 }
-
-#[cfg(not(feature = "engine-blitz"))]
-compile_error!("exactly one engine feature must be enabled: engine-blitz");

@@ -27,7 +27,7 @@ pub fn resolve_font_paths(options: &DocumentOptions) -> Result<Vec<PathBuf>> {
 /// file-backed and reclaimable instead of being an anonymous heap copy, and
 /// fontique can read outlines lazily. The same allocation is shared between
 /// the document's cache and the font collection (no `to_vec()` copies).
-pub type FontBlob = Arc<dyn AsRef<[u8]> + Send + Sync>;
+pub type FontBlob = cre_engine_api::FontBlob;
 
 pub fn load_font_datas(paths: &[PathBuf]) -> Vec<FontBlob> {
     let mut datas: Vec<FontBlob> = Vec::new();

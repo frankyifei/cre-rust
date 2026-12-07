@@ -368,14 +368,14 @@ fn layout_chunk_html(
                 let height = height.max(1.0);
                 (height as u32, height, 0.0)
             } else {
-                css_page_geometry(
+                page_geometry(
                     options.width,
                     options.height,
                     options.viewport_scale,
                     options.page_margin,
                 )
             };
-        let (_, _, page_margin_css_bottom) = css_page_geometry(
+        let (_, _, page_margin_css_bottom) = page_geometry(
             options.width,
             options.height,
             options.viewport_scale,

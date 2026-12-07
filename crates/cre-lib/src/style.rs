@@ -5,22 +5,9 @@
 //! here because the chunk pipeline and the stylesheet provider still call
 //! them through the crate root.
 
-pub(crate) use cre_book::fonts::normalize_family_name;
 pub(crate) use cre_book::preprocess::*;
 
-pub(crate) fn parse_fixed_layout(html: &str) -> Option<FixedLayout> {
-    const MARKER: &str = "data-cre-fixed-layout=\"";
-    let start = html.find(MARKER)? + MARKER.len();
-    let end = html[start..].find('"')?;
-    let value = &html[start..start + end];
-    if value.eq_ignore_ascii_case("device") {
-        return Some(FixedLayout::Device);
-    }
-    let (width, height) = value.split_once('x')?;
-    let width = width.parse::<f32>().ok()?;
-    let height = height.parse::<f32>().ok()?;
-    (width > 0.0 && height > 0.0).then_some(FixedLayout::Pixel { width, height })
-}
+pub(crate) use cre_book::html::{FixedLayout, parse_fixed_layout};
 
 #[cfg(test)]
 mod layout_plan_tests {
@@ -137,25 +124,5 @@ mod layout_plan_tests {
     #[test]
     fn unknown_memory_keeps_the_whole_book() {
         assert_eq!(plan_chunk_bytes(4 * MB, None), usize::MAX);
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum FixedLayout {
-    Pixel {
-        width: f32,
-        height: f32,
-    },
-    /// `width=device-width, height=device-height`: the initial containing block
-    /// is the reader viewport, resolved when the chunk is laid out.
-    Device,
-}
-
-impl FixedLayout {
-    pub(crate) fn size(self, reader_width: f32, reader_height: f32) -> (f32, f32) {
-        match self {
-            FixedLayout::Pixel { width, height } => (width, height),
-            FixedLayout::Device => (reader_width.max(1.0), reader_height.max(1.0)),
-        }
     }
 }

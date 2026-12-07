@@ -79,7 +79,7 @@ pub(crate) fn layout_of<D: InlineRead>(
     doc: &D,
 ) -> (Vec<LineBox>, Vec<crate::pagination::windows::PageWindow>) {
     let lines = collect_lines(doc);
-    let (_, page_height, margin) = css_page_geometry(600, 800, 1.0, 32.0);
+    let (_, page_height, margin) = page_geometry(600, 800, 1.0, 32.0);
     let windows = paginate(&lines, &[], &[], page_height, margin, margin);
     (lines, windows)
 }

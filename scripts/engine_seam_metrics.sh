@@ -24,15 +24,9 @@ symbols=(
     Cluster PositionedLayoutItem Cursor Scene paint_scene
 )
 
-# D1: font handling is deferred, so these files may keep font symbols. Files
-# outside this list may not gain any. Verified in Phase 0 by grepping every
-# fontique type below.
-d1_allowlist=(
-    lib.rs
-    layout.rs
-    document/mod.rs
-    support/font_support.rs
-)
+# D1 is resolved (Phase 7): the font handle is engine-owned and no upper-layer
+# file may name a font symbol.
+d1_allowlist=()
 font_symbols=(
     FontContext Collection CollectionOptions SourceCache FamilyId GenericFamily
     Blob FontData

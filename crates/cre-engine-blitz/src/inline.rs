@@ -1,74 +1,14 @@
-//! The read-only inline-layout port (Phase 3).
-//!
-//! Line collection and the layout-text → source-node mapping are the two
-//! places that read parley's `TextLayout` (lines, glyph runs, clusters,
-//! inline-box ids). Both now happen in this adapter and hand the upper layers
-//! neutral values: [`InlineLine`] per laid-out line (text range, box geometry,
-//! ink metrics, source element) and [`TextPiece`] per styled run (layout byte
-//! range plus the source position of every character).
-//!
-//! The upper layer still builds `LineBox` and `LayoutTextMap`: the adapter
-//! supplies primitives, not storage, and the iterators/callbacks stay lazy so
-//! line collection does not gain an intermediate `Vec` beyond the one the old
-//! code built.
+//! The Blitz implementation of the inline-layout port.
 
 use std::collections::{HashMap, HashSet};
 
-use super::dom_port::BlitzNode;
-use super::{ElementData, Node, NodeId, PositionedLayoutItem, Tag, element_is_tag};
-use crate::NodeKey;
+use super::{
+    BlitzNode, ElementData, InlineLine, InlineRead, Node, NodeId, NodeKey, NodeKeyEngine,
+    PositionedLayoutItem, Tag, TextPiece, element_is_tag,
+};
 
-/// One laid-out line of a block, in chunk coordinates.
-#[derive(Clone, Debug)]
-pub(crate) struct InlineLine {
-    pub(crate) block: NodeKey,
-    /// Byte range of the line inside the block's layout text.
-    pub(crate) text: std::ops::Range<usize>,
-    pub(crate) left: f32,
-    pub(crate) right: f32,
-    pub(crate) top: f32,
-    /// `top`, extended to the element's own box top for a decorated first line.
-    pub(crate) visual_top: f32,
-    pub(crate) bottom: f32,
-    /// Top of the line's actual glyph ink.
-    pub(crate) ink_top: f32,
-    /// Selection box reference: the font-level ink top.
-    pub(crate) select_top: f32,
-    /// Selection box bottom: `select_top` grown to the metric line height.
-    pub(crate) select_bottom: f32,
-    /// The block's own box, used to shrink a formula token's selection box.
-    pub(crate) own_top: f32,
-    pub(crate) own_bottom: f32,
-    /// Element whose style span owns the line's first cluster.
-    pub(crate) source_element: Option<NodeKey>,
-    /// The line is only the object replacement character of a replaced
-    /// element (a picture placeholder), not text.
-    pub(crate) placeholder: bool,
-}
-
-/// One styled run of a block's layout text, aligned to its source characters.
-#[derive(Clone, Debug)]
-pub(crate) struct TextPiece {
-    /// Layout byte range of the run.
-    pub(crate) range: std::ops::Range<usize>,
-    /// Source position of each character in the run, in order; `None` for
-    /// generated content (or text a transform made impossible to invert).
-    pub(crate) chars: Vec<Option<(NodeKey, u32)>>,
-}
-
-/// Inline-layout reads the upper layers need.
-pub(crate) trait InlineRead: super::dom_port::DomRead {
-    /// Visits every laid-out line of the document in layout order, without
-    /// materializing them: the caller builds its own storage.
-    fn for_each_inline_line(&self, visit: &mut impl FnMut(InlineLine));
-    /// The styled runs of one block's layout text, when it has an inline
-    /// layout.
-    fn text_pieces(&self, block: NodeKey) -> Option<Vec<TextPiece>>;
-    /// The element whose style span owns the character at layout byte `byte`.
-    fn source_element_at(&self, block: NodeKey, byte: usize) -> Option<NodeKey>;
-}
-
-impl InlineRead for super::HtmlDocument {
+impl InlineRead for super::BlitzDocument {
+    #[inline]
     fn source_element_at(&self, block: NodeKey, byte: usize) -> Option<NodeKey> {
         let node = self.root_element().with(block.into_engine());
         let inline_layout = node.element_data()?.inline_layout_data.as_deref()?;
@@ -90,16 +30,19 @@ impl InlineRead for super::HtmlDocument {
         None
     }
 
+    #[inline]
     fn for_each_inline_line(&self, visit: &mut impl FnMut(InlineLine)) {
         walk_lines(BlitzNode::new(self.root_element()), visit);
     }
 
+    #[inline]
     fn text_pieces(&self, block: NodeKey) -> Option<Vec<TextPiece>> {
         let node = self.root_element().with(block.into_engine());
         text_pieces_of(node)
     }
 }
 
+#[inline]
 fn is_replaced_element(element: &ElementData) -> bool {
     [
         Tag::Img,
@@ -113,6 +56,7 @@ fn is_replaced_element(element: &ElementData) -> bool {
     .any(|tag| element_is_tag(element, tag))
 }
 
+#[inline]
 fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
     if let Some(element) = node.0.element_data()
         && !is_replaced_element(element)
@@ -245,6 +189,7 @@ fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
     }
 }
 
+#[inline]
 fn text_pieces_of(node: &Node) -> Option<Vec<TextPiece>> {
     let inline_layout = node.element_data()?.inline_layout_data.as_deref()?;
     // Merge contiguous clusters with the same brush into one run: the cursor
@@ -297,6 +242,7 @@ struct RunTextCursor {
 }
 
 impl RunTextCursor {
+    #[inline]
     fn new(root: &Node, element: NodeId, brushes: &HashSet<NodeId>) -> Self {
         let mut ids = Vec::new();
         collect_owned_text_nodes(root.with(element), false, brushes, &mut ids);
@@ -314,6 +260,7 @@ impl RunTextCursor {
         }
     }
 
+    #[inline]
     fn position(&self) -> Option<(NodeId, u32)> {
         let (node_id, chars) = self.nodes.get(self.node_index)?;
         Some((*node_id, self.char_index.min(chars.len()) as u32))
@@ -322,6 +269,7 @@ impl RunTextCursor {
     /// Maps each char of `text` to the source character it came from. Chars the
     /// layout added, or transformed beyond recognition, become `None`; they do
     /// not consume source text.
+    #[inline]
     fn align(&mut self, text: &str) -> Vec<Option<(NodeKey, u32)>> {
         if text == "\n" {
             // A `<br>` run: it consumes no character of the surrounding node.
@@ -394,6 +342,7 @@ impl RunTextCursor {
 /// stopping at elements that opened a span of their own (they are runs with a
 /// different brush). Elements that did not push a span (`display: contents`)
 /// are transparent, so their text stays with the ancestor.
+#[inline]
 fn collect_owned_text_nodes(
     node: &Node,
     nested: bool,
@@ -412,6 +361,7 @@ fn collect_owned_text_nodes(
     }
 }
 
+#[inline]
 fn chars_equal_fold(left: char, right: char) -> bool {
     if left == right || left.eq_ignore_ascii_case(&right) {
         return true;
@@ -429,6 +379,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[inline]
     fn case_folding_matches_ascii_and_single_char_lowercase() {
         assert!(chars_equal_fold('A', 'a'));
         assert!(chars_equal_fold('\u{c9}', '\u{e9}'));

@@ -421,3 +421,39 @@ mod heading_tests {
         assert_eq!(heading_of("<h4>T</h4>"), Some("T".to_string()));
     }
 }
+
+/// A pre-paginated (fixed-layout) chunk's page box, read from the
+/// `data-cre-fixed-layout` marker the generators leave on the chunk.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FixedLayout {
+    Pixel {
+        width: f32,
+        height: f32,
+    },
+    /// `width=device-width, height=device-height`: the initial containing
+    /// block is the reader viewport, resolved when the chunk is laid out.
+    Device,
+}
+
+impl FixedLayout {
+    pub fn size(self, reader_width: f32, reader_height: f32) -> (f32, f32) {
+        match self {
+            FixedLayout::Pixel { width, height } => (width, height),
+            FixedLayout::Device => (reader_width.max(1.0), reader_height.max(1.0)),
+        }
+    }
+}
+
+pub fn parse_fixed_layout(html: &str) -> Option<FixedLayout> {
+    const MARKER: &str = "data-cre-fixed-layout=\"";
+    let start = html.find(MARKER)? + MARKER.len();
+    let end = html[start..].find('"')?;
+    let value = &html[start..start + end];
+    if value.eq_ignore_ascii_case("device") {
+        return Some(FixedLayout::Device);
+    }
+    let (width, height) = value.split_once('x')?;
+    let width = width.parse::<f32>().ok()?;
+    let height = height.parse::<f32>().ok()?;
+    (width > 0.0 && height > 0.0).then_some(FixedLayout::Pixel { width, height })
+}

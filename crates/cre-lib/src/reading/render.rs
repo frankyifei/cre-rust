@@ -392,7 +392,7 @@ impl Document {
                 let height = geometry.fixed_size(fixed).1.max(1.0);
                 (height as u32, height, 0.0)
             } else {
-                css_page_geometry(
+                page_geometry(
                     self.width,
                     self.height,
                     self.viewport_scale,
@@ -402,7 +402,7 @@ impl Document {
         // The single fixed-layout page ends where the old per-chunk clip
         // bottom did: the page height minus the chunk's bottom margin (zero
         // for a pre-paginated page, but stated rather than assumed).
-        let page_margin_css_bottom = css_page_geometry(
+        let page_margin_css_bottom = page_geometry(
             self.width,
             self.height,
             self.viewport_scale,

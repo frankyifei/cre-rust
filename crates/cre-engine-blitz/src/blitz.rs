@@ -7,24 +7,26 @@
 
 use std::time::Instant;
 
-use super::engine_port::{LayoutEngine, LayoutRequest, PaintRequest};
-use super::image::FontBytes;
 use super::{
-    Blob, Collection, CollectionOptions, ColorScheme, DocumentConfig, FamilyId, FontContext,
-    GenericFamily, HtmlDocument, Point, Scene, SourceCache, StyleThreading, Viewport,
+    BlitzDocument, Blob, Collection, CollectionOptions, ColorScheme, DocumentConfig, FamilyId,
+    FontBytes, FontContext, GenericFamily, HtmlDocument, LayoutEngine, LayoutRequest, PaintRequest,
+    Point, Scene, SourceCache, StyleThreading, Viewport,
 };
 
-use crate::style::{
+use cre_book::fonts::normalize_family_name;
+use cre_book::html::parse_fixed_layout;
+use cre_book::preprocess::{
     absolute_font_size_keywords_become_px, contains_ignore_ascii_case,
     font_size_attributes_become_styles, inline_borders_become_blocks, insert_style,
-    move_table_captions, normalize_family_name, parse_fixed_layout, strip_author_styles,
-    strip_multi_column_declarations, strip_multi_column_styles, widen_table_cell_widths,
+    move_table_captions, strip_author_styles, strip_multi_column_declarations,
+    strip_multi_column_styles, widen_table_cell_widths,
 };
 
 /// The engine's callback provider over the neutral [`super::NetProvider`].
 struct BlitzNet(std::sync::Arc<dyn super::NetProvider>);
 
 impl blitz_traits::net::NetProvider for BlitzNet {
+    #[inline]
     fn fetch(
         &self,
         _doc_id: usize,
@@ -40,22 +42,25 @@ impl blitz_traits::net::NetProvider for BlitzNet {
         }
     }
 
+    #[inline]
     fn is_noop(&self) -> bool {
         self.0.is_noop()
     }
 }
 
-pub(crate) struct BlitzEngine;
+pub struct BlitzEngine;
 
 impl LayoutEngine for BlitzEngine {
-    type Doc = HtmlDocument;
+    type Doc = BlitzDocument;
     type Fonts = std::sync::Arc<FontContext>;
 
+    #[inline]
     fn create_fonts(fonts: &[FontBytes], preferred_family: Option<&str>) -> Self::Fonts {
         std::sync::Arc::new(build_font_ctx_with_fallbacks(fonts, preferred_family))
     }
 
-    fn create(request: &LayoutRequest<'_>, fonts: &Self::Fonts) -> HtmlDocument {
+    #[inline]
+    fn create(request: &LayoutRequest<'_>, fonts: &Self::Fonts) -> BlitzDocument {
         let profile = std::env::var_os("CRE_LAYOUT_PROFILE").is_some();
         let started = Instant::now();
         let config = DocumentConfig {
@@ -159,7 +164,7 @@ impl LayoutEngine for BlitzEngine {
         // Keep images whole: cap them to one page's content height (width is
         // already capped), so pagination never has to clip an image. crengine
         // scales oversized images the same way.
-        let (_, page_height_css, page_margin_css) = super::css_page_geometry(
+        let (_, page_height_css, page_margin_css) = super::page_geometry(
             request.width,
             request.height,
             request.viewport_scale,
@@ -235,8 +240,9 @@ impl LayoutEngine for BlitzEngine {
                 std::borrow::Cow::Owned(substituted) => substituted,
             };
         let from_html_at = started.elapsed().as_secs_f64() * 1000.0;
-        let mut doc = HtmlDocument::from_html(html_source.as_str(), config);
+        let doc = HtmlDocument::from_html(html_source.as_str(), config);
         let parsed_at = started.elapsed().as_secs_f64() * 1000.0;
+        let mut doc = BlitzDocument(doc);
         <Self as LayoutEngine>::settle(&mut doc);
         // Stretched MathML fences were sized from a model of the generated
         // CSS. The content they wrap is in the DOM now, so measure it and
@@ -256,7 +262,8 @@ impl LayoutEngine for BlitzEngine {
         doc
     }
 
-    fn settle(doc: &mut HtmlDocument) {
+    #[inline]
+    fn settle(doc: &mut BlitzDocument) {
         let profile = std::env::var_os("CRE_LAYOUT_PROFILE").is_some();
         let started = Instant::now();
         doc.resolve(0.0);
@@ -273,11 +280,13 @@ impl LayoutEngine for BlitzEngine {
         }
     }
 
-    fn scroll(doc: &mut HtmlDocument, y: f64) {
+    #[inline]
+    fn scroll(doc: &mut BlitzDocument, y: f64) {
         doc.set_viewport_scroll(Point { x: 0.0, y });
     }
 
-    fn paint(doc: &mut HtmlDocument, request: &mut PaintRequest<'_>, scene: &mut Scene) {
+    #[inline]
+    fn paint(doc: &mut BlitzDocument, request: &mut PaintRequest<'_>, scene: &mut Scene) {
         super::collect_placed_images(
             doc,
             request.image_nodes,
@@ -303,6 +312,7 @@ impl LayoutEngine for BlitzEngine {
 }
 
 /// Geometry of a CSS page box: height, its CSS height and the CSS margin.
+#[inline]
 fn build_font_ctx_with_fallbacks(
     font_datas: &[FontBytes],
     preferred_family: Option<&str>,
@@ -359,18 +369,4 @@ fn build_font_ctx_with_fallbacks(
             .append_generic_families(generic, ordered.iter().copied());
     }
     ctx
-}
-
-pub(crate) fn css_page_geometry(
-    width: u32,
-    height: u32,
-    viewport_scale: f32,
-    page_margin: f32,
-) -> (u32, f32, f32) {
-    let viewport = Viewport::new(width, height, viewport_scale, ColorScheme::Light);
-    let (_css_width, css_height) = viewport.logical_size();
-    let css_height = css_height.max(1.0);
-    let css_margin = page_margin / viewport_scale;
-    let css_height_u32 = css_height as u32;
-    (css_height_u32, css_height, css_margin)
 }

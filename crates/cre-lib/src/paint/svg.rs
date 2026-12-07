@@ -455,7 +455,7 @@ pub(crate) fn prepare_page_images(
 #[cfg(test)]
 mod map_page_image_tests {
     use super::*;
-    use crate::engine::image::image_dimensions;
+    use crate::engine::image_dimensions;
     use crate::{MapResources, ResourceSource};
 
     fn jpeg(width: u32, height: u32) -> Vec<u8> {

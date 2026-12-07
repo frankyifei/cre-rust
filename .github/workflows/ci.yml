@@ -36,14 +36,24 @@ jobs:
             echo 'error: cre-paint must not depend on Blitz crates' >&2
             exit 1
           fi
-          # Only cre-lib names the engine crates (docs/ARCHITECTURE.md, The engine seam).
+          # Only the engine adapter may depend on the engine crates
+          # (docs/ARCHITECTURE.md, The engine seam).
           for engine_crate in blitz-dom blitz-html blitz-paint blitz-traits parley; do
             if cargo tree -i "$engine_crate" -e normal --depth 1 --prefix none \
-                | grep -E '^cre-' | grep -vq '^cre-lib '; then
-              echo "error: only cre-lib may depend on $engine_crate" >&2
+                | grep -E '^cre-' | grep -vq '^cre-engine-blitz '; then
+              echo "error: only cre-engine-blitz may depend on $engine_crate" >&2
               exit 1
             fi
           done
+          # The neutral layers must stay engine-free.
+          if cargo tree -p cre-lib -e normal --depth 1 --prefix none | grep -qE '^(blitz-|parley)'; then
+            echo 'error: cre-lib must not depend on an engine crate directly' >&2
+            exit 1
+          fi
+          if cargo tree -p cre-engine-api -e normal --depth 1 --prefix none | grep -qE '^(blitz-|parley)'; then
+            echo 'error: cre-engine-api must not depend on an engine crate' >&2
+            exit 1
+          fi
 
       - name: Check the engine seam metrics
         run: |
