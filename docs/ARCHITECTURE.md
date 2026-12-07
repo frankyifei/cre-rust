@@ -48,24 +48,43 @@ spine item. The chunk size comes from a memory budget.
 | `cre-mobi` | MOBI 6 links, images, chapter split |
 | `cre-kf8` | KF8/AZW3 flows, CSS, links, images |
 | `cre-lib` | The engine. Open, layout, paginate, page lookup, fonts, images, paint |
-| `cre-mathml` | MathML to HTML translation and the generated math stylesheet |
 | `cre-paint` | Scene to pixmap, page bitmaps, font gamma |
 | `cre-lua` | LuaJIT C API, document userdata, module functions |
 | `cre-render` | Small CLI that renders pages to PGM |
 
 ## The engine seam
 
-`cre-lib` names the HTML/CSS/layout engine (Blitz), the text shaper (parley)
-and the paint-command list (`anyrender`) in exactly one module,
-`cre-lib/src/engine`. The rest of the crate imports through `crate::engine`,
-which the crate root re-exports. When the engine is upgraded, forked or
-replaced, the substitution and any adapters go in that module, never at the
-call sites.
+`cre-lib` names the HTML/CSS/layout engine (Blitz), the text shaper (parley),
+the paint-command list (`anyrender`) and the in-document engine types in one
+module, `cre-lib/src/engine`. Every other module imports through
+`crate::engine`, which the crate root re-exports. Upgrading, forking or
+replacing the engine starts in that module, never at the call sites.
 
-The surface must keep this contract:
+The module has two halves:
+
+- **Ports and neutral values** (`engine_port.rs`, `dom_port.rs`, `inline.rs`,
+  `text_query.rs`, `ids.rs`, `tags.rs`): `LayoutEngine`
+  (`create`/`settle`/`scroll`/`paint`), `DomRead`/`DomNode`, `InlineRead` and
+  `TextQuery`, with the values they exchange - `NodeKey`, `Tag`, `AttrName`,
+  `DomRect`, `InlineLine`, `TextPiece`, `LayoutRequest`, `MarginRequest`,
+  `PaintRequest`. Upper layers (layout, pagination, reading, render,
+  document) name only these; the one shared paint interface is the `Scene`
+  command list.
+- **The Blitz adapter** (`blitz.rs`, the Blitz impls in `dom_port.rs`,
+  `inline.rs` and `text_query.rs`, `image.rs`, `mathml/`, `math_measure.rs`,
+  `ink.rs`): the only code that touches the engine. It runs the HTML
+  preprocessing pipeline (author-style stripping, multi-column, table, ruby
+  and MathML rewrites - workarounds that exist because of Blitz gaps), builds
+  and settles the document, answers the read ports from the Blitz tree and
+  parley layouts, and places the page's pictures before recording the scene.
+  The active engine is a type alias (`ActiveEngine`) selected by the
+  `engine-blitz` default feature; a build with no engine fails through a
+  `compile_error!` guard.
+
+The surface keeps this contract:
 
 - chunk HTML in; line boxes, content boxes, forced breaks and text positions
-  out; no DOM types escape into `cre-paint`;
+  out; no engine DOM type escapes the module;
 - a per-block source-node map (which DOM text nodes fed the inline layout) -
   visible navigation filters hidden text with it;
 - stable node identity for XPointers, which KOReader persists;
@@ -74,10 +93,52 @@ The surface must keep this contract:
 - residency and latency characteristics the chunk planner calibrates against
   (see `MEMORY.md`).
 
+The ports are covered by engine-independent contracts
+(`testing/contracts.rs`): XPointer and position round trips, line-table
+sanity, word-highlight round trip and hidden-text filtering, plus a
+create/settle/relayout/drop lifecycle. The Blitz adapter runs them, and so
+does `TextOnlyEngine` (`testing/text_only.rs`), a fixed-width test-only
+engine that implements every port - the guard against a Blitz-shaped leak.
+Both are `#[cfg(test)]` and never ship.
+
 `cre-paint` consumes only the scene command list and never depends on Blitz.
-CI fails if either rule is broken (`cargo tree` checks in `ci.yml`). The
-replacement options and the workaround inventory live in
-[`REFACTOR_PLAN.md`](REFACTOR_PLAN.md), section 7.
+CI fails if that rule or the module boundary is broken (`cargo tree` checks,
+`scripts/engine_seam_metrics.sh` and a `dyn`-trait grep in `ci.yml`).
+
+### How to add an engine
+
+1. Implement the four ports for the new document type: `DomRead`/`DomNode`,
+   `InlineRead`, `TextQuery` and `LayoutEngine` (`create`, `settle`,
+   `scroll`, `paint`). `LayoutRequest` carries every reader setting; an
+   engine may not read configuration back from the upper layers.
+2. Keep engine-gap workarounds in the adapter's own pipeline, never in
+   shared code: preprocessing that exists only because of an engine defect is
+   the adapter's responsibility (D3).
+3. Add the engine as a Cargo feature and a type alias, and extend the
+   `compile_error!` guard. Features are additive, so the guard must also fail
+   when two engines are selected.
+4. Run the contracts against the new engine. A contract that cannot be
+   expressed without changing a trait is a port leak: record it in
+   `docs/ENGINE_PORT_NOTES.md` and revise the trait in its own commit, with
+   the golden master re-run.
+5. Run G5/G6 (performance, memory, `.so` size and exported symbols) before
+   and after; an engine swap changes the backend's cost profile.
+
+### Deferred, with revisit conditions
+
+- **D1 - fonts stay bound to parley.** `FontHandle = Arc<FontContext>` is the
+  one engine type crossing the port; font files, fallback selection and
+  `FontContext` construction stay in `support/font_support.rs`, and the D1
+  allowlist is `lib.rs`, `layout.rs`, `document/mod.rs` and
+  `support/font_support.rs`. Revisit when a second production engine becomes
+  a real candidate: fonts must then be expressed in neutral terms (font data
+  plus resolved metrics) before any engine-crate split.
+- **D2 - one engine module, not a crate split.** The neutral types and
+  traits live in `engine/` inside `cre-lib`; there is no `cre-engine-api` /
+  `cre-engine-blitz` split. Revisit when a second engine becomes a real
+  candidate, or when a release must ship without Blitz in its dependency set;
+  the split plan is kept in `REFACTOR_PLAN.md` section 7 and Phase 7 of the
+  port plan.
 
 ## The page model
 
@@ -148,9 +209,9 @@ line holding a tall box as much shorter than it paints.
 
 ## MathML
 
-Blitz has no MathML layout. `cre-mathml` rewrites each `<math>` subtree into
-ordinary HTML for the presentation subset KOReader books use, and `cre-lib`
-appends the generated stylesheet once per chunk:
+Blitz has no MathML layout. The adapter's translator (`engine/mathml/`)
+rewrites each `<math>` subtree into ordinary HTML for the presentation subset
+KOReader books use, and appends the generated stylesheet once per chunk:
 
 - fences stretch by scaling the glyph, with the box sized to the content height
   and the scale divided by the glyph's ink height from the font's MATH table;
@@ -173,8 +234,8 @@ matrix is currently not split between rows.
 
 The translate-to-HTML strategy is learned from crengine's `MathMLHelper`:
 crengine hooks its DOM builder and stretches operators while laying out a line,
-while `cre-mathml` runs before Blitz parses the chunk and gets the measured
-content height back from the engine.
+while the adapter's translator runs before Blitz parses the chunk and gets
+the measured content height back from the engine.
 
 ## Chunking and memory
 
