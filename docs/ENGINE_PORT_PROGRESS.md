@@ -18,46 +18,65 @@ Commits (in order, on top of `0abacc8`):
 Gate results at the end of Phase 0:
 
 - G1: `cargo fmt --check` clean; `cargo clippy --workspace --all-targets -D warnings` clean.
-- G2: `cargo test --workspace` — 329 passed, 0 failed, 6 ignored
-  (the 6 ignored are the golden master, its determinism run and 4 benchmarks).
-  Baseline was 327; the count only grew.
+- G2: `cargo test --workspace` — 329 passed, 0 failed, 6 ignored.
 - G3: `scripts/engine_golden.sh` verifies byte-for-byte with the private corpus
-  (50 s) and with the repository corpus only (missing books skipped, 14 s).
-  `scripts/engine_golden.sh determinism` generated the whole corpus three times
-  with identical output (130 s).
-- G4: `cargo check --workspace --target armv7-unknown-linux-gnueabihf` clean;
-  `deslop-please --allow .deslop-please.allow` reports `ok`.
-- G5 / G6 / G7: recorded in `docs/ENGINE_BASELINE.md` (open+layout 247.7 ms,
-  render_page p50 57.0 ms, hit_test p50 4.54 us, word_at p50 10.18 us, peak RSS
-  83.3 MB, accounted bytes identical over 7 runs; `.so` 21 182 340 B, 7 exported
-  symbols; seam metrics `NodeId` 89 / `Node` 75 / `into_engine` 0).
+  (50 s) and with the repository corpus only (14 s); three generations identical.
+- G4: armv7 `cargo check` clean; `deslop-please` reports `ok`.
+- G5 / G6 / G7: recorded in `docs/ENGINE_BASELINE.md`.
 
-Notes on the harness (details in `ENGINE_PORT_NOTES.md`):
+## Phase 1 — engine-neutral `NodeKey` (done)
 
-- The golden master lives in `crates/cre-lib/src/testing/golden` because the
-  blitz-only line-table digest needs crate-private access; it is `#[cfg(test)]`
-  and compiled out of the product.
-- Goldens are generated and verified in release (`cargo test --release`); the
-  large books are ~20x slower in debug and the two profiles are never mixed.
-- The private corpus and fonts stay outside the repository; see
-  `ENGINE_PORT_NOTES.md` for the environment variables.
+| commit | what |
+| --- | --- |
+| `eea3af3` | `NodeKey` + line boxes (N0 conversions recorded) |
+| `68a8a87` | `ActiveChunk` image / rendered-text sets |
+| `e3878a8` | `LayoutTextMap` / `TextMapCache` keys |
+| `8a5061f` | TOC anchors |
+| `fe32111` | line-table `BlockId` |
+| `b4b3fd4` | neutral `Tag` enum; `NodeKey`/`Tag` moved into `engine/` |
+| `2245f5f` | C4 line-entry size assertion |
+| `ffc19f3` | baseline-script filter fix after the module move |
 
-## Phase 1 — engine-neutral `NodeKey` (next)
+What changed: `LineBox.node_id`/`source_element_id`, `ActiveChunk`'s
+`image_nodes`/`rendered_text_nodes`, the text-map caches, the TOC anchor map and
+the line table all store `NodeKey`. Tag comparisons (`img`, `svg`, `video`,
+`canvas`, `object`, `embed`, `span`, `style`, `a`) go through
+`element_is_tag` with an atom comparison. Conversions live only in
+`engine/ids.rs`.
 
-Planned steps, one commit each, driven by the compiler:
+`NodeId` is confirmed not to reach disk or Lua: no `NodeId` in `cre-lua`, no
+serde on the page index, and XPointers are structural paths (tag names and
+child indices), never ids. The golden line-table digest hashes the raw key
+bytes, which is why it still matches the Phase 0 files.
 
-1. `src/model/ids.rs`: `#[repr(transparent)] NodeKey(u64)` with the same size,
-   alignment and ordering as `NodeId`; conversions (`from_engine` / `into_engine`)
-   only inside `engine/`; compile-time size/align assertion.
-2. Migrate, in order: `LineBox.node_id / source_element_id`; `ActiveChunk`
-   `image_nodes / rendered_text_nodes`; `TextMapCache / LayoutTextMap` keys;
-   `document/mod.rs` line indices and anchor maps; the page table.
-3. Grep `Point`, `QualName` / `LocalName` / `local_name!` and `.name.local`
-   comparisons; introduce the neutral `Tag` enum the plan describes.
-4. Confirm `NodeId` is never written to disk or exposed to Lua.
-5. Record the `into_engine` call count as N0 (the Phase 2 work list).
+### Phase 1 gates
 
-Phase 0 already established the starting coupling numbers and `into_engine = 0`.
+- G1: fmt and `clippy --workspace --all-targets -D warnings` clean.
+- G2: 330 passed, 0 failed, 6 ignored.
+- G3: golden master byte-for-byte identical, with and without the private corpus.
+- G4: armv7 `cargo check` clean; `deslop-please` `ok`.
+- G5 (phase end): open+layout median 236.4 ms (baseline 247.7), line collection
+  5.2 ms/chunk (5.4), peak RSS 81.4 MB (83.3), accounted bytes **exactly
+  equal**. Micro-benchmarks: an interleaved same-window A/B against a worktree
+  at the Phase 0 product code measured `hit_test` p50 4.57 vs 4.60 µs and
+  `word_at` 10.36 vs 10.49 µs (current vs baseline), so the earlier +3–5 %
+  reading was machine drift, not a regression. `render_page` median 51.6 ms
+  (57.0 baseline).
+- G6 (phase end): rebuilt `libkoreader-cre.so` is 21 182 340 B (delta 0) and the
+  exported symbol list is unchanged (same SHA-256).
+- G7 (ratchet): `NodeId` 89 → 62, `Node` stays 75, `HtmlDocument` stays 36,
+  `into_engine` 22 / `from_engine` 20 (N0 = 22) — the Phase 2 work list. D1
+  font allowlist unchanged, 0 violations.
+
+## Phase 2 — read-only DOM port (`DomRead`) (next)
+
+Work list: the 22 `into_engine` sites (and 20 `from_engine` sites) plus the
+DOM-walking code the plan lists, in this order: `dom.rs`,
+`paint/page_boxes.rs`, `pagination/page_breaks.rs`, `document/mod.rs`,
+`reading/navigate.rs`, then the DOM-walking half of `reading/xpointer.rs`
+(`LayoutTextMap` already moved; the path/resolve helpers are left for Phase 3).
+Design is the GAT handle (`DomNode<'a>` + `DomRead::node/root`), statically
+dispatched, one implementation, no `dyn`, no new allocations.
 
 ## Blocked / open
 
