@@ -442,9 +442,9 @@ fn layout_chunk_html(
                 continue;
             }
             *slot = crate::reading::xpointer::position_for_layout_offset(
-                root,
+                &doc,
                 &text_maps,
-                root.with(entry.block.into_engine()),
+                entry.block,
                 entry.offset as usize,
             )
             .map(|position| position.to_xpointer());

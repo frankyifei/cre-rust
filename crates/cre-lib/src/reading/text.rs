@@ -118,13 +118,13 @@ impl Document {
                 (start < end).then_some((start, end))
             };
             let text_position = super::xpointer::position_for_line_offset(
-                root,
+                &active.doc,
                 &active.layout_maps,
                 line,
                 byte_offset,
             )
             .or_else(|_| {
-                super::xpointer::position_for_line_offset(root, &active.layout_maps, line, 0)
+                super::xpointer::position_for_line_offset(&active.doc, &active.layout_maps, line, 0)
             })?;
             let source_id = source_element_at_line_offset(root, line, byte_offset)
                 .or(line.source_element_id.map(NodeKey::into_engine))
@@ -253,9 +253,8 @@ impl Document {
                 .lines
                 .get(local_line)
                 .context("line snapshot is missing")?;
-            let root = active.doc.root_element();
             let start = super::xpointer::position_for_line_offset(
-                root,
+                &active.doc,
                 &active.layout_maps,
                 line,
                 start_byte,
@@ -264,15 +263,15 @@ impl Document {
             // position just after the word's own last character, not to the
             // first character of the next text node: a word ending at a link
             // or span boundary otherwise produces a range split across blocks.
-            let block = root.with(line.node_id.into_engine());
+            let block = line.node_id;
             let mut end = xpointer::position_after_layout_offset(
-                root,
+                &active.doc,
                 &active.layout_maps,
                 block,
                 line.text_start.saturating_add(end_byte),
             )
             .unwrap_or(xpointer::position_for_line_offset(
-                root,
+                &active.doc,
                 &active.layout_maps,
                 line,
                 end_byte,
@@ -283,12 +282,14 @@ impl Document {
                 // position). A zero-length range highlights nothing, so widen
                 // it by the word's length inside the node it resolved to.
                 let word_chars = hit.text[start_byte..end_byte].chars().count().max(1) as u32;
-                let node_chars = xpointer::resolve_text_position(root, &start)
+                let node_chars = xpointer::resolve_text_position(&active.doc, &start)
                     .ok()
-                    .and_then(|id| {
-                        root.with(id)
-                            .text_data()
-                            .map(|data| data.content.chars().count() as u32)
+                    .and_then(|key| {
+                        active
+                            .doc
+                            .node(key)
+                            .text()
+                            .map(|text| text.chars().count() as u32)
                     })
                     .unwrap_or(u32::MAX);
                 let mut widened = start.clone();
@@ -370,11 +371,10 @@ impl Document {
                     let Some(line) = active.lines.get(local_line) else {
                         return Ok(());
                     };
-                    let root = active.doc.root_element();
-                    let block = root.with(line.node_id.into_engine());
+                    let block = line.node_id;
                     for (start_byte, end_byte) in ranges {
                         let Ok(start_position) = xpointer::position_for_line_offset(
-                            root,
+                            &active.doc,
                             &active.layout_maps,
                             line,
                             start_byte,
@@ -382,14 +382,14 @@ impl Document {
                             continue;
                         };
                         let end_position = xpointer::position_after_layout_offset(
-                            root,
+                            &active.doc,
                             &active.layout_maps,
                             block,
                             line.text_start.saturating_add(end_byte),
                         )
                         .or_else(|| {
                             super::xpointer::position_for_line_offset(
-                                root,
+                                &active.doc,
                                 &active.layout_maps,
                                 line,
                                 end_byte,
@@ -751,7 +751,6 @@ impl Document {
             let line_base = self.page_table.line_base(chunk_index);
             let page_boxes = self.page_text_boxes_with_lines(page)?;
             let clipped = self.with_active_chunk(chunk_index, |active| {
-                let root = active.doc.root_element();
                 let mut out = Vec::new();
                 for (global_line, rect) in page_boxes.iter() {
                     let Some(local_line) = global_line.checked_sub(line_base) else {
@@ -760,11 +759,8 @@ impl Document {
                     let Some(line) = active.lines.get(local_line) else {
                         continue;
                     };
-                    let block = root.with(line.node_id.into_engine());
-                    let Some(layout) = block
-                        .element_data()
-                        .and_then(|element| element.inline_layout_data.as_ref())
-                    else {
+                    let block = active.doc.node(line.node_id);
+                    let Some(layout) = block.text_layout() else {
                         continue;
                     };
                     let text = layout.text.as_str();
@@ -779,33 +775,38 @@ impl Document {
                     // needed, so a neighbouring inline root cannot make the
                     // line look longer than it is.
                     let start_key = xpointer::block_and_layout_offset(
-                        root,
+                        &active.doc,
                         &active.layout_maps,
                         &start_position,
                     );
                     let end_key = xpointer::block_and_layout_offset(
-                        root,
+                        &active.doc,
                         &active.layout_maps,
                         &end_position,
                     );
                     let line_first = xpointer::position_for_line_offset(
-                        root,
+                        &active.doc,
                         &active.layout_maps,
                         line,
                         0,
                     )
                     .ok()
-                    .and_then(|position| xpointer::resolve_text_position(root, &position).ok());
+                    .and_then(|position| {
+                        xpointer::resolve_text_position(&active.doc, &position).ok()
+                    });
                     let from_byte = match start_key {
-                        Some((id, offset)) if id == NodeKey::from_engine(block.id) => {
+                        Some((id, offset)) if id == block.key() => {
                             if offset >= end_byte {
                                 continue;
                             }
                             offset.max(start_byte)
                         }
                         Some(_) => {
-                            let start_text =
-                                super::xpointer::resolve_text_position(root, &start_position).ok();
+                            let start_text = super::xpointer::resolve_text_position(
+                                &active.doc,
+                                &start_position,
+                            )
+                            .ok();
                             if matches!((start_text, line_first), (Some(start), Some(first)) if start > first)
                             {
                                 continue;
@@ -815,15 +816,18 @@ impl Document {
                         None => start_byte,
                     };
                     let to_byte = match end_key {
-                        Some((id, offset)) if id == NodeKey::from_engine(block.id) => {
+                        Some((id, offset)) if id == block.key() => {
                             if offset <= start_byte {
                                 continue;
                             }
                             offset.min(end_byte)
                         }
                         Some(_) => {
-                            let end_text =
-                                super::xpointer::resolve_text_position(root, &end_position).ok();
+                            let end_text = super::xpointer::resolve_text_position(
+                                &active.doc,
+                                &end_position,
+                            )
+                            .ok();
                             if matches!((end_text, line_first), (Some(end), Some(first)) if end < first)
                             {
                                 continue;
@@ -874,12 +878,8 @@ impl Document {
             let Some(line) = active.lines.get(local_line) else {
                 return Ok(None);
             };
-            let root = active.doc.root_element();
-            let inline_root = root.with(line.node_id.into_engine());
-            let Some(layout) = inline_root
-                .element_data()
-                .and_then(|element| element.inline_layout_data.as_ref())
-            else {
+            let inline_root = active.doc.node(line.node_id);
+            let Some(layout) = inline_root.text_layout() else {
                 return Ok(None);
             };
             let start = line.text_start.min(layout.text.len());
@@ -889,9 +889,9 @@ impl Document {
             }
             let line_chars = layout.text[start..end].chars().count();
             let Some(byte) = super::xpointer::layout_offset_in_block(
-                root,
+                &active.doc,
                 &active.layout_maps,
-                inline_root,
+                line.node_id,
                 target,
             ) else {
                 return Ok(None);

@@ -222,15 +222,14 @@ impl Document {
 
                 let Ok((start_position, end_position)) =
                     self.with_active_chunk(chunk_index, |active| {
-                        let root = active.doc.root_element();
                         let start_position = xpointer::position_for_line_offset(
-                            root,
+                            &active.doc,
                             &active.layout_maps,
                             &active.lines[local_start_line],
                             local_start,
                         )?;
                         let end_position = xpointer::position_for_line_offset(
-                            root,
+                            &active.doc,
                             &active.layout_maps,
                             &active.lines[local_end_line],
                             local_end,

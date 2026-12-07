@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::engine::{HtmlDocument, Node, NodeId, TextLayout};
+use crate::engine::{AttrName, DomNode, DomRead, Tag, TextLayout};
 use anyhow::{Context, Result, bail};
 
 use crate::pagination::position::{PathSegment, TextPosition, parse_text_position};
@@ -9,42 +9,40 @@ use crate::{
     pagination::windows::{PageWindow, page_containing},
 };
 
-pub(crate) fn xpointer_from_page(
-    doc: &HtmlDocument,
+pub(crate) fn xpointer_from_page<D: DomRead>(
+    doc: &D,
     lines: &[LineBox],
     windows: &[PageWindow],
     page: usize,
 ) -> Result<String> {
-    let root = doc.root_element();
     // A page whose only content is a picture has no line to anchor to; point at
     // the element instead, which is what crengine does for those pages and what
     // makes bookmarks and the last-read position work on a comic.
-    let position = match position_for_page(root, lines, windows, page) {
+    let position = match position_for_page(doc, lines, windows, page) {
         Ok(position) => position,
-        Err(text_error) => element_position_for_page(doc, root, windows, page)
+        Err(text_error) => element_position_for_page(doc, windows, page)
             .map_err(|element_error| element_error.context(text_error.to_string()))?,
     };
     Ok(position.to_xpointer())
 }
 
-pub(crate) fn page_from_xpointer(
-    doc: &HtmlDocument,
+pub(crate) fn page_from_xpointer<D: DomRead>(
+    doc: &D,
     lines: &[LineBox],
     layout_maps: &TextMapCache,
     windows: &[PageWindow],
     xpointer: &str,
 ) -> Result<usize> {
     let position = parse_text_position(xpointer)?;
-    let root = doc.root_element();
     if position.element {
-        let element_id = resolve_element_position(root, &position)?;
-        return page_for_element(doc, root, element_id, windows);
+        let element = resolve_element_position(doc, &position)?;
+        return page_for_element(doc, element, windows);
     }
-    page_for_text_position(doc, root, lines, layout_maps, &position, windows)
+    page_for_text_position(doc, lines, layout_maps, &position, windows)
 }
 
-fn position_for_page(
-    root: &Node,
+fn position_for_page<D: DomRead>(
+    doc: &D,
     lines: &[LineBox],
     windows: &[PageWindow],
     page: usize,
@@ -53,8 +51,8 @@ fn position_for_page(
     // The same mapping the word positions use: a page start and the words on
     // that page cannot disagree.
     let cache = TextMapCache::default();
-    position_for_line_offset(root, &cache, line, 0)
-        .or_else(|_| fallback_position_for_line(root, line))
+    position_for_line_offset(doc, &cache, line, 0)
+        .or_else(|_| fallback_position_for_line(doc, line))
 }
 pub(crate) fn line_for_page<'a>(
     lines: &'a [LineBox],
@@ -84,10 +82,10 @@ pub(crate) fn line_for_page<'a>(
     fallback.context("page has no line box that can produce an XPointer")
 }
 
-fn fallback_position_for_line(root: &Node, line: &LineBox) -> Result<TextPosition> {
-    let element_id = nearest_real_element_id(root, line.node_id.into_engine())
+fn fallback_position_for_line<D: DomRead>(doc: &D, line: &LineBox) -> Result<TextPosition> {
+    let element = nearest_real_element(doc, line.node_id)
         .with_context(|| "page line has no text node or element that can produce an XPointer")?;
-    position_for_text_node(root, element_id, 0)
+    position_for_text_node(doc, element, 0)
 }
 
 /// Exact mapping between a block's inline layout text and its source text
@@ -103,19 +101,19 @@ fn fallback_position_for_line(root: &Node, line: &LineBox) -> Result<TextPositio
 /// `None` and skipped when converting a position.
 pub(crate) struct LayoutTextMap {
     /// `(layout byte offset, source position)` per character, in layout order.
-    chars: Vec<(usize, Option<(NodeId, u32)>)>,
+    chars: Vec<(usize, Option<(NodeKey, u32)>)>,
     /// `(codepoint offset, layout byte offset, byte length)` per text node, in
     /// layout order. Used for the inverse direction.
     nodes: HashMap<NodeKey, Vec<(u32, usize, usize)>>,
 }
 
 impl LayoutTextMap {
-    pub(crate) fn new(root: &Node, inline_layout: &TextLayout) -> Option<Self> {
-        let mut pieces: Vec<(std::ops::Range<usize>, NodeId)> = Vec::new();
+    pub(crate) fn new<D: DomRead>(doc: &D, inline_layout: &TextLayout) -> Option<Self> {
+        let mut pieces: Vec<(std::ops::Range<usize>, NodeKey)> = Vec::new();
         for line in inline_layout.layout.lines() {
             for run in line.runs() {
                 for cluster in run.clusters() {
-                    let brush = cluster.style().brush.id;
+                    let brush = NodeKey::from_engine(cluster.style().brush.id);
                     let range = cluster.text_range();
                     match pieces.last_mut() {
                         Some((last, last_brush))
@@ -138,24 +136,25 @@ impl LayoutTextMap {
             inline_layout
                 .layout
                 .inline_boxes()
-                .map(|inline_box| NodeId::from_u64(inline_box.id)),
+                .map(|inline_box| NodeKey::from_raw(inline_box.id)),
         );
-        let mut cursors: HashMap<NodeId, RunTextCursor> = HashMap::new();
+        let mut cursors: HashMap<NodeKey, RunTextCursor> = HashMap::new();
         let mut chars = Vec::new();
         let mut nodes: HashMap<NodeKey, Vec<(u32, usize, usize)>> = HashMap::new();
         for (range, brush) in runs {
             let cursor = cursors
                 .entry(brush)
-                .or_insert_with(|| RunTextCursor::new(root, brush, &brushes));
+                .or_insert_with(|| RunTextCursor::new(doc, brush, &brushes));
             let text = inline_layout.text.get(range.clone())?;
             let mapping = cursor.align(text);
             for (char_index, (byte, character)) in text.char_indices().enumerate() {
                 let position = mapping.get(char_index).copied().flatten();
                 if let Some((node_id, offset)) = position {
-                    nodes
-                        .entry(NodeKey::from_engine(node_id))
-                        .or_default()
-                        .push((offset, range.start + byte, character.len_utf8()));
+                    nodes.entry(node_id).or_default().push((
+                        offset,
+                        range.start + byte,
+                        character.len_utf8(),
+                    ));
                 }
                 chars.push((range.start + byte, position));
             }
@@ -176,7 +175,7 @@ impl LayoutTextMap {
     /// Source position for a layout byte offset. A `None` character (generated
     /// content) resolves to the next real character; past the end of the block
     /// it resolves to one past the last source character.
-    pub(crate) fn position_at(&self, byte: usize) -> Option<(NodeId, u32)> {
+    pub(crate) fn position_at(&self, byte: usize) -> Option<(NodeKey, u32)> {
         let index = self.chars.partition_point(|(offset, _)| *offset < byte);
         if let Some((_, Some(position))) = self.chars.get(index) {
             return Some(*position);
@@ -199,7 +198,7 @@ impl LayoutTextMap {
     /// word's end: the character at `byte` is the boundary after the word and
     /// may belong to the next text node, while the position after the word's
     /// own last character stays in the same node.
-    pub(crate) fn position_after(&self, byte: usize) -> Option<(NodeId, u32)> {
+    pub(crate) fn position_after(&self, byte: usize) -> Option<(NodeKey, u32)> {
         let index = self.chars.partition_point(|(offset, _)| *offset < byte);
         let (_, position) = self.chars[..index]
             .iter()
@@ -212,8 +211,8 @@ impl LayoutTextMap {
     /// Layout byte offset of a source position. A position inside collapsed
     /// whitespace resolves to the next visible character; at the end of a node
     /// it resolves to the byte after its last character.
-    pub(crate) fn layout_offset(&self, node_id: NodeId, codepoint_offset: u32) -> Option<usize> {
-        let entries = self.nodes.get(&NodeKey::from_engine(node_id))?;
+    pub(crate) fn layout_offset(&self, node_id: NodeKey, codepoint_offset: u32) -> Option<usize> {
+        let entries = self.nodes.get(&node_id)?;
         match entries.binary_search_by_key(&codepoint_offset, |(offset, _, _)| *offset) {
             Ok(index) => Some(entries[index].1),
             Err(index) => {
@@ -252,85 +251,82 @@ struct TextMapCacheInner {
 const TEXT_MAP_CACHE_LIMIT: usize = 64;
 
 impl TextMapCache {
-    fn map_for(&self, block: &Node) -> Option<std::rc::Rc<LayoutTextMap>> {
-        let key = NodeKey::from_engine(block.id);
-        if let Some(map) = self.inner.borrow().maps.get(&key) {
+    fn map_for<D: DomRead>(&self, doc: &D, block: NodeKey) -> Option<std::rc::Rc<LayoutTextMap>> {
+        if let Some(map) = self.inner.borrow().maps.get(&block) {
             return Some(map.clone());
         }
-        let layout = block.element_data()?.inline_layout_data.as_ref()?;
-        let map = std::rc::Rc::new(LayoutTextMap::new(block, layout)?);
+        let layout = doc.node(block).text_layout()?;
+        let map = std::rc::Rc::new(LayoutTextMap::new(doc, layout)?);
         let mut inner = self.inner.borrow_mut();
         if inner.maps.len() >= TEXT_MAP_CACHE_LIMIT
             && let Some(oldest) = inner.order.pop_front()
         {
             inner.maps.remove(&oldest);
         }
-        inner.order.push_back(key);
-        inner.maps.insert(key, map.clone());
+        inner.order.push_back(block);
+        inner.maps.insert(block, map.clone());
         Some(map)
     }
 }
 
 /// Block and layout byte offset of a source position. This is the page table
 /// key: both sides come from the same `LayoutTextMap`, so they always agree.
-pub(crate) fn block_and_layout_offset(
-    root: &Node,
+pub(crate) fn block_and_layout_offset<D: DomRead>(
+    doc: &D,
     cache: &TextMapCache,
     position: &TextPosition,
 ) -> Option<(NodeKey, usize)> {
-    let text_id = resolve_text_position(root, position).ok()?;
-    let text = root.with(text_id);
-    let block = text.inline_root_ancestor()?;
-    let map = cache.map_for(block)?;
+    let text_id = resolve_text_position(doc, position).ok()?;
+    let text = doc.node(text_id);
+    let block = text.inline_root()?;
+    let map = cache.map_for(doc, block.key())?;
     let offset = map.layout_offset(text_id, position.codepoint_offset)?;
-    Some((NodeKey::from_engine(block.id), offset))
+    Some((block.key(), offset))
 }
 
 /// Layout byte offset of a source position inside `block`, or `None` when the
 /// position belongs to another block.
-pub(crate) fn layout_offset_in_block(
-    root: &Node,
+pub(crate) fn layout_offset_in_block<D: DomRead>(
+    doc: &D,
     cache: &TextMapCache,
-    block: &Node,
+    block: NodeKey,
     position: &TextPosition,
 ) -> Option<usize> {
-    block_and_layout_offset(root, cache, position).and_then(|(block_id, offset)| {
-        (block_id == NodeKey::from_engine(block.id)).then_some(offset)
-    })
+    block_and_layout_offset(doc, cache, position)
+        .and_then(|(block_id, offset)| (block_id == block).then_some(offset))
 }
 
-pub(crate) fn position_for_layout_offset(
-    root: &Node,
+pub(crate) fn position_for_layout_offset<D: DomRead>(
+    doc: &D,
     cache: &TextMapCache,
-    block: &Node,
+    block: NodeKey,
     byte_offset: usize,
 ) -> Option<TextPosition> {
-    let map = cache.map_for(block)?;
+    let map = cache.map_for(doc, block)?;
     let (text_id, codepoint_offset) = map.position_at(byte_offset)?;
-    position_for_text_node(root, text_id, codepoint_offset).ok()
+    position_for_text_node(doc, text_id, codepoint_offset).ok()
 }
 
-pub(crate) fn position_after_layout_offset(
-    root: &Node,
+pub(crate) fn position_after_layout_offset<D: DomRead>(
+    doc: &D,
     cache: &TextMapCache,
-    block: &Node,
+    block: NodeKey,
     byte_offset: usize,
 ) -> Option<TextPosition> {
-    let map = cache.map_for(block)?;
+    let map = cache.map_for(doc, block)?;
     let (text_id, codepoint_offset) = map.position_after(byte_offset)?;
-    position_for_text_node(root, text_id, codepoint_offset).ok()
+    position_for_text_node(doc, text_id, codepoint_offset).ok()
 }
 
-pub(crate) fn position_for_line_offset(
-    root: &Node,
+pub(crate) fn position_for_line_offset<D: DomRead>(
+    doc: &D,
     cache: &TextMapCache,
     line: &LineBox,
     byte_offset: usize,
 ) -> Result<TextPosition> {
-    let block = root.with(line.node_id.into_engine());
-    let layout = block
-        .element_data()
-        .and_then(|element| element.inline_layout_data.as_ref())
+    let layout = doc
+        .node(line.node_id)
+        .text_layout()
         .context("line has no inline layout")?;
     let target = line
         .text_start
@@ -338,12 +334,12 @@ pub(crate) fn position_for_line_offset(
         .min(layout.text.len());
     let target = floor_char_boundary(&layout.text, target);
     let map = cache
-        .map_for(block)
+        .map_for(doc, line.node_id)
         .context("line block has no layout map")?;
     let (text_id, codepoint_offset) = map
         .position_at(target)
         .with_context(|| format!("line offset {target} has no source character"))?;
-    position_for_text_node(root, text_id, codepoint_offset)
+    position_for_text_node(doc, text_id, codepoint_offset)
 }
 
 fn floor_char_boundary(text: &str, mut index: usize) -> usize {
@@ -356,20 +352,20 @@ fn floor_char_boundary(text: &str, mut index: usize) -> usize {
 /// Walks the text nodes owned by one brush element in document order, matching
 /// the runs parley produced for that element.
 struct RunTextCursor {
-    nodes: Vec<(NodeId, Vec<char>)>,
+    nodes: Vec<(NodeKey, Vec<char>)>,
     node_index: usize,
     char_index: usize,
 }
 
 impl RunTextCursor {
-    fn new(root: &Node, element: NodeId, brushes: &HashSet<NodeId>) -> Self {
+    fn new<D: DomRead>(doc: &D, element: NodeKey, brushes: &HashSet<NodeKey>) -> Self {
         let mut ids = Vec::new();
-        collect_owned_text_nodes(root, element, false, brushes, &mut ids);
+        collect_owned_text_nodes(doc.node(element), false, brushes, &mut ids);
         let nodes = ids
             .into_iter()
             .filter_map(|id| {
-                let content = root.with(id).text_data()?.content.clone();
-                Some((id, content.chars().collect::<Vec<_>>()))
+                let content = doc.node(id).text()?.chars().collect::<Vec<_>>();
+                Some((id, content))
             })
             .collect();
         Self {
@@ -379,7 +375,7 @@ impl RunTextCursor {
         }
     }
 
-    fn position(&self) -> Option<(NodeId, u32)> {
+    fn position(&self) -> Option<(NodeKey, u32)> {
         let (node_id, chars) = self.nodes.get(self.node_index)?;
         Some((*node_id, self.char_index.min(chars.len()) as u32))
     }
@@ -387,7 +383,7 @@ impl RunTextCursor {
     /// Maps each char of `text` to the source character it came from. Chars the
     /// layout added, or transformed beyond recognition, become `None`; they do
     /// not consume source text.
-    fn align(&mut self, text: &str) -> Vec<Option<(NodeId, u32)>> {
+    fn align(&mut self, text: &str) -> Vec<Option<(NodeKey, u32)>> {
         if text == "\n" {
             // A `<br>` run: it consumes no character of the surrounding node.
             return vec![self.position()];
@@ -450,24 +446,21 @@ impl RunTextCursor {
 /// stopping at elements that opened a span of their own (they are runs with a
 /// different brush). Elements that did not push a span (`display: contents`)
 /// are transparent, so their text stays with the ancestor.
-fn collect_owned_text_nodes(
-    root: &Node,
-    element: NodeId,
+fn collect_owned_text_nodes<'a, N: DomNode<'a>>(
+    node: N,
     nested: bool,
-    brushes: &HashSet<NodeId>,
-    out: &mut Vec<NodeId>,
+    brushes: &HashSet<NodeKey>,
+    out: &mut Vec<NodeKey>,
 ) {
-    for child in root.with(element).children.iter().copied() {
-        let node = root.with(child);
-        if node.is_text_node() {
+    for child in node.children() {
+        if child.is_text_node() {
             if !nested {
-                out.push(child);
+                out.push(child.key());
             }
-        } else if node.element_data().is_some() {
+        } else if child.is_element() {
             collect_owned_text_nodes(
-                root,
                 child,
-                nested || brushes.contains(&child),
+                nested || brushes.contains(&child.key()),
                 brushes,
                 out,
             );
@@ -487,40 +480,40 @@ fn chars_equal_fold(left: char, right: char) -> bool {
     }
 }
 
-fn nearest_real_element_id(root: &Node, node_id: NodeId) -> Option<NodeId> {
-    let mut current_id = node_id;
-    loop {
-        let current = root.with(current_id);
-        if current.element_data().is_some() && !current.is_anonymous() {
-            return Some(current_id);
+fn nearest_real_element<D: DomRead>(doc: &D, node: NodeKey) -> Option<NodeKey> {
+    let mut current = Some(doc.node(node));
+    while let Some(node) = current {
+        if node.is_element() && !node.is_anonymous() {
+            return Some(node.key());
         }
-        current_id = current.parent?;
+        current = node.parent();
     }
+    None
 }
 
-pub(crate) fn position_for_text_node(
-    root: &Node,
-    target_id: NodeId,
+pub(crate) fn position_for_text_node<D: DomRead>(
+    doc: &D,
+    target: NodeKey,
     codepoint_offset: u32,
 ) -> Result<TextPosition> {
     // Positions must name a valid offset inside the node: a position at the
     // end of a block resolves to one past its last character, and an
     // out-of-range offset makes the range unusable for boxes and selections.
-    let codepoint_offset = root
-        .with(target_id)
-        .text_data()
-        .map(|text| text.content.chars().count() as u32)
+    let codepoint_offset = doc
+        .node(target)
+        .text()
+        .map(|text| text.chars().count() as u32)
         .map_or(codepoint_offset, |length| codepoint_offset.min(length));
-    let body_id = find_body_id(root).context("document has no body element")?;
-    let spine_root_id = find_spine_ancestor_id(root, target_id, body_id).unwrap_or(body_id);
-    let spine_index = if spine_root_id == body_id {
+    let body = find_body_id(doc).context("document has no body element")?;
+    let spine_root = find_spine_ancestor_id(doc, target, body).unwrap_or(body);
+    let spine_index = if spine_root == body {
         1
     } else {
-        spine_index_for_node(root.with(spine_root_id)).unwrap_or(1)
+        spine_index_for_node(doc.node(spine_root)).unwrap_or(1)
     };
 
-    let path = path_to_node(root, target_id, spine_root_id)?;
-    let text_index = text_index_for_node(root, target_id);
+    let path = path_to_node(doc, target, spine_root)?;
+    let text_index = text_index_for_node(doc, target);
     Ok(TextPosition {
         spine_index,
         path,
@@ -530,23 +523,26 @@ pub(crate) fn position_for_text_node(
     })
 }
 
-/// XPointer path of `target_id` below `spine_root_id`.
-fn path_to_node(root: &Node, target_id: NodeId, spine_root_id: NodeId) -> Result<Vec<PathSegment>> {
+/// XPointer path of `target` below `spine_root`.
+fn path_to_node<D: DomRead>(
+    doc: &D,
+    target: NodeKey,
+    spine_root: NodeKey,
+) -> Result<Vec<PathSegment>> {
     let mut path = Vec::new();
-    let mut current_id = target_id;
-    while current_id != spine_root_id {
-        let current = root.with(current_id);
-        let parent_id = match current.parent {
-            Some(parent_id) => parent_id,
-            None => break,
+    let mut current = target;
+    while current != spine_root {
+        let node = doc.node(current);
+        let Some(parent) = node.parent() else {
+            break;
         };
-        if let Some(tag) = element_tag(current)
-            && !current.is_anonymous()
+        if let Some(tag) = element_tag(node)
+            && !node.is_anonymous()
         {
-            let index = element_child_index(root.with(parent_id), &tag, current_id)?;
+            let index = element_child_index(parent, &tag, current)?;
             path.push(PathSegment { tag, index });
         }
-        current_id = parent_id;
+        current = parent.key();
     }
     path.reverse();
     Ok(path)
@@ -557,9 +553,8 @@ fn path_to_node(root: &Node, target_id: NodeId, spine_root_id: NodeId) -> Result
 /// Crengine points at the element in that case (`…/body/div[3]/img`), which is
 /// what makes `getXPointer`, bookmarks and the last-read position work on a
 /// picture page.
-fn element_position_for_page(
-    doc: &HtmlDocument,
-    root: &Node,
+fn element_position_for_page<D: DomRead>(
+    doc: &D,
     windows: &[PageWindow],
     page: usize,
 ) -> Result<TextPosition> {
@@ -570,9 +565,9 @@ fn element_position_for_page(
 
     // The deepest element whose box starts on this page (an `<img>` rather than
     // the `<html>` that also starts there), else the last one overlapping it.
-    let mut on_page: Option<(f32, NodeId)> = None;
-    let mut overlapping: Option<NodeId> = None;
-    collect_element_boxes(doc, root, &mut |id, top, bottom| {
+    let mut on_page: Option<(f32, NodeKey)> = None;
+    let mut overlapping: Option<NodeKey> = None;
+    collect_element_boxes(doc, doc.root(), &mut |key, top, bottom| {
         if bottom <= window.own_top || top >= window.own_bottom {
             return;
         }
@@ -581,27 +576,27 @@ fn element_position_for_page(
             // parent, so the innermost box that starts here is kept.
             match on_page {
                 Some((best_top, _)) if top < best_top - 0.5 => {}
-                _ => on_page = Some((top, id)),
+                _ => on_page = Some((top, key)),
             }
         } else {
-            overlapping = Some(id);
+            overlapping = Some(key);
         }
     });
-    let element_id = on_page
-        .map(|(_, id)| id)
+    let element = on_page
+        .map(|(_, key)| key)
         .or(overlapping)
         .context("page has no element that can produce an XPointer")?;
 
-    let body_id = find_body_id(root).context("document has no body element")?;
-    let spine_root_id = find_spine_ancestor_id(root, element_id, body_id).unwrap_or(body_id);
-    let spine_index = if spine_root_id == body_id {
+    let body = find_body_id(doc).context("document has no body element")?;
+    let spine_root = find_spine_ancestor_id(doc, element, body).unwrap_or(body);
+    let spine_index = if spine_root == body {
         1
     } else {
-        spine_index_for_node(root.with(spine_root_id)).unwrap_or(1)
+        spine_index_for_node(doc.node(spine_root)).unwrap_or(1)
     };
     Ok(TextPosition {
         spine_index,
-        path: path_to_node(root, element_id, spine_root_id)?,
+        path: path_to_node(doc, element, spine_root)?,
         text_index: None,
         codepoint_offset: 0,
         element: true,
@@ -609,39 +604,37 @@ fn element_position_for_page(
 }
 
 /// Calls `visit` with every laid-out element box, in document order.
-fn collect_element_boxes(
-    doc: &HtmlDocument,
-    node: &Node,
-    visit: &mut impl FnMut(NodeId, f32, f32),
+fn collect_element_boxes<'d, D: DomRead>(
+    doc: &'d D,
+    node: D::Node<'d>,
+    visit: &mut impl FnMut(NodeKey, f32, f32),
 ) {
-    if node.element_data().is_some()
+    if node.is_element()
         && !node.is_anonymous()
-        && let Some(rect) = doc.get_client_bounding_rect(node.id)
+        && let Some(rect) = doc.client_rect(node.key())
     {
         let top = rect.y as f32;
-        visit(node.id, top, top + rect.height as f32);
+        visit(node.key(), top, top + rect.height as f32);
     }
-    for child in &node.children {
-        collect_element_boxes(doc, node.with(*child), visit);
+    for child in node.children() {
+        collect_element_boxes(doc, child, visit);
     }
 }
 
 /// 1-based index of a text node among its parent's text children, when the
 /// parent has more than one (crengine's `/text()[k]`).
-fn text_index_for_node(root: &Node, node_id: NodeId) -> Option<u32> {
-    let node = root.with(node_id);
+fn text_index_for_node<D: DomRead>(doc: &D, node_id: NodeKey) -> Option<u32> {
+    let node = doc.node(node_id);
     if !node.is_text_node() {
         return None;
     }
-    let parent_id = node.parent?;
-    let parent = root.with(parent_id);
+    let parent = node.parent()?;
     let mut index = 0u32;
     let mut total = 0u32;
-    for child in &parent.children {
-        let child = root.with(*child);
+    for child in parent.children() {
         if child.is_text_node() {
             total += 1;
-            if child.id == node_id {
+            if child.key() == node_id {
                 index = total;
             }
         }
@@ -656,14 +649,14 @@ fn text_index_for_node(root: &Node, node_id: NodeId) -> Option<u32> {
 /// though the span's text comes first in the document. Resolving both
 /// positions to their text nodes and comparing node ids (which increase in
 /// document order) gives the order crengine's `ldomXPointer::compare` uses.
-pub(crate) fn compare_text_positions(
-    root: &Node,
+pub(crate) fn compare_text_positions<D: DomRead>(
+    doc: &D,
     left: &TextPosition,
     right: &TextPosition,
 ) -> Option<std::cmp::Ordering> {
     use std::cmp::Ordering;
-    let left_id = resolve_any_position(root, left).ok()?;
-    let right_id = resolve_any_position(root, right).ok()?;
+    let left_id = resolve_any_position(doc, left).ok()?;
+    let right_id = resolve_any_position(doc, right).ok()?;
     Some(match left_id.cmp(&right_id) {
         // An element position has no character offset to break a tie with.
         Ordering::Equal if left.element || right.element => Ordering::Equal,
@@ -673,25 +666,27 @@ pub(crate) fn compare_text_positions(
 }
 
 /// The node a position names: the element itself, or its text node.
-fn resolve_any_position(root: &Node, position: &TextPosition) -> Result<NodeId> {
+fn resolve_any_position<D: DomRead>(doc: &D, position: &TextPosition) -> Result<NodeKey> {
     if position.element {
-        resolve_element_position(root, position)
+        resolve_element_position(doc, position)
     } else {
-        resolve_text_position(root, position)
+        resolve_text_position(doc, position)
     }
 }
 
-pub(crate) fn resolve_text_position(root: &Node, position: &TextPosition) -> Result<NodeId> {
-    let current_id = resolve_element_position(root, position)?;
-    let current = root.with(current_id);
+pub(crate) fn resolve_text_position<D: DomRead>(
+    doc: &D,
+    position: &TextPosition,
+) -> Result<NodeKey> {
+    let current_id = resolve_element_position(doc, position)?;
+    let current = doc.node(current_id);
     if let Some(wanted) = position.text_index {
         let mut seen = 0u32;
-        for child in &current.children {
-            let child = root.with(*child);
+        for child in current.children() {
             if child.is_text_node() {
                 seen += 1;
                 if seen == wanted {
-                    return Ok(child.id);
+                    return Ok(child.key());
                 }
             }
         }
@@ -708,21 +703,23 @@ pub(crate) fn resolve_text_position(root: &Node, position: &TextPosition) -> Res
         .context("XPointer target element has no text node")
 }
 
-fn first_direct_text_node(node: &Node, allow_whitespace: bool) -> Option<NodeId> {
-    node.children.iter().copied().find(|child_id| {
-        let child = node.with(*child_id);
-        child.is_text_node() && text_content_ok(child, allow_whitespace)
-    })
+fn first_direct_text_node<'a, N: DomNode<'a>>(node: N, allow_whitespace: bool) -> Option<NodeKey> {
+    node.children()
+        .find(|child| child.is_text_node() && text_content_ok(*child, allow_whitespace))
+        .map(|child| child.key())
 }
 
-pub(crate) fn resolve_element_position(root: &Node, position: &TextPosition) -> Result<NodeId> {
-    let body_id = find_body_id(root).context("document has no body element")?;
-    let section_id = find_spine_section_id(root, body_id, position.spine_index);
+pub(crate) fn resolve_element_position<D: DomRead>(
+    doc: &D,
+    position: &TextPosition,
+) -> Result<NodeKey> {
+    let body = find_body_id(doc).context("document has no body element")?;
+    let section = find_spine_section_id(doc, body, position.spine_index);
 
-    let mut current_id = match (position.spine_index, section_id) {
-        (1, Some(section_id)) => section_id,
-        (1, None) => body_id,
-        (_, Some(section_id)) => section_id,
+    let mut current = match (position.spine_index, section) {
+        (1, Some(section)) => section,
+        (1, None) => body,
+        (_, Some(section)) => section,
         (_, None) => bail!(
             "XPointer DocFragment[{}] was not found in the rendered document",
             position.spine_index
@@ -730,81 +727,84 @@ pub(crate) fn resolve_element_position(root: &Node, position: &TextPosition) -> 
     };
 
     for segment in &position.path {
-        let current = root.with(current_id);
-        current_id = find_element_child_id(current, &segment.tag, segment.index)?;
+        current = find_element_child_id(doc.node(current), &segment.tag, segment.index)?;
     }
 
-    Ok(current_id)
+    Ok(current)
 }
 
-fn find_body_id(node: &Node) -> Option<NodeId> {
-    if element_tag(node).as_deref() == Some("body") {
-        return Some(node.id);
-    }
-    for child in node.children.iter() {
-        if let Some(id) = find_body_id(node.with(*child)) {
-            return Some(id);
+fn find_body_id<D: DomRead>(doc: &D) -> Option<NodeKey> {
+    fn walk<'d, D: DomRead>(node: D::Node<'d>) -> Option<NodeKey> {
+        if node.is_tag(Tag::Body) {
+            return Some(node.key());
         }
+        for child in node.children() {
+            if let Some(found) = walk::<D>(child) {
+                return Some(found);
+            }
+        }
+        None
     }
-    None
+    walk::<D>(doc.root())
 }
 
-fn find_spine_ancestor_id(root: &Node, target_id: NodeId, body_id: NodeId) -> Option<NodeId> {
-    let mut current_id = target_id;
+fn find_spine_ancestor_id<D: DomRead>(doc: &D, target: NodeKey, body: NodeKey) -> Option<NodeKey> {
+    let mut current = doc.node(target);
     loop {
-        let current = root.with(current_id);
-        let parent_id = current.parent?;
-        if parent_id == body_id {
+        let parent = current.parent()?;
+        if parent.key() == body {
             return None;
         }
-        if spine_index_for_node(root.with(parent_id)).is_some() {
-            return Some(parent_id);
+        if spine_index_for_node(parent).is_some() {
+            return Some(parent.key());
         }
-        current_id = parent_id;
+        current = parent;
     }
 }
 
-fn find_spine_section_id(root: &Node, body_id: NodeId, spine_index: u32) -> Option<NodeId> {
-    let body = root.with(body_id);
-    find_spine_section_under(body, spine_index)
+fn find_spine_section_id<D: DomRead>(doc: &D, body: NodeKey, spine_index: u32) -> Option<NodeKey> {
+    find_spine_section_under(doc.node(body), spine_index)
 }
 
-fn find_spine_section_under(node: &Node, spine_index: u32) -> Option<NodeId> {
+fn find_spine_section_under<'a, N: DomNode<'a>>(node: N, spine_index: u32) -> Option<NodeKey> {
     if spine_index_for_node(node).is_some_and(|index| index == spine_index) {
-        return Some(node.id);
+        return Some(node.key());
     }
-    for child in node.children.iter() {
-        if let Some(id) = find_spine_section_under(node.with(*child), spine_index) {
+    for child in node.children() {
+        if let Some(id) = find_spine_section_under(child, spine_index) {
             return Some(id);
         }
     }
     None
 }
 
-fn find_element_child_id(parent: &Node, tag: &str, wanted_index: u32) -> Result<NodeId> {
+fn find_element_child_id<'a, N: DomNode<'a>>(
+    parent: N,
+    tag: &str,
+    wanted_index: u32,
+) -> Result<NodeKey> {
     let mut index = 0;
-    for child_id in parent.children.iter() {
-        let child = parent.with(*child_id);
+    for child in parent.children() {
         if let Some(child_tag) = element_tag(child)
             && child_tag == tag
         {
             index += 1;
             if index == wanted_index {
-                return Ok(*child_id);
+                return Ok(child.key());
             }
         }
     }
     bail!("XPointer path element {tag}[{wanted_index}] was not found in the rendered document")
 }
 
-fn element_child_index(parent: &Node, tag: &str, target_id: NodeId) -> Result<u32> {
+fn element_child_index<'a, N: DomNode<'a>>(parent: N, tag: &str, target: NodeKey) -> Result<u32> {
     let mut index = 0;
-    for child_id in parent.children.iter() {
-        if let Some(child_tag) = element_tag(parent.with(*child_id))
+    for child in parent.children() {
+        if let Some(child_tag) = element_tag(child)
             && child_tag == tag
         {
             index += 1;
-            if *child_id == target_id {
+            if child.key() == target {
                 return Ok(index);
             }
         }
@@ -812,94 +812,87 @@ fn element_child_index(parent: &Node, tag: &str, target_id: NodeId) -> Result<u3
     bail!("XPointer path element {tag} child index could not be found")
 }
 
-fn first_text_node(node: &Node, allow_whitespace: bool) -> Option<NodeId> {
+fn first_text_node<'a, N: DomNode<'a>>(node: N, allow_whitespace: bool) -> Option<NodeKey> {
     if node.is_text_node() && text_content_ok(node, allow_whitespace) {
-        return Some(node.id);
+        return Some(node.key());
     }
-    for child in node.children.iter() {
-        if let Some(id) = first_text_node(node.with(*child), allow_whitespace) {
+    for child in node.children() {
+        if let Some(id) = first_text_node(child, allow_whitespace) {
             return Some(id);
         }
     }
     None
 }
 
-fn text_content_ok(node: &Node, allow_whitespace: bool) -> bool {
-    node.text_data()
-        .is_some_and(|data| allow_whitespace || !data.content.trim().is_empty())
+fn text_content_ok<'a, N: DomNode<'a>>(node: N, allow_whitespace: bool) -> bool {
+    node.text()
+        .is_some_and(|text| allow_whitespace || !text.trim().is_empty())
 }
 
-fn element_tag(node: &Node) -> Option<String> {
-    node.element_data()
-        .map(|element| element.name.local.to_string())
+fn element_tag<'a, N: DomNode<'a>>(node: N) -> Option<String> {
+    node.tag_name().map(str::to_string)
 }
 
-fn element_ancestor_id(root: &Node, node_id: NodeId) -> Option<NodeId> {
-    let mut current_id = node_id;
+fn element_ancestor_id<D: DomRead>(doc: &D, node: NodeKey) -> Option<NodeKey> {
+    let mut current = doc.node(node);
     loop {
-        let current = root.with(current_id);
-        if current.element_data().is_some() {
-            return Some(current_id);
+        if current.is_element() {
+            return Some(current.key());
         }
-        current_id = current.parent?;
+        current = current.parent()?;
     }
 }
 
-fn spine_index_for_node(node: &Node) -> Option<u32> {
-    node_attr(node, "data-spine-index")
+fn spine_index_for_node<'a, N: DomNode<'a>>(node: N) -> Option<u32> {
+    node.attr(AttrName::DataSpineIndex)
         .and_then(|value| value.parse::<u32>().ok())
         .map(|value| value + 1)
 }
 
-fn node_attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
-    node.attrs()?
-        .iter()
-        .find(|attr| attr.name.local.to_string() == name)
-        .map(|attr| attr.value.as_str())
-}
-
-fn page_for_element(
-    doc: &HtmlDocument,
-    root: &Node,
-    element_id: NodeId,
+fn page_for_element<D: DomRead>(
+    doc: &D,
+    element: NodeKey,
     windows: &[PageWindow],
 ) -> Result<usize> {
     // An empty anchor (`<a id="…"></a>`) has no box; the page it means is the
     // one that holds the content following it.
-    let top = match doc.get_client_bounding_rect(element_id) {
+    let top = match doc.client_rect(element) {
         Some(rect) => rect.y as f32,
-        None => {
-            first_rect_after(doc, root, element_id).context("XPointer target has no layout rect")?
-        }
+        None => first_rect_after(doc, element).context("XPointer target has no layout rect")?,
     };
     Ok(page_containing(windows, top))
 }
 
 /// Y of the first laid-out element after `target` in document order.
-fn first_rect_after(doc: &HtmlDocument, root: &Node, target: NodeId) -> Option<f32> {
-    fn walk(doc: &HtmlDocument, node: &Node, target: NodeId, seen: &mut bool) -> Option<f32> {
-        if node.id == target {
+fn first_rect_after<D: DomRead>(doc: &D, target: NodeKey) -> Option<f32> {
+    fn walk<'d, D: DomRead>(
+        doc: &'d D,
+        node: D::Node<'d>,
+        target: NodeKey,
+        seen: &mut bool,
+    ) -> Option<f32> {
+        if node.key() == target {
             *seen = true;
         } else if *seen
-            && node.element_data().is_some()
-            && let Some(rect) = doc.get_client_bounding_rect(node.id)
+            && node.is_element()
+            && let Some(rect) = doc.client_rect(node.key())
+            && rect.width > 0.0
         {
             return Some(rect.y as f32);
         }
-        for child in &node.children {
-            if let Some(top) = walk(doc, node.with(*child), target, seen) {
+        for child in node.children() {
+            if let Some(top) = walk(doc, child, target, seen) {
                 return Some(top);
             }
         }
         None
     }
     let mut seen = false;
-    walk(doc, root, target, &mut seen)
+    walk(doc, doc.root(), target, &mut seen)
 }
 
-fn page_for_text_position(
-    doc: &HtmlDocument,
-    root: &Node,
+fn page_for_text_position<D: DomRead>(
+    doc: &D,
     lines: &[LineBox],
     layout_maps: &TextMapCache,
     position: &TextPosition,
@@ -910,18 +903,18 @@ fn page_for_text_position(
     // its box cannot say where inside the paragraph the position is - using
     // it sent every XPointer inside such a paragraph to the page the
     // paragraph started on.
-    if let Some((block, offset)) = block_and_layout_offset(root, layout_maps, position)
+    if let Some((block, offset)) = block_and_layout_offset(doc, layout_maps, position)
         && let Some(line) = line_for_layout_offset(lines, block, offset)
     {
         return Ok(page_containing(windows, line.top));
     }
     // The text never entered a line layout (hidden text, or a node outside
     // the laid-out chunk): fall back to its nearest element's box.
-    let text_id = resolve_text_position(root, position)?;
-    let element_id =
-        element_ancestor_id(root, text_id).context("XPointer target is not inside an element")?;
+    let text_id = resolve_text_position(doc, position)?;
+    let element =
+        element_ancestor_id(doc, text_id).context("XPointer target is not inside an element")?;
     let rect = doc
-        .get_client_bounding_rect(element_id)
+        .client_rect(element)
         .context("XPointer target has no layout rect")?;
     Ok(page_containing(windows, rect.y as f32))
 }
@@ -935,25 +928,20 @@ fn line_for_layout_offset(lines: &[LineBox], block: NodeKey, offset: usize) -> O
         .find(|line| line.node_id == block && line.text_start <= offset)
 }
 
-pub(crate) fn rendered_text_nodes(
-    doc: &HtmlDocument,
+pub(crate) fn rendered_text_nodes<D: DomRead>(
+    doc: &D,
     lines: &[LineBox],
 ) -> std::collections::HashSet<NodeKey> {
-    let root = doc.root_element();
-    let mut seen: std::collections::HashSet<NodeKey> = std::collections::HashSet::new();
+    let mut seen = std::collections::HashSet::new();
     let mut rendered = std::collections::HashSet::new();
     for line in lines {
         if !seen.insert(line.node_id) {
             continue;
         }
-        let block = root.with(line.node_id.into_engine());
-        let Some(layout) = block
-            .element_data()
-            .and_then(|element| element.inline_layout_data.as_ref())
-        else {
+        let Some(layout) = doc.node(line.node_id).text_layout() else {
             continue;
         };
-        if let Some(map) = crate::reading::xpointer::LayoutTextMap::new(block, layout) {
+        if let Some(map) = crate::reading::xpointer::LayoutTextMap::new(doc, layout) {
             rendered.extend(map.source_nodes());
         }
     }

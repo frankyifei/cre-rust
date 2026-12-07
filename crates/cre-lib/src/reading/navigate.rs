@@ -187,8 +187,8 @@ impl Document {
         // order (it compares path segments by tag first).
         let lines = &layout.lines;
         self.with_active_chunk(chunk_index, |active| {
-            let root = active.doc.root_element();
-            let Some(key) = xpointer::block_and_layout_offset(root, &active.layout_maps, position)
+            let Some(key) =
+                xpointer::block_and_layout_offset(&active.doc, &active.layout_maps, position)
             else {
                 return Ok(None);
             };
@@ -222,8 +222,7 @@ impl Document {
         right: &TextPosition,
     ) -> Result<Option<std::cmp::Ordering>> {
         self.with_active_chunk(chunk_index, |active| {
-            let root = active.doc.root_element();
-            Ok(xpointer::compare_text_positions(root, left, right))
+            Ok(xpointer::compare_text_positions(&active.doc, left, right))
         })
     }
 
@@ -295,10 +294,8 @@ impl Document {
         let position = parse_text_position(xpointer)?;
         let chunk_index = self.chunk_for_spine(position.spine_index)?;
         self.with_active_chunk(chunk_index, |active| {
-            let root = active.doc.root_element();
-            let current_id = xpointer::resolve_text_position(root, &position)?;
+            let current_key = xpointer::resolve_text_position(&active.doc, &position)?;
             let flat = flat_text_characters(&active.doc, &active.rendered_text_nodes);
-            let current_key = NodeKey::from_engine(current_id);
             let Some(current_start) = flat.iter().position(|entry| entry.node == current_key)
             else {
                 return Ok(None);
@@ -327,12 +324,8 @@ impl Document {
                 return Ok(None);
             };
             Ok(Some(
-                super::xpointer::position_for_text_node(
-                    root,
-                    entry.node.into_engine(),
-                    entry.offset,
-                )?
-                .to_xpointer(),
+                super::xpointer::position_for_text_node(&active.doc, entry.node, entry.offset)?
+                    .to_xpointer(),
             ))
         })
     }
@@ -352,18 +345,12 @@ impl Document {
         }
         let chunk_index = self.chunk_for_spine(start_position.spine_index)?;
         self.with_active_chunk(chunk_index, |active| {
-            let root = active.doc.root_element();
-            let start_id = xpointer::resolve_text_position(root, &start_position)?;
-            let end_id = xpointer::resolve_text_position(root, &end_position)?;
+            let start_id = xpointer::resolve_text_position(&active.doc, &start_position)?;
+            let end_id = xpointer::resolve_text_position(&active.doc, &end_position)?;
             if start_id != end_id {
                 return Ok(None);
             }
-            let Some(text) = active
-                .doc
-                .node(NodeKey::from_engine(start_id))
-                .text()
-                .map(str::to_string)
-            else {
+            let Some(text) = active.doc.node(start_id).text().map(str::to_string) else {
                 return Ok(None);
             };
             let chars = text.chars().collect::<Vec<_>>();
@@ -455,11 +442,10 @@ impl Document {
                 )
             })?;
         self.with_active_chunk(chunk_index, |active| {
-            let root = active.doc.root_element();
-            let text_id = xpointer::resolve_text_position(root, &position)?;
+            let text_id = xpointer::resolve_text_position(&active.doc, &position)?;
             Ok(active
                 .doc
-                .node(NodeKey::from_engine(text_id))
+                .node(text_id)
                 .text()
                 .map(str::to_string)
                 .unwrap_or_default())

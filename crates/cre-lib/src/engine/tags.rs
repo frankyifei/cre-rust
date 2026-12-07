@@ -13,6 +13,7 @@ use super::{ElementData, local_name};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Tag {
     A,
+    Body,
     Canvas,
     Embed,
     Img,
@@ -26,6 +27,7 @@ pub(crate) enum Tag {
 pub(crate) fn element_is_tag(element: &ElementData, tag: Tag) -> bool {
     match tag {
         Tag::A => element.name.local == local_name!("a"),
+        Tag::Body => element.name.local == local_name!("body"),
         Tag::Canvas => element.name.local == local_name!("canvas"),
         Tag::Embed => element.name.local == local_name!("embed"),
         Tag::Img => element.name.local == local_name!("img"),

@@ -39,6 +39,7 @@ pub(crate) enum AttrName {
     Class,
     DataDisplay,
     DataSpineHref,
+    DataSpineIndex,
     DataSpineNonlinear,
     Href,
     Id,
@@ -53,6 +54,7 @@ impl AttrName {
             AttrName::Class => "class",
             AttrName::DataDisplay => "data-display",
             AttrName::DataSpineHref => "data-spine-href",
+            AttrName::DataSpineIndex => "data-spine-index",
             AttrName::DataSpineNonlinear => "data-spine-nonlinear",
             AttrName::Href => "href",
             AttrName::Id => "id",
@@ -93,7 +95,16 @@ pub(crate) trait DomNode<'a>: Copy {
     /// Child number `index` in layout order.
     fn layout_child(self, index: usize) -> Option<Self>;
     fn is_element(self) -> bool;
+    fn is_text_node(self) -> bool;
+    fn is_anonymous(self) -> bool;
     fn is_tag(self, tag: Tag) -> bool;
+    /// The element's tag name, when it is an element.
+    fn tag_name(self) -> Option<&'a str>;
+    /// The nearest ancestor whose element owns an inline layout.
+    fn inline_root(self) -> Option<Self>;
+    /// The block's inline layout, when it has one (Phase 3 turns this into an
+    /// engine-neutral line accessor).
+    fn text_layout(self) -> Option<&'a super::TextLayout>;
     fn attr(self, name: AttrName) -> Option<&'a str>;
     /// A text node's content.
     fn text(self) -> Option<&'a str>;
@@ -103,6 +114,7 @@ pub(crate) trait DomNode<'a>: Copy {
     /// it has a non-empty layout box.
     fn box_vertical_bounds(self) -> Option<(f32, f32)>;
     fn matches_selector(self, selector: &SelectorHandle) -> bool;
+    fn outer_html(self) -> String;
 }
 
 /// The Blitz implementation: a `Copy` wrapper around the engine node.
@@ -154,6 +166,33 @@ impl<'a> DomNode<'a> for BlitzNode<'a> {
     }
 
     #[inline(always)]
+    fn is_text_node(self) -> bool {
+        self.0.is_text_node()
+    }
+
+    #[inline(always)]
+    fn is_anonymous(self) -> bool {
+        self.0.is_anonymous()
+    }
+
+    #[inline(always)]
+    fn tag_name(self) -> Option<&'a str> {
+        self.0
+            .element_data()
+            .map(|element| element.name.local.as_ref())
+    }
+
+    #[inline(always)]
+    fn inline_root(self) -> Option<Self> {
+        self.0.inline_root_ancestor().map(BlitzNode)
+    }
+
+    #[inline(always)]
+    fn text_layout(self) -> Option<&'a super::TextLayout> {
+        self.0.element_data()?.inline_layout_data.as_deref()
+    }
+
+    #[inline(always)]
     fn is_tag(self, tag: Tag) -> bool {
         self.0
             .element_data()
@@ -201,6 +240,10 @@ impl<'a> DomNode<'a> for BlitzNode<'a> {
 
     fn matches_selector(self, selector: &SelectorHandle) -> bool {
         self.0.matches_selector_raw(&selector.0)
+    }
+
+    fn outer_html(self) -> String {
+        self.0.outer_html()
     }
 }
 

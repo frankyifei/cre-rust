@@ -117,7 +117,6 @@ fn check_page(doc: &Document, page: usize) {
 
     let mapped = doc
         .with_active_chunk(chunk, |active| {
-            let root = active.doc.root_element();
             let mut key_to_lines: HashMap<(NodeKey, usize), Vec<usize>> = HashMap::new();
             for (line_index, line) in active.lines.iter().enumerate() {
                 key_to_lines
@@ -205,7 +204,12 @@ fn check_page(doc: &Document, page: usize) {
             for &line_index in &snapshot_set {
                 let line = &active.lines[line_index];
                 let Ok(position) =
-                    crate::reading::xpointer::position_for_line_offset(root, &active.layout_maps, line, 0)
+                    crate::reading::xpointer::position_for_line_offset(
+                        &active.doc,
+                        &active.layout_maps,
+                        line,
+                        0,
+                    )
                 else {
                     continue;
                 };
