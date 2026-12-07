@@ -7,6 +7,7 @@ pub mod html;
 pub mod images;
 pub mod memory;
 pub mod plate;
+pub mod preprocess;
 pub mod resources;
 pub mod ruby;
 pub mod text;

@@ -217,3 +217,12 @@ pub fn extend_unique(target: &mut Vec<String>, names: impl IntoIterator<Item = S
         }
     }
 }
+
+/// Lowercases and strips a family name for comparison (matching reader
+/// font names against the registered families).
+pub fn normalize_family_name(name: &str) -> String {
+    name.chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}

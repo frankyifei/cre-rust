@@ -9,6 +9,7 @@ rust-version.workspace = true
 anyhow = "1"
 base64 = "0.23"
 percent-encoding = "2"
+regex.workspace = true
 libc = "0.2"
 image = { version = "0.25", default-features = false, features = [
     "png",
