@@ -5,8 +5,6 @@ One entry per plan step. Gate results are recorded with their measured values.
 
 ## Phase 0 — safety net (done)
 
-Commits (in order, on top of `0abacc8`):
-
 | commit | what |
 | --- | --- |
 | `1e2307f` | the plan itself |
@@ -15,14 +13,11 @@ Commits (in order, on top of `0abacc8`):
 | `808bd18` | micro-benchmarks, `scripts/engine_baseline.sh`, `docs/ENGINE_BASELINE.md` |
 | `b1bda55` | test-only harness moved under `src/testing` (deslop wide-directory) |
 
-Gate results at the end of Phase 0:
-
-- G1: `cargo fmt --check` clean; `cargo clippy --workspace --all-targets -D warnings` clean.
-- G2: `cargo test --workspace` — 329 passed, 0 failed, 6 ignored.
-- G3: `scripts/engine_golden.sh` verifies byte-for-byte with the private corpus
-  (50 s) and with the repository corpus only (14 s); three generations identical.
-- G4: armv7 `cargo check` clean; `deslop-please` reports `ok`.
-- G5 / G6 / G7: recorded in `docs/ENGINE_BASELINE.md`.
+Gates at the end of Phase 0: fmt/clippy clean; 329 tests; golden identical with
+and without the private corpus and stable over three generations; armv7 check;
+deslop `ok`; baselines recorded in `docs/ENGINE_BASELINE.md` (open+layout
+247.7 ms, render p50 57.0 ms, hit_test 4.54 us, word_at 10.18 us, RSS 83.3 MB,
+.so 21 182 340 B / 7 symbols).
 
 ## Phase 1 — engine-neutral `NodeKey` (done)
 
@@ -37,46 +32,58 @@ Gate results at the end of Phase 0:
 | `2245f5f` | C4 line-entry size assertion |
 | `ffc19f3` | baseline-script filter fix after the module move |
 
-What changed: `LineBox.node_id`/`source_element_id`, `ActiveChunk`'s
-`image_nodes`/`rendered_text_nodes`, the text-map caches, the TOC anchor map and
-the line table all store `NodeKey`. Tag comparisons (`img`, `svg`, `video`,
-`canvas`, `object`, `embed`, `span`, `style`, `a`) go through
-`element_is_tag` with an atom comparison. Conversions live only in
-`engine/ids.rs`.
+Phase 1 gates: golden identical, 330 tests, armv7 .so size delta 0 with an
+unchanged symbol set, NodeId 89 → 62, N0 = 22 `into_engine` / 20 `from_engine`.
 
-`NodeId` is confirmed not to reach disk or Lua: no `NodeId` in `cre-lua`, no
-serde on the page index, and XPointers are structural paths (tag names and
-child indices), never ids. The golden line-table digest hashes the raw key
-bytes, which is why it still matches the Phase 0 files.
+## Phase 2 — read-only DOM port (`DomRead`) (done)
 
-### Phase 1 gates
+| commit | what |
+| --- | --- |
+| `75ecbd8` | port module (`engine/dom_port.rs`) + `dom.rs` |
+| `7bfb00c` | `paint/page_boxes.rs` |
+| `f41f92e` | `pagination/page_breaks.rs` |
+| `7c1d8d1` | `reading/navigate.rs` |
+| `2b582ad` | `reading/xpointer.rs` (last; document/mod.rs was covered across the steps) |
+
+The port: `DomRead` (GAT node handle, `root()`, `node(key)`, `client_rect`,
+`client_rects`, `parse_selector`) and `DomNode` (key, parent, lazy children,
+element/text/anonymous predicates, tag and tag name, attribute by `AttrName`,
+text, inline text, text layout, padded box bounds, layout-order children,
+selector match, outer HTML), implemented for `HtmlDocument` and a `Copy`
+`BlitzNode` wrapper. Static dispatch only; no `dyn`, no new allocations.
+
+Exit criterion: no engine `Node` / `element_data` / `text_data` usage remains in
+`dom.rs`, `page_boxes.rs`, `page_breaks.rs`, `document/mod.rs`, `navigate.rs`
+or `xpointer.rs`; the only `\bNode\b` matches left are the port's own `D::Node`
+associated type.
+
+### Phase 2 gates
 
 - G1: fmt and `clippy --workspace --all-targets -D warnings` clean.
 - G2: 330 passed, 0 failed, 6 ignored.
-- G3: golden master byte-for-byte identical, with and without the private corpus.
+- G3: golden master byte-for-byte identical at every step and at the phase end.
 - G4: armv7 `cargo check` clean; `deslop-please` `ok`.
-- G5 (phase end): open+layout median 236.4 ms (baseline 247.7), line collection
-  5.2 ms/chunk (5.4), peak RSS 81.4 MB (83.3), accounted bytes **exactly
-  equal**. Micro-benchmarks: an interleaved same-window A/B against a worktree
-  at the Phase 0 product code measured `hit_test` p50 4.57 vs 4.60 µs and
-  `word_at` 10.36 vs 10.49 µs (current vs baseline), so the earlier +3–5 %
-  reading was machine drift, not a regression. `render_page` median 51.6 ms
-  (57.0 baseline).
-- G6 (phase end): rebuilt `libkoreader-cre.so` is 21 182 340 B (delta 0) and the
-  exported symbol list is unchanged (same SHA-256).
-- G7 (ratchet): `NodeId` 89 → 62, `Node` stays 75, `HtmlDocument` stays 36,
-  `into_engine` 22 / `from_engine` 20 (N0 = 22) — the Phase 2 work list. D1
-  font allowlist unchanged, 0 violations.
+- G5 (phase end): open+layout 229.8 ms (baseline 247.7), line collection
+  5.0 ms/chunk (5.4), peak RSS 83.3 MB, accounted bytes exactly equal. An
+  interleaved same-window A/B against the Phase 1 commit measured render_page
+  48.4 vs 49.2 ms (current vs baseline), hit_test 4.37 vs 4.65 µs and word_at
+  ~9.1 vs ~10.6 µs — no regression; the earlier +6 % render reading was load.
+- G6 (phase end): rebuilt `libkoreader-cre.so` is 21 178 244 B (delta −4 KiB)
+  with the same exported symbol list (identical SHA-256).
+- G7 (ratchet): `NodeId` 62 → 11, `Node` 53 → 14, `HtmlDocument` 25 → 15,
+  `into_engine` 13, `from_engine` 9. D1 font allowlist unchanged.
 
-## Phase 2 — read-only DOM port (`DomRead`) (next)
+## Phase 3 — read-only inline-layout port (`InlineRead`) (next)
 
-Work list: the 22 `into_engine` sites (and 20 `from_engine` sites) plus the
-DOM-walking code the plan lists, in this order: `dom.rs`,
-`paint/page_boxes.rs`, `pagination/page_breaks.rs`, `document/mod.rs`,
-`reading/navigate.rs`, then the DOM-walking half of `reading/xpointer.rs`
-(`LayoutTextMap` already moved; the path/resolve helpers are left for Phase 3).
-Design is the GAT handle (`DomNode<'a>` + `DomRead::node/root`), statically
-dispatched, one implementation, no `dyn`, no new allocations.
+Purpose: move `inline_layout_data`, `TextLayout`, glyph runs, `inline_box.id`
+and `source_nodes()` behind the adapter. Remaining engine touch: the port's
+`text_layout()` (parley `TextLayout`) exposed to `xpointer.rs` only; Phase 3
+replaces it with neutral line/text-pieces accessors and removes the last
+`TextLayout` names outside `engine/`. Read first: `geometry.rs` line
+collection, `LayoutTextMap::new` / `TextMapCache`, `paint/ink.rs`,
+`dom.rs::line_text_from_root`. Performance red line: the line-collection
+micro-benchmark must not regress; iterators stay lazy with no intermediate
+`Vec`.
 
 ## Blocked / open
 
