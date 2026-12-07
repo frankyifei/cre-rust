@@ -106,7 +106,7 @@ pub(crate) struct LayoutTextMap {
     chars: Vec<(usize, Option<(NodeId, u32)>)>,
     /// `(codepoint offset, layout byte offset, byte length)` per text node, in
     /// layout order. Used for the inverse direction.
-    nodes: HashMap<NodeId, Vec<(u32, usize, usize)>>,
+    nodes: HashMap<NodeKey, Vec<(u32, usize, usize)>>,
 }
 
 impl LayoutTextMap {
@@ -142,7 +142,7 @@ impl LayoutTextMap {
         );
         let mut cursors: HashMap<NodeId, RunTextCursor> = HashMap::new();
         let mut chars = Vec::new();
-        let mut nodes: HashMap<NodeId, Vec<(u32, usize, usize)>> = HashMap::new();
+        let mut nodes: HashMap<NodeKey, Vec<(u32, usize, usize)>> = HashMap::new();
         for (range, brush) in runs {
             let cursor = cursors
                 .entry(brush)
@@ -152,11 +152,10 @@ impl LayoutTextMap {
             for (char_index, (byte, character)) in text.char_indices().enumerate() {
                 let position = mapping.get(char_index).copied().flatten();
                 if let Some((node_id, offset)) = position {
-                    nodes.entry(node_id).or_default().push((
-                        offset,
-                        range.start + byte,
-                        character.len_utf8(),
-                    ));
+                    nodes
+                        .entry(NodeKey::from_engine(node_id))
+                        .or_default()
+                        .push((offset, range.start + byte, character.len_utf8()));
                 }
                 chars.push((range.start + byte, position));
             }
@@ -170,7 +169,7 @@ impl LayoutTextMap {
     }
 
     /// Text nodes that produced at least one layout character.
-    pub(crate) fn source_nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
+    pub(crate) fn source_nodes(&self) -> impl Iterator<Item = NodeKey> + '_ {
         self.nodes.keys().copied()
     }
 
@@ -214,7 +213,7 @@ impl LayoutTextMap {
     /// whitespace resolves to the next visible character; at the end of a node
     /// it resolves to the byte after its last character.
     pub(crate) fn layout_offset(&self, node_id: NodeId, codepoint_offset: u32) -> Option<usize> {
-        let entries = self.nodes.get(&node_id)?;
+        let entries = self.nodes.get(&NodeKey::from_engine(node_id))?;
         match entries.binary_search_by_key(&codepoint_offset, |(offset, _, _)| *offset) {
             Ok(index) => Some(entries[index].1),
             Err(index) => {
@@ -243,8 +242,8 @@ pub(crate) struct TextMapCache {
 
 #[derive(Default)]
 struct TextMapCacheInner {
-    maps: HashMap<NodeId, std::rc::Rc<LayoutTextMap>>,
-    order: std::collections::VecDeque<NodeId>,
+    maps: HashMap<NodeKey, std::rc::Rc<LayoutTextMap>>,
+    order: std::collections::VecDeque<NodeKey>,
 }
 
 /// Enough for a page's blocks (a highlight may cross a few) and for the same
@@ -254,7 +253,8 @@ const TEXT_MAP_CACHE_LIMIT: usize = 64;
 
 impl TextMapCache {
     fn map_for(&self, block: &Node) -> Option<std::rc::Rc<LayoutTextMap>> {
-        if let Some(map) = self.inner.borrow().maps.get(&block.id) {
+        let key = NodeKey::from_engine(block.id);
+        if let Some(map) = self.inner.borrow().maps.get(&key) {
             return Some(map.clone());
         }
         let layout = block.element_data()?.inline_layout_data.as_ref()?;
@@ -265,8 +265,8 @@ impl TextMapCache {
         {
             inner.maps.remove(&oldest);
         }
-        inner.order.push_back(block.id);
-        inner.maps.insert(block.id, map.clone());
+        inner.order.push_back(key);
+        inner.maps.insert(key, map.clone());
         Some(map)
     }
 }
@@ -954,7 +954,7 @@ pub(crate) fn rendered_text_nodes(
             continue;
         };
         if let Some(map) = crate::reading::xpointer::LayoutTextMap::new(block, layout) {
-            rendered.extend(map.source_nodes().map(NodeKey::from_engine));
+            rendered.extend(map.source_nodes());
         }
     }
     rendered
