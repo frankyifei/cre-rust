@@ -26,7 +26,7 @@ use crate::*;
 
 const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
 
-const CONTRACT_HTML: &str = "<html><body>\
+pub(crate) const CONTRACT_HTML: &str = "<html><body>\
     <p>Contract line one carries several words for the round trip.</p>\
     <p>Line two continues the text and also has enough words to wrap onto a \
     second visual line when the page is narrow.</p>\
@@ -46,13 +46,24 @@ pub(crate) fn request<'a>(
     fonts: &'a [FontBlob],
     font_context: &Arc<crate::engine::FontContext>,
 ) -> LayoutRequest<'a> {
+    request_sized(html, fonts, font_context, 18.0)
+}
+
+/// The contract request at another font size: the lifecycle contract's
+/// settings change.
+pub(crate) fn request_sized<'a>(
+    html: &'a str,
+    fonts: &'a [FontBlob],
+    font_context: &Arc<crate::engine::FontContext>,
+    font_size: f32,
+) -> LayoutRequest<'a> {
     LayoutRequest {
         html,
         base_url: "",
         width: 600,
         height: 800,
         page_margin: 32.0,
-        font_size: 18.0,
+        font_size,
         viewport_scale: 1.0,
         embedded_styles_enabled: true,
         stylesheet: None,
@@ -235,6 +246,24 @@ pub(crate) fn contract_hidden_text<D: InlineRead>(doc: &D) {
     );
 }
 
+/// Open, settle, relayout after a settings change, and close (drop) each
+/// document. Every layout in the sequence must satisfy the walking contracts.
+pub(crate) fn contract_lifecycle<E>()
+where
+    E: LayoutEngine,
+    E::Doc: InlineRead + TextQuery,
+{
+    let (fonts, font_context) = fonts();
+    for font_size in [18.0f32, 24.0] {
+        let request = request_sized(CONTRACT_HTML, &fonts, &font_context, font_size);
+        let mut doc = <E as LayoutEngine>::create(&request);
+        <E as LayoutEngine>::settle(&mut doc);
+        contract_xpointer_round_trip(&doc);
+        contract_line_table(&doc);
+        drop(doc);
+    }
+}
+
 #[test]
 fn blitz_engine_passes_the_contracts() {
     let (fonts, font_context) = fonts();
@@ -246,4 +275,5 @@ fn blitz_engine_passes_the_contracts() {
     contract_line_table(&doc);
     contract_word_highlight(&doc);
     contract_hidden_text(&doc);
+    contract_lifecycle::<ActiveEngine>();
 }

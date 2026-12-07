@@ -10,3 +10,4 @@ mod bench;
 mod contracts;
 mod golden;
 mod page_window_consistency;
+mod text_only;

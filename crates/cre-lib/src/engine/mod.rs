@@ -29,6 +29,9 @@ mod text_query;
 
 pub(crate) use blitz::css_page_geometry;
 pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle};
+// Read by the test-only second engine (Phase 6); the product never names them.
+#[cfg(test)]
+pub(crate) use dom_port::DomRect;
 pub(crate) use engine_port::{LayoutEngine, LayoutRequest, MarginRequest, PaintRequest};
 pub(crate) use image::{
     ImageRaster, collect_placed_images, default_svg_fonts, encode_png, href_key, render_svg_scaled,
@@ -36,6 +39,8 @@ pub(crate) use image::{
 };
 pub(crate) use ink::{font_ink, glyph_bounds};
 pub(crate) use inline::{InlineLine, InlineRead};
+#[cfg(test)]
+pub(crate) use inline::TextPiece;
 pub(crate) use math_measure::fit_stretched_fences;
 pub(crate) use text_query::TextQuery;
 
