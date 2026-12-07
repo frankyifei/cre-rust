@@ -1,6 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use crate::engine::{AttrName, DomNode, DomRead, Tag, TextLayout};
+use crate::engine::{AttrName, DomNode, InlineRead, Tag};
 use anyhow::{Context, Result, bail};
 
 use crate::pagination::position::{PathSegment, TextPosition, parse_text_position};
@@ -9,7 +9,7 @@ use crate::{
     pagination::windows::{PageWindow, page_containing},
 };
 
-pub(crate) fn xpointer_from_page<D: DomRead>(
+pub(crate) fn xpointer_from_page<D: InlineRead>(
     doc: &D,
     lines: &[LineBox],
     windows: &[PageWindow],
@@ -26,7 +26,7 @@ pub(crate) fn xpointer_from_page<D: DomRead>(
     Ok(position.to_xpointer())
 }
 
-pub(crate) fn page_from_xpointer<D: DomRead>(
+pub(crate) fn page_from_xpointer<D: InlineRead>(
     doc: &D,
     lines: &[LineBox],
     layout_maps: &TextMapCache,
@@ -41,7 +41,7 @@ pub(crate) fn page_from_xpointer<D: DomRead>(
     page_for_text_position(doc, lines, layout_maps, &position, windows)
 }
 
-fn position_for_page<D: DomRead>(
+fn position_for_page<D: InlineRead>(
     doc: &D,
     lines: &[LineBox],
     windows: &[PageWindow],
@@ -82,7 +82,7 @@ pub(crate) fn line_for_page<'a>(
     fallback.context("page has no line box that can produce an XPointer")
 }
 
-fn fallback_position_for_line<D: DomRead>(doc: &D, line: &LineBox) -> Result<TextPosition> {
+fn fallback_position_for_line<D: InlineRead>(doc: &D, line: &LineBox) -> Result<TextPosition> {
     let element = nearest_real_element(doc, line.node_id)
         .with_context(|| "page line has no text node or element that can produce an XPointer")?;
     position_for_text_node(doc, element, 0)
@@ -108,47 +108,16 @@ pub(crate) struct LayoutTextMap {
 }
 
 impl LayoutTextMap {
-    pub(crate) fn new<D: DomRead>(doc: &D, inline_layout: &TextLayout) -> Option<Self> {
-        let mut pieces: Vec<(std::ops::Range<usize>, NodeKey)> = Vec::new();
-        for line in inline_layout.layout.lines() {
-            for run in line.runs() {
-                for cluster in run.clusters() {
-                    let brush = NodeKey::from_engine(cluster.style().brush.id);
-                    let range = cluster.text_range();
-                    match pieces.last_mut() {
-                        Some((last, last_brush))
-                            if *last_brush == brush && last.end == range.start =>
-                        {
-                            last.end = range.end;
-                        }
-                        _ => pieces.push((range, brush)),
-                    }
-                }
-            }
-        }
-        let runs = pieces;
-        let mut brushes = runs.iter().map(|(_, brush)| *brush).collect::<HashSet<_>>();
-        // Out-of-flow boxes (a float such as a drop cap) also own text, but
-        // their text is not part of this block's layout text, so they produce
-        // no run here. Their inline-box id is still the element that owns the
-        // text; stopping at it keeps that text out of the parent's cursor.
-        brushes.extend(
-            inline_layout
-                .layout
-                .inline_boxes()
-                .map(|inline_box| NodeKey::from_raw(inline_box.id)),
-        );
-        let mut cursors: HashMap<NodeKey, RunTextCursor> = HashMap::new();
+    pub(crate) fn new<D: InlineRead>(doc: &D, block: NodeKey) -> Option<Self> {
+        let text = doc.node(block).inline_text()?;
+        let pieces = doc.text_pieces(block)?;
         let mut chars = Vec::new();
         let mut nodes: HashMap<NodeKey, Vec<(u32, usize, usize)>> = HashMap::new();
-        for (range, brush) in runs {
-            let cursor = cursors
-                .entry(brush)
-                .or_insert_with(|| RunTextCursor::new(doc, brush, &brushes));
-            let text = inline_layout.text.get(range.clone())?;
-            let mapping = cursor.align(text);
-            for (char_index, (byte, character)) in text.char_indices().enumerate() {
-                let position = mapping.get(char_index).copied().flatten();
+        for piece in pieces {
+            let range = piece.range;
+            let run_text = text.get(range.clone())?;
+            for (char_index, (byte, character)) in run_text.char_indices().enumerate() {
+                let position = piece.chars.get(char_index).copied().flatten();
                 if let Some((node_id, offset)) = position {
                     nodes.entry(node_id).or_default().push((
                         offset,
@@ -251,12 +220,15 @@ struct TextMapCacheInner {
 const TEXT_MAP_CACHE_LIMIT: usize = 64;
 
 impl TextMapCache {
-    fn map_for<D: DomRead>(&self, doc: &D, block: NodeKey) -> Option<std::rc::Rc<LayoutTextMap>> {
+    fn map_for<D: InlineRead>(
+        &self,
+        doc: &D,
+        block: NodeKey,
+    ) -> Option<std::rc::Rc<LayoutTextMap>> {
         if let Some(map) = self.inner.borrow().maps.get(&block) {
             return Some(map.clone());
         }
-        let layout = doc.node(block).text_layout()?;
-        let map = std::rc::Rc::new(LayoutTextMap::new(doc, layout)?);
+        let map = std::rc::Rc::new(LayoutTextMap::new(doc, block)?);
         let mut inner = self.inner.borrow_mut();
         if inner.maps.len() >= TEXT_MAP_CACHE_LIMIT
             && let Some(oldest) = inner.order.pop_front()
@@ -271,7 +243,7 @@ impl TextMapCache {
 
 /// Block and layout byte offset of a source position. This is the page table
 /// key: both sides come from the same `LayoutTextMap`, so they always agree.
-pub(crate) fn block_and_layout_offset<D: DomRead>(
+pub(crate) fn block_and_layout_offset<D: InlineRead>(
     doc: &D,
     cache: &TextMapCache,
     position: &TextPosition,
@@ -286,7 +258,7 @@ pub(crate) fn block_and_layout_offset<D: DomRead>(
 
 /// Layout byte offset of a source position inside `block`, or `None` when the
 /// position belongs to another block.
-pub(crate) fn layout_offset_in_block<D: DomRead>(
+pub(crate) fn layout_offset_in_block<D: InlineRead>(
     doc: &D,
     cache: &TextMapCache,
     block: NodeKey,
@@ -296,7 +268,7 @@ pub(crate) fn layout_offset_in_block<D: DomRead>(
         .and_then(|(block_id, offset)| (block_id == block).then_some(offset))
 }
 
-pub(crate) fn position_for_layout_offset<D: DomRead>(
+pub(crate) fn position_for_layout_offset<D: InlineRead>(
     doc: &D,
     cache: &TextMapCache,
     block: NodeKey,
@@ -307,7 +279,7 @@ pub(crate) fn position_for_layout_offset<D: DomRead>(
     position_for_text_node(doc, text_id, codepoint_offset).ok()
 }
 
-pub(crate) fn position_after_layout_offset<D: DomRead>(
+pub(crate) fn position_after_layout_offset<D: InlineRead>(
     doc: &D,
     cache: &TextMapCache,
     block: NodeKey,
@@ -318,21 +290,18 @@ pub(crate) fn position_after_layout_offset<D: DomRead>(
     position_for_text_node(doc, text_id, codepoint_offset).ok()
 }
 
-pub(crate) fn position_for_line_offset<D: DomRead>(
+pub(crate) fn position_for_line_offset<D: InlineRead>(
     doc: &D,
     cache: &TextMapCache,
     line: &LineBox,
     byte_offset: usize,
 ) -> Result<TextPosition> {
-    let layout = doc
+    let text = doc
         .node(line.node_id)
-        .text_layout()
+        .inline_text()
         .context("line has no inline layout")?;
-    let target = line
-        .text_start
-        .saturating_add(byte_offset)
-        .min(layout.text.len());
-    let target = floor_char_boundary(&layout.text, target);
+    let target = line.text_start.saturating_add(byte_offset).min(text.len());
+    let target = floor_char_boundary(text, target);
     let map = cache
         .map_for(doc, line.node_id)
         .context("line block has no layout map")?;
@@ -349,138 +318,7 @@ fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
-/// Walks the text nodes owned by one brush element in document order, matching
-/// the runs parley produced for that element.
-struct RunTextCursor {
-    nodes: Vec<(NodeKey, Vec<char>)>,
-    node_index: usize,
-    char_index: usize,
-}
-
-impl RunTextCursor {
-    fn new<D: DomRead>(doc: &D, element: NodeKey, brushes: &HashSet<NodeKey>) -> Self {
-        let mut ids = Vec::new();
-        collect_owned_text_nodes(doc.node(element), false, brushes, &mut ids);
-        let nodes = ids
-            .into_iter()
-            .filter_map(|id| {
-                let content = doc.node(id).text()?.chars().collect::<Vec<_>>();
-                Some((id, content))
-            })
-            .collect();
-        Self {
-            nodes,
-            node_index: 0,
-            char_index: 0,
-        }
-    }
-
-    fn position(&self) -> Option<(NodeKey, u32)> {
-        let (node_id, chars) = self.nodes.get(self.node_index)?;
-        Some((*node_id, self.char_index.min(chars.len()) as u32))
-    }
-
-    /// Maps each char of `text` to the source character it came from. Chars the
-    /// layout added, or transformed beyond recognition, become `None`; they do
-    /// not consume source text.
-    fn align(&mut self, text: &str) -> Vec<Option<(NodeKey, u32)>> {
-        if text == "\n" {
-            // A `<br>` run: it consumes no character of the surrounding node.
-            return vec![self.position()];
-        }
-        let mut out = Vec::with_capacity(text.chars().count());
-        for run_char in text.chars() {
-            loop {
-                let Some((node_id, chars)) = self.nodes.get(self.node_index) else {
-                    out.push(None);
-                    break;
-                };
-                if self.char_index >= chars.len() {
-                    self.node_index += 1;
-                    self.char_index = 0;
-                    continue;
-                }
-                let node_char = chars[self.char_index];
-                if run_char.is_whitespace() {
-                    out.push(Some((*node_id, self.char_index as u32)));
-                    if node_char.is_whitespace() {
-                        while self.char_index < chars.len()
-                            && chars[self.char_index].is_whitespace()
-                        {
-                            self.char_index += 1;
-                        }
-                    }
-                    // Otherwise the space was collapsed in between two nodes.
-                    break;
-                }
-                if node_char.is_whitespace() {
-                    // Parley dropped this whitespace when it built the text.
-                    while self.char_index < chars.len() && chars[self.char_index].is_whitespace() {
-                        self.char_index += 1;
-                    }
-                    continue;
-                }
-                if !chars_equal_fold(node_char, run_char) {
-                    if self.char_index == 0 {
-                        // A text node that did not contribute to the layout
-                        // (for example under `display: none`) never matches the
-                        // run. Skip it and keep looking in this element's next
-                        // text node; the run may continue there.
-                        self.node_index += 1;
-                        self.char_index = 0;
-                        continue;
-                    }
-                    out.push(None);
-                    break;
-                }
-                out.push(Some((*node_id, self.char_index as u32)));
-                self.char_index += 1;
-                break;
-            }
-        }
-        out
-    }
-}
-
-/// Text nodes that belong to `element`'s style span: its text descendants,
-/// stopping at elements that opened a span of their own (they are runs with a
-/// different brush). Elements that did not push a span (`display: contents`)
-/// are transparent, so their text stays with the ancestor.
-fn collect_owned_text_nodes<'a, N: DomNode<'a>>(
-    node: N,
-    nested: bool,
-    brushes: &HashSet<NodeKey>,
-    out: &mut Vec<NodeKey>,
-) {
-    for child in node.children() {
-        if child.is_text_node() {
-            if !nested {
-                out.push(child.key());
-            }
-        } else if child.is_element() {
-            collect_owned_text_nodes(
-                child,
-                nested || brushes.contains(&child.key()),
-                brushes,
-                out,
-            );
-        }
-    }
-}
-
-fn chars_equal_fold(left: char, right: char) -> bool {
-    if left == right || left.eq_ignore_ascii_case(&right) {
-        return true;
-    }
-    let mut left = left.to_lowercase();
-    let mut right = right.to_lowercase();
-    match (left.next(), left.next(), right.next(), right.next()) {
-        (Some(left), None, Some(right), None) => left == right,
-        _ => false,
-    }
-}
-
-fn nearest_real_element<D: DomRead>(doc: &D, node: NodeKey) -> Option<NodeKey> {
+fn nearest_real_element<D: InlineRead>(doc: &D, node: NodeKey) -> Option<NodeKey> {
     let mut current = Some(doc.node(node));
     while let Some(node) = current {
         if node.is_element() && !node.is_anonymous() {
@@ -491,7 +329,7 @@ fn nearest_real_element<D: DomRead>(doc: &D, node: NodeKey) -> Option<NodeKey> {
     None
 }
 
-pub(crate) fn position_for_text_node<D: DomRead>(
+pub(crate) fn position_for_text_node<D: InlineRead>(
     doc: &D,
     target: NodeKey,
     codepoint_offset: u32,
@@ -524,7 +362,7 @@ pub(crate) fn position_for_text_node<D: DomRead>(
 }
 
 /// XPointer path of `target` below `spine_root`.
-fn path_to_node<D: DomRead>(
+fn path_to_node<D: InlineRead>(
     doc: &D,
     target: NodeKey,
     spine_root: NodeKey,
@@ -553,7 +391,7 @@ fn path_to_node<D: DomRead>(
 /// Crengine points at the element in that case (`…/body/div[3]/img`), which is
 /// what makes `getXPointer`, bookmarks and the last-read position work on a
 /// picture page.
-fn element_position_for_page<D: DomRead>(
+fn element_position_for_page<D: InlineRead>(
     doc: &D,
     windows: &[PageWindow],
     page: usize,
@@ -604,7 +442,7 @@ fn element_position_for_page<D: DomRead>(
 }
 
 /// Calls `visit` with every laid-out element box, in document order.
-fn collect_element_boxes<'d, D: DomRead>(
+fn collect_element_boxes<'d, D: InlineRead>(
     doc: &'d D,
     node: D::Node<'d>,
     visit: &mut impl FnMut(NodeKey, f32, f32),
@@ -623,7 +461,7 @@ fn collect_element_boxes<'d, D: DomRead>(
 
 /// 1-based index of a text node among its parent's text children, when the
 /// parent has more than one (crengine's `/text()[k]`).
-fn text_index_for_node<D: DomRead>(doc: &D, node_id: NodeKey) -> Option<u32> {
+fn text_index_for_node<D: InlineRead>(doc: &D, node_id: NodeKey) -> Option<u32> {
     let node = doc.node(node_id);
     if !node.is_text_node() {
         return None;
@@ -649,7 +487,7 @@ fn text_index_for_node<D: DomRead>(doc: &D, node_id: NodeKey) -> Option<u32> {
 /// though the span's text comes first in the document. Resolving both
 /// positions to their text nodes and comparing node ids (which increase in
 /// document order) gives the order crengine's `ldomXPointer::compare` uses.
-pub(crate) fn compare_text_positions<D: DomRead>(
+pub(crate) fn compare_text_positions<D: InlineRead>(
     doc: &D,
     left: &TextPosition,
     right: &TextPosition,
@@ -666,7 +504,7 @@ pub(crate) fn compare_text_positions<D: DomRead>(
 }
 
 /// The node a position names: the element itself, or its text node.
-fn resolve_any_position<D: DomRead>(doc: &D, position: &TextPosition) -> Result<NodeKey> {
+fn resolve_any_position<D: InlineRead>(doc: &D, position: &TextPosition) -> Result<NodeKey> {
     if position.element {
         resolve_element_position(doc, position)
     } else {
@@ -674,7 +512,7 @@ fn resolve_any_position<D: DomRead>(doc: &D, position: &TextPosition) -> Result<
     }
 }
 
-pub(crate) fn resolve_text_position<D: DomRead>(
+pub(crate) fn resolve_text_position<D: InlineRead>(
     doc: &D,
     position: &TextPosition,
 ) -> Result<NodeKey> {
@@ -709,7 +547,7 @@ fn first_direct_text_node<'a, N: DomNode<'a>>(node: N, allow_whitespace: bool) -
         .map(|child| child.key())
 }
 
-pub(crate) fn resolve_element_position<D: DomRead>(
+pub(crate) fn resolve_element_position<D: InlineRead>(
     doc: &D,
     position: &TextPosition,
 ) -> Result<NodeKey> {
@@ -733,8 +571,8 @@ pub(crate) fn resolve_element_position<D: DomRead>(
     Ok(current)
 }
 
-fn find_body_id<D: DomRead>(doc: &D) -> Option<NodeKey> {
-    fn walk<'d, D: DomRead>(node: D::Node<'d>) -> Option<NodeKey> {
+fn find_body_id<D: InlineRead>(doc: &D) -> Option<NodeKey> {
+    fn walk<'d, D: InlineRead>(node: D::Node<'d>) -> Option<NodeKey> {
         if node.is_tag(Tag::Body) {
             return Some(node.key());
         }
@@ -748,7 +586,11 @@ fn find_body_id<D: DomRead>(doc: &D) -> Option<NodeKey> {
     walk::<D>(doc.root())
 }
 
-fn find_spine_ancestor_id<D: DomRead>(doc: &D, target: NodeKey, body: NodeKey) -> Option<NodeKey> {
+fn find_spine_ancestor_id<D: InlineRead>(
+    doc: &D,
+    target: NodeKey,
+    body: NodeKey,
+) -> Option<NodeKey> {
     let mut current = doc.node(target);
     loop {
         let parent = current.parent()?;
@@ -762,7 +604,11 @@ fn find_spine_ancestor_id<D: DomRead>(doc: &D, target: NodeKey, body: NodeKey) -
     }
 }
 
-fn find_spine_section_id<D: DomRead>(doc: &D, body: NodeKey, spine_index: u32) -> Option<NodeKey> {
+fn find_spine_section_id<D: InlineRead>(
+    doc: &D,
+    body: NodeKey,
+    spine_index: u32,
+) -> Option<NodeKey> {
     find_spine_section_under(doc.node(body), spine_index)
 }
 
@@ -833,7 +679,7 @@ fn element_tag<'a, N: DomNode<'a>>(node: N) -> Option<String> {
     node.tag_name().map(str::to_string)
 }
 
-fn element_ancestor_id<D: DomRead>(doc: &D, node: NodeKey) -> Option<NodeKey> {
+fn element_ancestor_id<D: InlineRead>(doc: &D, node: NodeKey) -> Option<NodeKey> {
     let mut current = doc.node(node);
     loop {
         if current.is_element() {
@@ -849,7 +695,7 @@ fn spine_index_for_node<'a, N: DomNode<'a>>(node: N) -> Option<u32> {
         .map(|value| value + 1)
 }
 
-fn page_for_element<D: DomRead>(
+fn page_for_element<D: InlineRead>(
     doc: &D,
     element: NodeKey,
     windows: &[PageWindow],
@@ -864,8 +710,8 @@ fn page_for_element<D: DomRead>(
 }
 
 /// Y of the first laid-out element after `target` in document order.
-fn first_rect_after<D: DomRead>(doc: &D, target: NodeKey) -> Option<f32> {
-    fn walk<'d, D: DomRead>(
+fn first_rect_after<D: InlineRead>(doc: &D, target: NodeKey) -> Option<f32> {
+    fn walk<'d, D: InlineRead>(
         doc: &'d D,
         node: D::Node<'d>,
         target: NodeKey,
@@ -891,7 +737,7 @@ fn first_rect_after<D: DomRead>(doc: &D, target: NodeKey) -> Option<f32> {
     walk(doc, doc.root(), target, &mut seen)
 }
 
-fn page_for_text_position<D: DomRead>(
+fn page_for_text_position<D: InlineRead>(
     doc: &D,
     lines: &[LineBox],
     layout_maps: &TextMapCache,
@@ -928,7 +774,7 @@ fn line_for_layout_offset(lines: &[LineBox], block: NodeKey, offset: usize) -> O
         .find(|line| line.node_id == block && line.text_start <= offset)
 }
 
-pub(crate) fn rendered_text_nodes<D: DomRead>(
+pub(crate) fn rendered_text_nodes<D: InlineRead>(
     doc: &D,
     lines: &[LineBox],
 ) -> std::collections::HashSet<NodeKey> {
@@ -938,24 +784,9 @@ pub(crate) fn rendered_text_nodes<D: DomRead>(
         if !seen.insert(line.node_id) {
             continue;
         }
-        let Some(layout) = doc.node(line.node_id).text_layout() else {
-            continue;
-        };
-        if let Some(map) = crate::reading::xpointer::LayoutTextMap::new(doc, layout) {
+        if let Some(map) = crate::reading::xpointer::LayoutTextMap::new(doc, line.node_id) {
             rendered.extend(map.source_nodes());
         }
     }
     rendered
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn case_folding_matches_ascii_and_single_char_lowercase() {
-        assert!(chars_equal_fold('A', 'a'));
-        assert!(chars_equal_fold('\u{c9}', '\u{e9}'));
-        assert!(!chars_equal_fold('a', 'b'));
-    }
 }

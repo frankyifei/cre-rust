@@ -390,7 +390,7 @@ impl Document {
             &params.options_for_index(index, &self.fixed_layouts),
             params.margins_for_index(index, &self.fixed_layouts),
         );
-        let mut lines = collect_lines(doc.root_element());
+        let mut lines = collect_lines(&doc);
         let math_boxes = collect_math_boxes(&doc);
         extend_lines_for_math(&mut lines, &math_boxes);
         let forced_breaks = crate::pagination::page_breaks::collect_forced_breaks(&doc);

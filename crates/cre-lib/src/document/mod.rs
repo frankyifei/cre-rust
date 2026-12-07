@@ -322,8 +322,7 @@ fn layout_chunk_html(
             margins,
         );
         timer.mark("parse");
-        let root = doc.root_element();
-        let mut lines = collect_lines(root);
+        let mut lines = collect_lines(&doc);
         timer.mark("lines");
         let math_boxes = collect_math_boxes(&doc);
         extend_lines_for_math(&mut lines, &math_boxes);

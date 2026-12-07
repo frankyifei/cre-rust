@@ -1,14 +1,55 @@
 //! Line collection, pagination mapping and the dev stage timer.
 
-use crate::engine::{Node, PositionedLayoutItem};
+use crate::engine::{AttrName, DomNode, InlineLine, InlineRead};
 
-use crate::{
-    ContentBox, LineBox, NodeKey, dom::is_replaced_element, pagination::windows::PageWindow,
-};
+use crate::{ContentBox, LineBox, pagination::windows::PageWindow};
 
-pub(crate) fn collect_lines(root: &Node) -> Vec<LineBox> {
+pub(crate) fn collect_lines<D: InlineRead>(doc: &D) -> Vec<LineBox> {
     let mut lines = Vec::new();
-    collect_lines_inner(root, &mut lines);
+    doc.for_each_inline_line(&mut |line: InlineLine| {
+        if line.placeholder {
+            return;
+        }
+        let node = doc.node(line.block);
+        let class = node.attr(AttrName::Class);
+        let math = class
+            .map(|value| {
+                value
+                    .split_whitespace()
+                    .any(|name| name.starts_with("cre-m"))
+            })
+            .unwrap_or(false);
+        let math_root = class
+            .map(|value| value.split_whitespace().any(|name| name == "cre-math"))
+            .unwrap_or(false);
+        // A math token's own inline layout is as tall as the formula; the
+        // glyph box is what a selection should cover.
+        let (box_top, box_bottom) =
+            if math && line.own_bottom > line.own_top && line.own_bottom < line.bottom {
+                (line.own_top.max(line.top), line.own_bottom.max(line.top))
+            } else {
+                (line.top, line.bottom)
+            };
+        lines.push(LineBox {
+            node_id: line.block,
+            text_start: line.text.start,
+            text_end: line.text.end,
+            source_element_id: line.source_element,
+            left: line.left,
+            right: line.right,
+            top: line.top,
+            visual_top: line.visual_top,
+            bottom: line.bottom,
+            ink_top: line.ink_top,
+            select_top: line.select_top,
+            select_bottom: line.select_bottom,
+            box_top,
+            box_bottom,
+            math,
+            math_root,
+            sort_top: line.top,
+        });
+    });
     // A formula's tokens are separate inline layouts whose tops differ by a few
     // pixels, so sorting on their own top interleaves them (a subscript would
     // read before its base). Fold every token onto the formula line that holds
@@ -32,175 +73,6 @@ pub(crate) fn collect_lines(root: &Node) -> Vec<LineBox> {
     }
     lines.sort_by(|a, b| a.sort_top.total_cmp(&b.sort_top));
     lines
-}
-
-/// `class` attribute of an element.
-fn element_class(node: &Node) -> Option<&str> {
-    node.element_data()?.attrs().iter().find_map(|attr| {
-        let local: &str = attr.name.local.as_ref();
-        (local == "class").then_some(attr.value.as_str())
-    })
-}
-
-fn collect_lines_inner(node: &Node, out: &mut Vec<LineBox>) {
-    if let Some(element) = node.element_data()
-        // A replaced element's own line box holds only the object replacement
-        // character; its rect is paginated as a content box instead.
-        && !is_replaced_element(crate::engine::BlitzNode::new(node))
-        && let Some(inline_layout) = element.inline_layout_data.as_ref()
-    {
-        let root_layout = node.unrounded_layout();
-        let inset = root_layout.padding + root_layout.border;
-        let origin_y = inset.top + inline_layout.block_offset;
-        let has_top_decoration = root_layout.border.top + root_layout.padding.top > 0.0;
-        let root_top = node.absolute_position(0.0, 0.0).y;
-        for (line_index, line) in inline_layout.layout.lines().enumerate() {
-            let metrics = line.metrics();
-            let line_x = metrics.offset + metrics.inline_min_coord;
-            let top = node
-                .absolute_position(inset.left, origin_y + metrics.block_min_coord)
-                .y;
-            let bottom = node
-                .absolute_position(inset.left, origin_y + metrics.block_max_coord)
-                .y;
-            // Parley's line box is quantized from the font's declared
-            // metrics, while the painter draws at the glyphs' real positions.
-            // The selection box uses one reference per font (`ink`), so it
-            // does not move with the glyphs a line happens to contain. The
-            // per-line glyph extent is still measured for the paint window: a
-            // text page starts at its first line's actual ink so the page
-            // above is not clipped through a descender.
-            let mut ink_top = f32::INFINITY;
-            let mut select_top = f32::INFINITY;
-            let mut select_bottom = f32::NEG_INFINITY;
-            for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(run) = item else {
-                    continue;
-                };
-                let run_style = run.run();
-                let font = run_style.font();
-                let Some(font_ink) = crate::engine::font_ink(font) else {
-                    continue;
-                };
-                let scale = run_style.font_size() / font_ink.units_per_em;
-                // The box is as tall as the line box and starts at the font's
-                // ink reference: adjacent boxes of one font meet exactly.
-                let baseline = node
-                    .absolute_position(inset.left, origin_y + run.baseline())
-                    .y;
-                let run_top = baseline - font_ink.top * scale;
-                select_top = select_top.min(run_top);
-                select_bottom = select_bottom.max(run_top + (bottom - top));
-                for glyph in run.positioned_glyphs() {
-                    let Some((_, y_max)) = crate::engine::glyph_bounds(font, glyph.id as u16)
-                    else {
-                        continue;
-                    };
-                    // parley_engine stores glyph.y relative to the baseline
-                    // (its positioned_glyphs adds run.baseline), while
-                    // cre-paint places the outline there too. The outline's
-                    // y-down displacement is -font-space y, so a CFF/TrueType
-                    // bound above the baseline becomes a negative y-offset.
-                    let baseline = node.absolute_position(inset.left, origin_y + glyph.y).y;
-                    ink_top = ink_top.min(baseline - f32::from(y_max) * scale);
-                }
-            }
-            if !ink_top.is_finite() {
-                ink_top = top;
-            }
-            if !select_top.is_finite() {
-                select_top = top;
-                select_bottom = bottom;
-            }
-            let left = node
-                .absolute_position(inset.left + line_x, origin_y + metrics.block_min_coord)
-                .x;
-            let right = node
-                .absolute_position(
-                    inset.left + metrics.offset + metrics.inline_max_coord,
-                    origin_y + metrics.block_min_coord,
-                )
-                .x;
-            let source_element_id = line.runs().find_map(|run| {
-                run.clusters()
-                    .next()
-                    .map(|cluster| cluster.style().brush.id)
-            });
-            let visual_top = if line_index == 0 && has_top_decoration {
-                top.min(root_top)
-            } else {
-                top
-            };
-            let text_range = line.text_range();
-            // An inline replaced element (an `<img>`, an inline `<svg>`) is a
-            // line of its own that holds only the object replacement character
-            // U+FFFC. Blitz reports its rect through `collect_content_boxes`,
-            // which is what paginates it; keeping the placeholder line as well
-            // produced two page starts for one tall picture (a blank page
-            // followed by the picture). crengine has no text for it either.
-            //
-            // The line's node is the anonymous block that wraps the picture, so
-            // neither its tag nor its box says "image": the text is the only
-            // signal. TODO(upstream): drop this check once Blitz exposes a
-            // replaced line (or stops laying the placeholder out as text).
-            let placeholder = inline_layout
-                .text
-                .get(text_range.clone())
-                .is_some_and(|text| {
-                    text.contains('\u{FFFC}')
-                        && text
-                            .chars()
-                            .all(|ch| ch == '\u{FFFC}' || ch.is_whitespace())
-                });
-            if placeholder {
-                continue;
-            }
-            let class = element_class(node);
-            let math = class
-                .map(|value| {
-                    value
-                        .split_whitespace()
-                        .any(|name| name.starts_with("cre-m"))
-                })
-                .unwrap_or(false);
-            let math_root = class
-                .map(|value| value.split_whitespace().any(|name| name == "cre-math"))
-                .unwrap_or(false);
-            // A math token's own inline layout is as tall as the formula; the
-            // glyph box is what a selection should cover.
-            let own_top = node.absolute_position(0.0, 0.0).y;
-            let own_bottom = own_top + root_layout.size.height;
-            let (box_top, box_bottom) = if math && own_bottom > own_top && own_bottom < bottom {
-                (own_top.max(top), own_bottom.max(top))
-            } else {
-                (top, bottom)
-            };
-            out.push(LineBox {
-                node_id: NodeKey::from_engine(node.id),
-                text_start: text_range.start,
-                text_end: text_range.end,
-                source_element_id: source_element_id.map(NodeKey::from_engine),
-                left,
-                right,
-                top,
-                visual_top,
-                bottom,
-                ink_top,
-                select_top,
-                select_bottom,
-                box_top,
-                box_bottom,
-                math,
-                math_root,
-                sort_top: top,
-            });
-        }
-    }
-    if let Some(layout_children) = node.layout_children.borrow().as_ref() {
-        for child in layout_children.iter() {
-            collect_lines_inner(node.with(*child), out);
-        }
-    }
 }
 
 pub(crate) struct StageTimer {

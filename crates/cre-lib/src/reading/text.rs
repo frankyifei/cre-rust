@@ -126,10 +126,10 @@ impl Document {
             .or_else(|_| {
                 super::xpointer::position_for_line_offset(&active.doc, &active.layout_maps, line, 0)
             })?;
-            let source_id = source_element_at_line_offset(root, line, byte_offset)
-                .or(line.source_element_id.map(NodeKey::into_engine))
-                .unwrap_or(line.node_id.into_engine());
-            let link = nearest_link(&active.doc, NodeKey::from_engine(source_id));
+            let source_id = source_element_at_line_offset(&active.doc, line, byte_offset)
+                .or(line.source_element_id)
+                .unwrap_or(line.node_id);
+            let link = nearest_link(&active.doc, source_id);
 
             Ok(Some(HitResult {
                 page: position.page,
@@ -659,14 +659,12 @@ impl Document {
                 let Some(line) = active.lines.get(local_line) else {
                     return Ok(());
                 };
-                let root = active.doc.root_element();
                 let char_count = rect.text.chars().count().max(1);
                 let mut current: Option<(String, usize, usize)> = None;
 
                 for (char_index, (byte_offset, _)) in rect.text.char_indices().enumerate() {
-                    let href = source_element_at_line_offset(root, line, byte_offset).and_then(
-                        |source_id| nearest_link(&active.doc, NodeKey::from_engine(source_id)),
-                    );
+                    let href = source_element_at_line_offset(&active.doc, line, byte_offset)
+                        .and_then(|source_id| nearest_link(&active.doc, source_id));
                     match (&mut current, href) {
                         (Some((active_href, _, end)), Some(href)) if *active_href == href => {
                             *end = char_index + 1;
@@ -759,11 +757,9 @@ impl Document {
                     let Some(line) = active.lines.get(local_line) else {
                         continue;
                     };
-                    let block = active.doc.node(line.node_id);
-                    let Some(layout) = block.text_layout() else {
+                    let Some(text) = active.doc.node(line.node_id).inline_text() else {
                         continue;
                     };
-                    let text = layout.text.as_str();
                     let start_byte = line.text_start.min(text.len());
                     let end_byte = line.text_end.clamp(start_byte, text.len());
                     if start_byte >= end_byte {
@@ -795,7 +791,7 @@ impl Document {
                         xpointer::resolve_text_position(&active.doc, &position).ok()
                     });
                     let from_byte = match start_key {
-                        Some((id, offset)) if id == block.key() => {
+                        Some((id, offset)) if id == line.node_id => {
                             if offset >= end_byte {
                                 continue;
                             }
@@ -816,7 +812,7 @@ impl Document {
                         None => start_byte,
                     };
                     let to_byte = match end_key {
-                        Some((id, offset)) if id == block.key() => {
+                        Some((id, offset)) if id == line.node_id => {
                             if offset <= start_byte {
                                 continue;
                             }
@@ -878,16 +874,15 @@ impl Document {
             let Some(line) = active.lines.get(local_line) else {
                 return Ok(None);
             };
-            let inline_root = active.doc.node(line.node_id);
-            let Some(layout) = inline_root.text_layout() else {
+            let Some(text) = active.doc.node(line.node_id).inline_text() else {
                 return Ok(None);
             };
-            let start = line.text_start.min(layout.text.len());
-            let end = line.text_end.min(layout.text.len());
+            let start = line.text_start.min(text.len());
+            let end = line.text_end.min(text.len());
             if start >= end {
                 return Ok(None);
             }
-            let line_chars = layout.text[start..end].chars().count();
+            let line_chars = text[start..end].chars().count();
             let Some(byte) = super::xpointer::layout_offset_in_block(
                 &active.doc,
                 &active.layout_maps,
@@ -899,7 +894,7 @@ impl Document {
             if byte < start || byte > end {
                 return Ok(None);
             }
-            let chars = layout.text[start..byte].chars().count();
+            let chars = text[start..byte].chars().count();
             Ok(Some(chars.min(line_chars.saturating_sub(1))))
         })
     }
@@ -1150,33 +1145,17 @@ fn word_sort_key(
     (primary, 0.0, center_x, center_y, word.text.clone())
 }
 
-fn source_element_at_line_offset(
-    root: &Node,
+fn source_element_at_line_offset<D: InlineRead>(
+    doc: &D,
     line: &LineBox,
     byte_offset: usize,
-) -> Option<NodeId> {
-    let inline_root = root.with(line.node_id.into_engine());
-    let inline_layout = inline_root.element_data()?.inline_layout_data.as_ref()?;
-    let line_end = line.text_end.min(inline_layout.text.len());
+) -> Option<NodeKey> {
+    let text = doc.node(line.node_id).inline_text()?;
+    let line_end = line.text_end.min(text.len());
     let target = (line.text_start + byte_offset)
         .min(line_end.saturating_sub(1))
         .max(line.text_start);
-
-    for layout_line in inline_layout.layout.lines() {
-        let text_range = layout_line.text_range();
-        if target < text_range.start || target >= text_range.end {
-            continue;
-        }
-        for run in layout_line.runs() {
-            for cluster in run.clusters() {
-                let cluster_range = cluster.text_range();
-                if target >= cluster_range.start && target < cluster_range.end {
-                    return Some(cluster.style().brush.id);
-                }
-            }
-        }
-    }
-    None
+    doc.source_element_at(line.node_id, target)
 }
 
 pub(crate) fn sorted_spine_chunks(map: &HashMap<u32, usize>) -> Vec<(u32, usize)> {

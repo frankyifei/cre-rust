@@ -18,16 +18,17 @@
 mod dom_port;
 mod ids;
 mod ink;
+mod inline;
 mod tags;
 
 pub(crate) use dom_port::{AttrName, BlitzNode, DomNode, DomRead, SelectorHandle};
 pub(crate) use ink::{font_ink, glyph_bounds};
+pub(crate) use inline::{InlineLine, InlineRead};
 
 pub(crate) use ids::NodeKey;
 pub(crate) use tags::{Tag, element_is_tag};
 
 // Layout engine (HTML parsing, CSS, line boxes).
-pub(crate) use blitz_dom::node::TextLayout;
 pub(crate) use blitz_dom::{
     DocumentConfig, ElementData, LocalName, Node, NodeId, Point, QualName, SelectorList,
     StyleThreading, local_name, ns,

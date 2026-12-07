@@ -102,9 +102,6 @@ pub(crate) trait DomNode<'a>: Copy {
     fn tag_name(self) -> Option<&'a str>;
     /// The nearest ancestor whose element owns an inline layout.
     fn inline_root(self) -> Option<Self>;
-    /// The block's inline layout, when it has one (Phase 3 turns this into an
-    /// engine-neutral line accessor).
-    fn text_layout(self) -> Option<&'a super::TextLayout>;
     fn attr(self, name: AttrName) -> Option<&'a str>;
     /// A text node's content.
     fn text(self) -> Option<&'a str>;
@@ -119,7 +116,7 @@ pub(crate) trait DomNode<'a>: Copy {
 
 /// The Blitz implementation: a `Copy` wrapper around the engine node.
 #[derive(Clone, Copy)]
-pub(crate) struct BlitzNode<'a>(&'a Node);
+pub(crate) struct BlitzNode<'a>(pub(super) &'a Node);
 
 impl<'a> BlitzNode<'a> {
     #[inline(always)]
@@ -185,11 +182,6 @@ impl<'a> DomNode<'a> for BlitzNode<'a> {
     #[inline(always)]
     fn inline_root(self) -> Option<Self> {
         self.0.inline_root_ancestor().map(BlitzNode)
-    }
-
-    #[inline(always)]
-    fn text_layout(self) -> Option<&'a super::TextLayout> {
-        self.0.element_data()?.inline_layout_data.as_deref()
     }
 
     #[inline(always)]
