@@ -103,20 +103,16 @@ impl Document {
             // editor does (`Selection::word_from_point`), instead of deriving
             // the boundaries from clusters ourselves. The range is relative to
             // the block's layout text; the caller wants it relative to the line.
-            let word_range = {
-                let scale = inline_layout.layout.scale();
-                let selection = ParleySelection::word_from_point(
-                    &inline_layout.layout,
-                    local_x * scale,
-                    (local_y - inline_layout.block_offset) * scale,
-                );
-                let range = selection.text_range();
-                let line_start = line.text_start;
-                let line_end = line.text_end;
-                let start = range.start.max(line_start).saturating_sub(line_start);
-                let end = range.end.min(line_end).saturating_sub(line_start);
-                (start < end).then_some((start, end))
-            };
+            let word_range = active
+                .doc
+                .word_from_point(line.node_id, local_x, local_y)
+                .and_then(|range| {
+                    let line_start = line.text_start;
+                    let line_end = line.text_end;
+                    let start = range.start.max(line_start).saturating_sub(line_start);
+                    let end = range.end.min(line_end).saturating_sub(line_start);
+                    (start < end).then_some((start, end))
+                });
             let text_position = super::xpointer::position_for_line_offset(
                 &active.doc,
                 &active.layout_maps,
