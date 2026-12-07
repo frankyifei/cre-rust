@@ -65,6 +65,42 @@ actually is, plus the tracked leaks.
   `source_element_at_line_offset` so link hit-testing no longer walks runs
   itself.
 
+## Phase 4 — `text.rs` classification (TextQuery)
+
+Plan rule: logic another engine would still need stays in the upper layer
+(semantics); logic that only compensates for a Blitz/parley defect goes into
+the adapter, tagged with the matching W/K item from
+`docs/blitz-beta6-workaround-review.md` (a new W7 covers justifications, see
+below).
+
+| function | class | note |
+| --- | --- | --- |
+| `page_text_boxes`, `page_text`, `text_at` | semantics | page iteration and joining; `page_text` drops U+FFFC (K2) — that drop moves with page-text building later |
+| `hit_test` | mixed | line lookup and HitResult assembly stay; `word_from_point` is a parley call that moves to the adapter (K2) |
+| `parley_word_byte_range` | adapter | `Cluster` word boundaries -> `TextQuery::word_range(block, byte)` (K2) |
+| `word_at` | semantics | assembles WordHit; box comes from the adapter |
+| `word_box` | adapter | `Selection` geometry -> `TextQuery::segment_x_bounds` (W7) |
+| `nearest_word_at` | semantics | word scanning, direction and ordering over public queries |
+| `boxes_between_xpointers` | semantics | range clipping; x bounds from the adapter |
+| `parley_segment_x_bounds` | adapter | glyph-run extent and `Selection::geometry` fallback; justification and hanging-advance corrections are W7 |
+| `line_box_from_xpointer`, `point_from_xpointer` | semantics | position -> page/point over line boxes |
+| `page_links` | semantics | per-character href runs via `source_element_at` (ported) and `nearest_link` |
+| `text_between_xpointers` | semantics | text assembly over clipped lines |
+| `clipped_lines_between_xpointers` | semantics | page-line slicing by XPointer range; no parley |
+| `line_relative_chars` | semantics | over `inline_text` (ported) |
+| `selection` | semantics | rect/text assembly from page lines and hit points |
+| `page_meta`, `page_text_boxes_with_lines`, `page_text_lines` | semantics | snapshot boxes through the ports; U+FFFC drop (K2) stays here for now |
+| `continues_same_line`, `join_text_boxes`, `word_ranges`, `direction_matches`, `word_sort_key` | semantics | pure text/geometry helpers |
+| `source_element_at_line_offset` | ported | now `InlineRead::source_element_at` |
+| `sorted_spine_chunks` | semantics | spine map ordering |
+| `common_ancestor` | port | DOM parent walk -> `DomRead` (removes the query.rs conversions) |
+
+W7 (new, not in the beta.6 review): `Selection::geometry` reports a middle
+line's width as its plain advance, leaving justification out, and the
+glyph-run extent includes the hanging whitespace past the line end. Both were
+corrected locally; another engine may or may not need the same corrections, so
+they live in the adapter and stay tagged here.
+
 ## Measurement method
 
 G5 micro-benchmarks move by a few percent with WSL2 load; at a phase end, an
