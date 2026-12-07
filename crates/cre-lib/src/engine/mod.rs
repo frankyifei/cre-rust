@@ -38,9 +38,9 @@ pub(crate) use image::{
     svg_font_database,
 };
 pub(crate) use ink::{font_ink, glyph_bounds};
-pub(crate) use inline::{InlineLine, InlineRead};
 #[cfg(test)]
 pub(crate) use inline::TextPiece;
+pub(crate) use inline::{InlineLine, InlineRead};
 pub(crate) use math_measure::fit_stretched_fences;
 pub(crate) use text_query::TextQuery;
 
@@ -48,6 +48,10 @@ pub(crate) use text_query::TextQuery;
 /// feature, `engine-blitz` by default).
 #[cfg(feature = "engine-blitz")]
 pub(crate) type ActiveEngine = blitz::BlitzEngine;
+
+/// The active engine's laid-out document, as the upper layers name it.
+#[cfg(feature = "engine-blitz")]
+pub(crate) type EngineDoc = <ActiveEngine as LayoutEngine>::Doc;
 
 pub(crate) use ids::NodeKey;
 pub(crate) use tags::{Tag, element_is_tag};

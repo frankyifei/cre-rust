@@ -390,7 +390,7 @@ impl ChunkSink {
 
 struct ActiveChunk {
     index: usize,
-    doc: <ActiveEngine as LayoutEngine>::Doc,
+    doc: EngineDoc,
     /// Ids of the chunk's `<img>` elements, in document order. The set is
     /// fixed while the chunk is active, and per-page rendering used to walk
     /// the whole DOM to rediscover it for every page.

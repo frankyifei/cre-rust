@@ -17,7 +17,7 @@ impl Document {
     pub(crate) fn install_active(
         &self,
         index: usize,
-        doc: HtmlDocument,
+        doc: EngineDoc,
         lines: Vec<LineBox>,
         page_starts: Vec<PageWindow>,
     ) {
@@ -67,7 +67,7 @@ impl Document {
     pub(crate) fn layout_chunk(
         &self,
         chunk_index: usize,
-    ) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageWindow>)> {
+    ) -> Result<(ChunkLayout, EngineDoc, Vec<LineBox>, Vec<PageWindow>)> {
         let decompress_started = std::time::Instant::now();
         let html = self
             .sources

@@ -73,7 +73,7 @@ impl ChunkLayoutPass {
     fn layout(
         &self,
         index: usize,
-    ) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageWindow>)> {
+    ) -> Result<(ChunkLayout, EngineDoc, Vec<LineBox>, Vec<PageWindow>)> {
         layout_chunk_html(
             &self.context.sources[index].text()?,
             index,
@@ -254,7 +254,7 @@ fn layout_chunk_html(
     fixed_height: Option<f32>,
     resources: &ResourceSource,
     embedded_fonts: bool,
-) -> Result<(ChunkLayout, HtmlDocument, Vec<LineBox>, Vec<PageWindow>)> {
+) -> Result<(ChunkLayout, EngineDoc, Vec<LineBox>, Vec<PageWindow>)> {
     // A book's own `@font-face` fonts are fetched by Blitz while it parses the
     // chunk; dropping the rules is therefore the way to ignore them, and a
     // `font-family` that no longer resolves falls back to the next one in the
