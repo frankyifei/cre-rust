@@ -783,6 +783,32 @@ impl Document {
         })
     }
 
+    /// Turn a point in the visible viewport into a page-local position.
+    ///
+    /// In page view the point is already page-local. In scroll view the
+    /// viewport top can be inside any page, and a selection anchor can even be
+    /// above the viewport after a scroll, so `y` is allowed to be negative or
+    /// larger than one page. The document y is then looked up across the page
+    /// table instead of being pinned to `current_page`.
+    pub fn page_position_from_viewport(&mut self, x: f32, y: f32) -> PagePosition {
+        if !self.is_scroll_mode() {
+            return PagePosition {
+                page: self.current_page,
+                x,
+                y,
+            };
+        }
+        let full = i64::try_from(self.full_height()).unwrap_or(i64::MAX);
+        let doc_y = (self.viewport_top() + y.round() as i64).clamp(0, full.saturating_sub(1));
+        let page = self.page_at_doc_y(doc_y);
+        let local_y = (doc_y - self.page_start_y(page)) as f32;
+        PagePosition {
+            page,
+            x,
+            y: local_y,
+        }
+    }
+
     pub fn selection(&self, start: PagePosition, end: PagePosition) -> Result<Option<Selection>> {
         let Some(mut start_hit) = self.hit_test(start)? else {
             return Ok(None);

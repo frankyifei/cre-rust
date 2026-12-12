@@ -409,6 +409,27 @@ struct PageImage {
     image_surface: usize,
 }
 
+/// One page kept alive for scroll viewport compositing.
+///
+/// The global page cache only holds two pages, which is enough for page view
+/// but thrashes when a viewport spans three short pages. Scroll keeps its own
+/// small set, so a redraw at the same viewport top does not re-render pages.
+#[derive(Clone)]
+struct ScrollPage<B> {
+    page: usize,
+    bitmap: Arc<B>,
+    image_count: usize,
+    image_surface: usize,
+}
+
+/// A composited scroll viewport, reused while only the highlight changes.
+struct ScrollView<B> {
+    top: i64,
+    bitmap: Arc<B>,
+    image_count: usize,
+    image_surface: usize,
+}
+
 /// Byte counts for what [`Document`] keeps resident between page renders.
 ///
 /// Diagnostics only: `perf_probe` prints it so memory work can be measured
@@ -558,6 +579,14 @@ pub struct Document {
     page_image_cache: RefCell<HashMap<usize, PageImage>>,
     page_cache_order: RefCell<Vec<usize>>,
     page_boxes_cache: RefCell<Option<(usize, Vec<SnapshotLine>)>>,
+    /// `Some(top)` when the reader is in continuous scroll view.
+    scroll_top: Option<i64>,
+    /// Pages kept for compositing the scroll viewport (gray and color).
+    scroll_gray_pages: RefCell<Vec<ScrollPage<PageBitmap>>>,
+    scroll_color_pages: RefCell<Vec<ScrollPage<ColorPageBitmap>>>,
+    /// Last composited viewport, before the selection highlight is applied.
+    scroll_view_gray: RefCell<Option<ScrollView<PageBitmap>>>,
+    scroll_view_color: RefCell<Option<ScrollView<ColorPageBitmap>>>,
     /// Glyph masks reused across page renders. Cleared when the font context
     /// changes, because the masks carry the face's outlines.
     paint_cache: RefCell<cre_paint::PaintCache>,

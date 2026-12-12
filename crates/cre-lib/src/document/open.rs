@@ -899,6 +899,11 @@ impl Document {
             page_image_cache: RefCell::new(HashMap::new()),
             page_cache_order: RefCell::new(Vec::new()),
             page_boxes_cache: RefCell::new(None),
+            scroll_top: None,
+            scroll_gray_pages: RefCell::new(Vec::new()),
+            scroll_color_pages: RefCell::new(Vec::new()),
+            scroll_view_gray: RefCell::new(None),
+            scroll_view_color: RefCell::new(None),
             paint_cache: RefCell::new(cre_paint::PaintCache::new()),
             background_installs: 0,
         };

@@ -10,6 +10,15 @@ impl Document {
     pub(crate) fn clear_page_image_cache(&self) {
         self.page_image_cache.borrow_mut().clear();
         self.page_cache_order.borrow_mut().clear();
+        self.clear_scroll_view_cache();
+    }
+
+    /// Forget the page bitmaps and composites kept for scroll view.
+    pub(crate) fn clear_scroll_view_cache(&self) {
+        self.scroll_gray_pages.borrow_mut().clear();
+        self.scroll_color_pages.borrow_mut().clear();
+        *self.scroll_view_gray.borrow_mut() = None;
+        *self.scroll_view_color.borrow_mut() = None;
     }
 
     /// Installs an already parsed chunk as the active one, skipping the second

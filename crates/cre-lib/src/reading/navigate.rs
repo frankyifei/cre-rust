@@ -9,6 +9,138 @@ use crate::*;
 use anyhow::bail;
 
 impl Document {
+    /// Whether the reader is in a continuous scroll viewport rather than page
+    /// view. Page view is the default and keeps its old meaning everywhere.
+    pub fn is_scroll_mode(&self) -> bool {
+        self.scroll_top.is_some()
+    }
+
+    /// Document y at the top of the visible viewport.
+    ///
+    /// In page view this is the current page's top, which is what
+    /// `getCurrentPos()` has always returned. In scroll view it is the
+    /// arbitrary y the reader scrolled to.
+    pub fn viewport_top(&self) -> i64 {
+        self.scroll_top
+            .unwrap_or_else(|| self.page_start_y(self.current_page.max(1)))
+    }
+
+    /// Switch between page view and continuous scroll view.
+    ///
+    /// Entering scroll keeps the current page's top; leaving scroll snaps back
+    /// to the page that contains the viewport top. The page bitmaps themselves
+    /// stay valid across the switch, only the composite viewport cache is
+    /// discarded.
+    pub fn set_view_mode(&mut self, scroll: bool) {
+        if scroll {
+            if self.scroll_top.is_none() {
+                self.scroll_top = Some(self.page_start_y(self.current_page.max(1)));
+            }
+        } else if let Some(top) = self.scroll_top.take() {
+            self.current_page = self.page_at_doc_y(top);
+        }
+        self.clear_scroll_view_cache();
+    }
+
+    /// The largest allowed viewport top: the end of the document minus one
+    /// screen, so the last screen is not empty.
+    fn scroll_max_top(&self) -> i64 {
+        let full = i64::try_from(self.full_height()).unwrap_or(i64::MAX);
+        (full - i64::from(self.height)).max(0)
+    }
+
+    /// Move the scroll viewport to `top` (document y) and return the page that
+    /// contains it.
+    pub fn set_scroll_top(&mut self, top: i64) -> Result<usize> {
+        if self.page_count() == 0 {
+            bail!("document has no pages");
+        }
+        let top = top.clamp(0, self.scroll_max_top());
+        let page = self.page_at_doc_y(top);
+        self.scroll_top = Some(top);
+        self.current_page = page;
+        Ok(page)
+    }
+
+    /// The page whose content band contains `y` (document coordinates).
+    ///
+    /// The page table's starts are cumulative content heights, so this is a
+    /// binary search over `page_start_y`. A page whose chunk is still a lazy
+    /// stand-in is laid out first; its real page count then changes the table,
+    /// so the search is repeated. Four rounds are plenty: each round lays out
+    /// one more chunk, and a viewport only ever needs the chunk at `y`.
+    pub fn page_at_doc_y(&mut self, y: i64) -> usize {
+        let y = y.max(0);
+        let mut page = 1usize;
+        for _ in 0..4 {
+            let count = self.page_count().max(1);
+            let mut lo = 1usize;
+            let mut hi = count;
+            while lo < hi {
+                let mid = (lo + hi).div_ceil(2);
+                if self.page_start_y(mid) <= y {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            page = lo;
+            // Skip zero-height pages whose band ends at or before `y`. An
+            // empty page at the exact start of the viewport still counts.
+            while page < count
+                && self.page_start_y(page + 1) <= y
+                && self.page_render_height(page) <= 0
+            {
+                page += 1;
+            }
+            let chunk = self
+                .page_table
+                .page_at(page.saturating_sub(1))
+                .map(|meta| meta.chunk());
+            if let Some(chunk) = chunk
+                && self.page_table.needs_layout(chunk)
+            {
+                let _ = self.ensure_page_layout(page);
+                continue;
+            }
+            break;
+        }
+        page
+    }
+
+    /// Whether a page belongs to a fixed-layout chunk.
+    ///
+    /// Scroll view falls back to whole-page steps for these: their content is
+    /// fitted to one screen and has no continuous vertical flow to show.
+    pub fn page_is_fixed(&self, page: usize) -> bool {
+        self.page_table
+            .page_at(page.saturating_sub(1))
+            .and_then(|meta| self.fixed_layouts.get(meta.chunk()).copied().flatten())
+            .is_some()
+    }
+
+    /// Start and end document y of a page's content band.
+    ///
+    /// The end is the next page's start, not `page_start_y + render_height`:
+    /// the two round independently and can differ by one pixel. Using the next
+    /// start keeps stitched viewports gapless.
+    pub fn page_band(&self, page: usize) -> (i64, i64) {
+        let start = self.page_start_y(page);
+        let end = if page < self.page_count() {
+            self.page_start_y(page + 1)
+        } else {
+            i64::try_from(self.full_height()).unwrap_or(start)
+        };
+        (start, end.max(start))
+    }
+
+    fn place_page(&mut self, page: usize) {
+        self.current_page = page;
+        if self.scroll_top.is_some() {
+            self.scroll_top = Some(self.page_start_y(page));
+        }
+    }
+
     pub fn go_to_page(&mut self, page: usize) -> Result<usize> {
         if page < 1 || page > self.page_count() {
             bail!("page {page} is outside 1..={}", self.page_count());
@@ -16,11 +148,14 @@ impl Document {
         // Landing in a provisional chunk lays that chunk out now, so the page
         // number we report is a real one.
         let page = self.ensure_page_layout(page)?;
-        self.current_page = page;
+        self.place_page(page);
         Ok(page)
     }
 
     pub fn set_pos(&mut self, pos: i64) -> Result<usize> {
+        if self.scroll_top.is_some() {
+            return self.set_scroll_top(pos);
+        }
         let page_count = self.page_count();
         if page_count == 0 {
             bail!("document has no pages");
@@ -56,26 +191,30 @@ impl Document {
     }
 
     pub fn go_to_first_page(&mut self) -> usize {
-        self.current_page = self.ensure_page_layout(1).unwrap_or(1);
-        self.current_page
+        let page = self.ensure_page_layout(1).unwrap_or(1);
+        self.place_page(page);
+        page
     }
 
     pub fn go_to_last_page(&mut self) -> usize {
         let page = self.page_count();
-        self.current_page = self.ensure_page_layout(page).unwrap_or(page);
-        self.current_page
+        let page = self.ensure_page_layout(page).unwrap_or(page);
+        self.place_page(page);
+        page
     }
 
     pub fn go_to_next_page(&mut self) -> usize {
         let page = (self.current_page + 1).min(self.page_count());
-        self.current_page = self.ensure_page_layout(page).unwrap_or(page);
-        self.current_page
+        let page = self.ensure_page_layout(page).unwrap_or(page);
+        self.place_page(page);
+        page
     }
 
     pub fn go_to_previous_page(&mut self) -> usize {
         let page = self.current_page.saturating_sub(1).max(1);
-        self.current_page = self.ensure_page_layout(page).unwrap_or(page);
-        self.current_page
+        let page = self.ensure_page_layout(page).unwrap_or(page);
+        self.place_page(page);
+        page
     }
 
     pub fn page_from_href(&self, href: &str) -> Result<usize> {
@@ -85,7 +224,7 @@ impl Document {
     pub fn go_to_href(&mut self, href: &str) -> Result<usize> {
         let page = self.page_from_href(href)?;
         let page = self.ensure_page_layout(page)?;
-        self.current_page = page;
+        self.place_page(page);
         Ok(page)
     }
 
@@ -211,7 +350,7 @@ impl Document {
         // would otherwise put us on the wrong page for the new settings.
         self.ensure_xpointer_layout(xpointer)?;
         let page = self.page_from_xpointer(xpointer)?;
-        self.current_page = page;
+        self.place_page(page);
         Ok(page)
     }
 

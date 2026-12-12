@@ -297,6 +297,205 @@ impl Document {
         self.render_page_with_stats(self.current_page)
     }
 
+    /// A gray page bitmap kept in scroll's own small cache.
+    fn scroll_page_gray(&mut self, page: usize) -> Result<PageImage> {
+        let cached = self
+            .scroll_gray_pages
+            .borrow()
+            .iter()
+            .rev()
+            .find(|entry| entry.page == page)
+            .cloned();
+        if let Some(cached) = cached {
+            return Ok(PageImage {
+                bitmap: cached.bitmap,
+                image_count: cached.image_count,
+                image_surface: cached.image_surface,
+            });
+        }
+        let (bitmap, image_count, image_surface) = self.render_page_with_stats(page)?;
+        {
+            let mut cache = self.scroll_gray_pages.borrow_mut();
+            if cache.len() >= 4 {
+                cache.remove(0);
+            }
+            cache.push(ScrollPage {
+                page,
+                bitmap: bitmap.clone(),
+                image_count,
+                image_surface,
+            });
+        }
+        Ok(PageImage {
+            bitmap,
+            image_count,
+            image_surface,
+        })
+    }
+
+    /// A color page bitmap kept in scroll's own small cache.
+    fn scroll_page_color(&mut self, page: usize) -> Result<(Arc<ColorPageBitmap>, usize, usize)> {
+        let cached = self
+            .scroll_color_pages
+            .borrow()
+            .iter()
+            .rev()
+            .find(|entry| entry.page == page)
+            .cloned();
+        if let Some(cached) = cached {
+            return Ok((cached.bitmap, cached.image_count, cached.image_surface));
+        }
+        let (bitmap, image_count, image_surface) = self.render_page_color_with_stats(page)?;
+        {
+            let mut cache = self.scroll_color_pages.borrow_mut();
+            if cache.len() >= 4 {
+                cache.remove(0);
+            }
+            cache.push(ScrollPage {
+                page,
+                bitmap: bitmap.clone(),
+                image_count,
+                image_surface,
+            });
+        }
+        Ok((bitmap, image_count, image_surface))
+    }
+
+    /// Composite the current scroll viewport from page bitmaps.
+    ///
+    /// Page bands tile the document y axis across chunk boundaries, so this
+    /// never needs to stitch two chunks in one scene: each page is rendered by
+    /// the engine normally, and the rows are copied in document order.
+    pub fn render_viewport_with_stats(&mut self) -> Result<(Arc<PageBitmap>, usize, usize)> {
+        let top = self.viewport_top();
+        if let Some(view) = self.scroll_view_gray.borrow().as_ref()
+            && view.top == top
+        {
+            return Ok((view.bitmap.clone(), view.image_count, view.image_surface));
+        }
+        let (bitmap, image_count, image_surface) = self.render_viewport_gray(top)?;
+        *self.scroll_view_gray.borrow_mut() = Some(ScrollView {
+            top,
+            bitmap: bitmap.clone(),
+            image_count,
+            image_surface,
+        });
+        Ok((bitmap, image_count, image_surface))
+    }
+
+    /// Color version of [`Self::render_viewport_with_stats`].
+    pub fn render_viewport_color_with_stats(
+        &mut self,
+    ) -> Result<(Arc<ColorPageBitmap>, usize, usize)> {
+        let top = self.viewport_top();
+        if let Some(view) = self.scroll_view_color.borrow().as_ref()
+            && view.top == top
+        {
+            return Ok((view.bitmap.clone(), view.image_count, view.image_surface));
+        }
+        let (bitmap, image_count, image_surface) = self.render_viewport_color(top)?;
+        *self.scroll_view_color.borrow_mut() = Some(ScrollView {
+            top,
+            bitmap: bitmap.clone(),
+            image_count,
+            image_surface,
+        });
+        Ok((bitmap, image_count, image_surface))
+    }
+
+    fn render_viewport_gray(&mut self, top: i64) -> Result<(Arc<PageBitmap>, usize, usize)> {
+        let background = gray_background(self.background_color);
+        let mut out = PageBitmap::new(self.width, self.height, background);
+        let mut page = self.page_at_doc_y(top);
+        let fixed_page = self.page_is_fixed(page);
+        let top = if fixed_page {
+            self.page_start_y(page)
+        } else {
+            top
+        };
+        if fixed_page {
+            let image = self.scroll_page_gray(page)?;
+            let rows = self.height.min(image.bitmap.height);
+            copy_gray_rows(&image.bitmap, 0, &mut out, 0, rows);
+            return Ok((Arc::new(out), image.image_count, image.image_surface));
+        }
+        let mut out_y = 0u32;
+        let mut image_count = 0usize;
+        let mut image_surface = 0usize;
+        while out_y < self.height && page <= self.page_count() {
+            let band_start = top + i64::from(out_y);
+            let (start, end) = self.page_band(page);
+            if end <= band_start {
+                page += 1;
+                continue;
+            }
+            let visible_start = band_start.max(start);
+            let rows = (end - visible_start).max(0) as u32;
+            let rows = rows.min(self.height - out_y);
+            if rows == 0 {
+                page += 1;
+                continue;
+            }
+            let src_start = (visible_start - start).max(0) as u32;
+            let image = self.scroll_page_gray(page)?;
+            let copy = rows.min(image.bitmap.height.saturating_sub(src_start));
+            if copy > 0 {
+                copy_gray_rows(&image.bitmap, src_start, &mut out, out_y, copy);
+                out_y += copy;
+                image_count += image.image_count;
+                image_surface += image.image_surface;
+            }
+            page += 1;
+        }
+        Ok((Arc::new(out), image_count, image_surface))
+    }
+
+    fn render_viewport_color(&mut self, top: i64) -> Result<(Arc<ColorPageBitmap>, usize, usize)> {
+        let mut out = ColorPageBitmap::new(self.width, self.height, self.background_color);
+        let mut page = self.page_at_doc_y(top);
+        let fixed_page = self.page_is_fixed(page);
+        let top = if fixed_page {
+            self.page_start_y(page)
+        } else {
+            top
+        };
+        if fixed_page {
+            let (bitmap, count, surface) = self.scroll_page_color(page)?;
+            let rows = self.height.min(bitmap.height);
+            copy_color_rows(&bitmap, 0, &mut out, 0, rows);
+            return Ok((Arc::new(out), count, surface));
+        }
+        let mut out_y = 0u32;
+        let mut image_count = 0usize;
+        let mut image_surface = 0usize;
+        while out_y < self.height && page <= self.page_count() {
+            let band_start = top + i64::from(out_y);
+            let (start, end) = self.page_band(page);
+            if end <= band_start {
+                page += 1;
+                continue;
+            }
+            let visible_start = band_start.max(start);
+            let rows = (end - visible_start).max(0) as u32;
+            let rows = rows.min(self.height - out_y);
+            if rows == 0 {
+                page += 1;
+                continue;
+            }
+            let src_start = (visible_start - start).max(0) as u32;
+            let (bitmap, count, surface) = self.scroll_page_color(page)?;
+            let copy = rows.min(bitmap.height.saturating_sub(src_start));
+            if copy > 0 {
+                copy_color_rows(&bitmap, src_start, &mut out, out_y, copy);
+                out_y += copy;
+                image_count += count;
+                image_surface += surface;
+            }
+            page += 1;
+        }
+        Ok((Arc::new(out), image_count, image_surface))
+    }
+
     fn cached_page_image(&self, page: usize) -> Option<PageImage> {
         let image = self.page_image_cache.borrow().get(&page).cloned()?;
         self.touch_page_image_cache(page);
@@ -467,4 +666,37 @@ pub(crate) fn render_length_to_u64(value: f32) -> u64 {
     }
     let bounded = value.max(0.0).round();
     bounded as u64
+}
+
+fn gray_background(color: u32) -> u8 {
+    let r = (color >> 16) & 0xff;
+    let g = (color >> 8) & 0xff;
+    let b = color & 0xff;
+    ((r * 299 + g * 587 + b * 114) / 1000) as u8
+}
+
+fn copy_gray_rows(src: &PageBitmap, src_y: u32, dst: &mut PageBitmap, dst_y: u32, rows: u32) {
+    let width = src.width.min(dst.width);
+    for row in 0..rows {
+        let src_off = ((src_y + row) * src.width) as usize;
+        let dst_off = ((dst_y + row) * dst.width) as usize;
+        dst.data[dst_off..dst_off + width as usize]
+            .copy_from_slice(&src.data[src_off..src_off + width as usize]);
+    }
+}
+
+fn copy_color_rows(
+    src: &ColorPageBitmap,
+    src_y: u32,
+    dst: &mut ColorPageBitmap,
+    dst_y: u32,
+    rows: u32,
+) {
+    let width = src.width.min(dst.width) * 4;
+    for row in 0..rows {
+        let src_off = ((src_y + row) * src.width * 4) as usize;
+        let dst_off = ((dst_y + row) * dst.width * 4) as usize;
+        dst.data[dst_off..dst_off + width as usize]
+            .copy_from_slice(&src.data[src_off..src_off + width as usize]);
+    }
 }
