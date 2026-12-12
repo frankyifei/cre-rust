@@ -99,14 +99,12 @@ struct Doc {
     page_map_stale: bool,
 }
 
-/// `cre.newDocView` view mode for page layout.
-///
-/// The reader passes 0 for continuous ("scroll") view and 1 for page view; the
-/// engine only supports page view (see [`Doc::new`] and [`doc_set_view_mode`]).
+/// `cre.newDocView` view modes, matching cre.cpp.
+pub(crate) const SCROLL_VIEW_MODE: i32 = 0;
 pub(crate) const PAGE_VIEW_MODE: i32 = 1;
 
 impl Doc {
-    fn new(width: u32, height: u32, _view_mode: i32) -> Self {
+    fn new(width: u32, height: u32, view_mode: i32) -> Self {
         Self {
             inner: None,
             width: width.max(1),
@@ -123,10 +121,11 @@ impl Doc {
             last_boxes: Vec::new(),
             properties: HashMap::new(),
             alt_properties: HashMap::new(),
-            // The engine renders whole pages; continuous ("scroll") view cannot
-            // be honoured, so every document is laid out as page view even when
-            // the reader asks for scroll mode. See `doc_set_view_mode`.
-            view_mode: PAGE_VIEW_MODE,
+            view_mode: if view_mode == SCROLL_VIEW_MODE {
+                SCROLL_VIEW_MODE
+            } else {
+                PAGE_VIEW_MODE
+            },
             visible_page_count: 1,
             header_height: 0,
             interline: 100,
@@ -413,9 +412,15 @@ impl Doc {
                 true
             }
             "view.mode" => {
-                // Continuous (scroll) view is unsupported; see
-                // `doc_set_view_mode`.
-                self.view_mode = PAGE_VIEW_MODE;
+                let scroll = value == i64::from(SCROLL_VIEW_MODE);
+                self.view_mode = if scroll {
+                    SCROLL_VIEW_MODE
+                } else {
+                    PAGE_VIEW_MODE
+                };
+                if let Some(inner) = self.inner.as_mut() {
+                    inner.set_view_mode(scroll);
+                }
                 false
             }
             "crengine.page.margin.left" => {
@@ -554,6 +559,7 @@ impl Doc {
         // The setting survives a reopen (a page-size change reopens the book):
         // `Document` always opens with the book's own fonts enabled.
         opened.set_embedded_fonts(self.embedded_fonts_enabled);
+        opened.set_view_mode(self.view_mode == SCROLL_VIEW_MODE);
         self.inner = Some(opened);
         self.path = Some(path);
         self.needs_layout = true;
@@ -611,7 +617,12 @@ impl Doc {
     }
 
     fn visible_page_number_count(&self) -> i64 {
-        if self.two_visible_pages_count_as_one() {
+        if self.two_visible_pages_count_as_one()
+            || self
+                .inner
+                .as_ref()
+                .is_some_and(|inner| inner.is_scroll_mode())
+        {
             1
         } else {
             i64::from(self.visible_page_count.max(1))

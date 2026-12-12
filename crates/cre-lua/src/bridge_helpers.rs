@@ -1,18 +1,71 @@
 use cre_lib::{ColorPageBitmap, Document, PageBitmap, PagePosition, TextBox, TextPosition};
 
+/// Where a page-local text box lands in the visible window.
+///
+/// Page view only shows `current_page`, so boxes on other pages are dropped.
+/// Scroll view may show parts of two or three pages, and a selection anchor can
+/// be above the viewport, so the box is placed on the document y axis and
+/// clipped to the window.
+pub(crate) fn text_box_window_rect(
+    inner: &Document,
+    text_box: &TextBox,
+    visible_page_count: i32,
+) -> Option<(f32, f32, f32, f32)> {
+    if !text_box.x.is_finite()
+        || !text_box.y.is_finite()
+        || !text_box.width.is_finite()
+        || !text_box.height.is_finite()
+        || text_box.width <= 0.0
+        || text_box.height <= 0.0
+    {
+        return None;
+    }
+
+    if inner.is_scroll_mode() {
+        let (page_start, _) = inner.page_band(text_box.page);
+        let top = inner.viewport_top() as f32;
+        let window_height = inner.page_height() as f32;
+        let y0 = (page_start as f32 + text_box.y - top).max(0.0);
+        let y1 = (page_start as f32 + text_box.y + text_box.height - top).min(window_height);
+        if y1 <= y0 {
+            return None;
+        }
+        return Some((text_box.x, y0, text_box.x + text_box.width, y1));
+    }
+
+    let current = inner.current_page();
+    let visible_count = visible_page_count.max(1) as usize;
+    if text_box.page < current || text_box.page >= current + visible_count {
+        return None;
+    }
+    let x_offset = if text_box.page == current {
+        0.0
+    } else {
+        inner.page_width() as f32
+    };
+    Some((
+        text_box.x + x_offset,
+        text_box.y,
+        text_box.x + text_box.width + x_offset,
+        text_box.y + text_box.height,
+    ))
+}
+
 pub(crate) fn apply_color_text_highlight(
     bitmap: &mut ColorPageBitmap,
     boxes: &[TextBox],
-    current_page: usize,
+    inner: &Document,
+    visible_page_count: i32,
 ) {
     for text_box in boxes {
-        if text_box.page != current_page {
+        let Some((x0, y0, x1, y1)) = text_box_window_rect(inner, text_box, visible_page_count)
+        else {
             continue;
-        }
-        let left = text_box.x.floor().max(0.0) as u32;
-        let top = text_box.y.floor().max(0.0) as u32;
-        let right = (text_box.x + text_box.width).ceil().max(0.0) as u32;
-        let bottom = (text_box.y + text_box.height).ceil().max(0.0) as u32;
+        };
+        let left = x0.floor().max(0.0) as u32;
+        let top = y0.floor().max(0.0) as u32;
+        let right = x1.ceil().max(0.0) as u32;
+        let bottom = y1.ceil().max(0.0) as u32;
         let right = right.min(bitmap.width);
         let bottom = bottom.min(bitmap.height);
         for y in top..bottom {
@@ -31,16 +84,18 @@ pub(crate) fn apply_color_text_highlight(
 pub(crate) fn apply_text_highlight(
     bitmap: &mut PageBitmap,
     boxes: &[TextBox],
-    current_page: usize,
+    inner: &Document,
+    visible_page_count: i32,
 ) {
     for text_box in boxes {
-        if text_box.page != current_page {
+        let Some((x0, y0, x1, y1)) = text_box_window_rect(inner, text_box, visible_page_count)
+        else {
             continue;
-        }
-        let left = text_box.x.floor().max(0.0) as u32;
-        let top = text_box.y.floor().max(0.0) as u32;
-        let right = (text_box.x + text_box.width).ceil().max(0.0) as u32;
-        let bottom = (text_box.y + text_box.height).ceil().max(0.0) as u32;
+        };
+        let left = x0.floor().max(0.0) as u32;
+        let top = y0.floor().max(0.0) as u32;
+        let right = x1.ceil().max(0.0) as u32;
+        let bottom = y1.ceil().max(0.0) as u32;
         let right = right.min(bitmap.width);
         let bottom = bottom.min(bitmap.height);
         for y in top..bottom {
@@ -94,7 +149,7 @@ pub(crate) fn cfi_range_for_positions(
 /// draws a page from its start, so the page start is the position KOReader's
 /// `getCurrentPos`/`gotoPos` round trip must use.
 pub(crate) fn current_document_pos(inner: &Document) -> i64 {
-    inner.page_start_y(inner.current_page())
+    inner.viewport_top()
 }
 
 pub(crate) fn expand_to_visible_word_start(inner: &Document, xpointer: &str) -> String {
@@ -164,31 +219,5 @@ pub(crate) fn window_rect_for_page_box(
     inner: &Document,
     text_box: &TextBox,
 ) -> Option<(f32, f32, f32, f32)> {
-    if !text_box.x.is_finite()
-        || !text_box.y.is_finite()
-        || !text_box.width.is_finite()
-        || !text_box.height.is_finite()
-    {
-        return None;
-    }
-    if text_box.width <= 0.0 || text_box.height <= 0.0 {
-        return None;
-    }
-
-    let current = inner.current_page();
-    let visible_count = visible_page_count.max(1) as usize;
-    if text_box.page < current || text_box.page >= current + visible_count {
-        return None;
-    }
-    let x_offset = if text_box.page == current {
-        0.0
-    } else {
-        inner.page_width() as f32
-    };
-    Some((
-        text_box.x + x_offset,
-        text_box.y,
-        text_box.x + text_box.width + x_offset,
-        text_box.y + text_box.height,
-    ))
+    text_box_window_rect(inner, text_box, visible_page_count)
 }

@@ -313,7 +313,11 @@ pub(crate) unsafe extern "C-unwind" fn doc_render(l: *mut lua_State) -> c_int {
             if let Some(doc) = doc_mut_synced(l)
                 && let Some(inner) = doc.inner.as_mut()
             {
-                let _ = inner.render_current_page();
+                if inner.is_scroll_mode() {
+                    let _ = inner.render_viewport_with_stats();
+                } else {
+                    let _ = inner.render_current_page();
+                }
             }
         }
     }));
@@ -554,14 +558,23 @@ pub(crate) unsafe extern "C-unwind" fn doc_xpointer_in_current_page(l: *mut lua_
     // SAFETY: `l` is the active Lua state.
     unsafe {
         let found = arg_str(l, 2).is_some_and(|xp| {
-            doc_ref(l)
-                .and_then(|doc| doc.inner.as_ref())
-                .is_some_and(|inner| {
-                    inner
-                        .page_from_xpointer(&xp)
-                        .ok()
-                        .is_some_and(|page| page == inner.current_page())
-                })
+            doc_mut_synced(l).is_some_and(|doc| {
+                let Some(inner) = doc.inner.as_mut() else {
+                    return false;
+                };
+                let Ok(page) = inner.page_from_xpointer(&xp) else {
+                    return false;
+                };
+                if !inner.is_scroll_mode() {
+                    return page == inner.current_page();
+                }
+                let Ok(Some((_, y))) = inner.point_from_xpointer(&xp) else {
+                    return false;
+                };
+                let doc_y = inner.page_start_y(page) + y.round() as i64;
+                let top = inner.viewport_top();
+                doc_y >= top && doc_y < top + i64::from(inner.page_height())
+            })
         });
         push_bool(l, found);
     }
@@ -795,12 +808,14 @@ pub(crate) unsafe extern "C-unwind" fn doc_draw_current_page(l: *mut lua_State) 
             }
             let color = arg_bool(l, 3);
             let highlight = doc.highlight.clone();
-            let current_page = inner.current_page();
             inner.set_font_gamma(gamma);
             if color {
-                let Ok((image_arc, image_count, image_surface)) =
+                let rendered = if inner.is_scroll_mode() {
+                    inner.render_viewport_color_with_stats()
+                } else {
                     inner.render_current_page_color_with_stats()
-                else {
+                };
+                let Ok((image_arc, image_count, image_surface)) = rendered else {
                     return (0, 0.0);
                 };
                 let total_pixels = image_arc.width.saturating_mul(image_arc.height).max(1);
@@ -810,16 +825,24 @@ pub(crate) unsafe extern "C-unwind" fn doc_draw_current_page(l: *mut lua_State) 
                     && let Ok(boxes) = inner.boxes_between_xpointers(&start, &end)
                 {
                     let mut bitmap = image_arc.as_ref().clone();
-                    apply_color_text_highlight(&mut bitmap, &boxes, current_page);
+                    apply_color_text_highlight(
+                        &mut bitmap,
+                        &boxes,
+                        &*inner,
+                        doc.visible_page_count,
+                    );
                     copy_color_page_bitmap_to_blit(&bitmap, bb);
                 } else {
                     copy_color_page_bitmap_to_blit(image_arc.as_ref(), bb);
                 }
                 stats
             } else {
-                let Ok((bitmap_arc, image_count, image_surface)) =
+                let rendered = if inner.is_scroll_mode() {
+                    inner.render_viewport_with_stats()
+                } else {
                     inner.render_current_page_with_stats()
-                else {
+                };
+                let Ok((bitmap_arc, image_count, image_surface)) = rendered else {
                     return (0, 0.0);
                 };
                 let total_pixels = bitmap_arc
@@ -833,7 +856,7 @@ pub(crate) unsafe extern "C-unwind" fn doc_draw_current_page(l: *mut lua_State) 
                     && let Ok(boxes) = inner.boxes_between_xpointers(&start, &end)
                 {
                     let mut bitmap = bitmap_arc.as_ref().clone();
-                    apply_text_highlight(&mut bitmap, &boxes, current_page);
+                    apply_text_highlight(&mut bitmap, &boxes, &*inner, doc.visible_page_count);
                     copy_page_bitmap_to_blit(&bitmap, false, bb);
                 } else {
                     copy_page_bitmap_to_blit(bitmap_arc.as_ref(), false, bb);

@@ -332,11 +332,15 @@ pub(crate) unsafe extern "C-unwind" fn doc_set_view_mode(l: *mut lua_State) -> c
     // SAFETY: `l` is the active Lua state.
     unsafe {
         if let Some(doc) = doc_mut(l) {
-            // Continuous (scroll) view is not supported: the engine renders
-            // whole pages, and half-supporting scroll mode made page numbers,
-            // selection and highlights disagree. Page view is used whatever the
-            // reader asks for, so `mode` (argument 2) is ignored.
-            doc.view_mode = PAGE_VIEW_MODE;
+            let scroll = arg_int(l, 2) == i64::from(SCROLL_VIEW_MODE);
+            doc.view_mode = if scroll {
+                SCROLL_VIEW_MODE
+            } else {
+                PAGE_VIEW_MODE
+            };
+            if let Some(inner) = doc.inner.as_mut() {
+                inner.set_view_mode(scroll);
+            }
         }
     }
     0
@@ -740,14 +744,13 @@ pub(crate) unsafe extern "C-unwind" fn doc_get_lang_tag(l: *mut lua_State) -> c_
         let y = arg_int(l, 3) as f32;
         // The text and word lookups below read the laid out page, so this
         // method needs the synced accessor, not the metadata-only one.
-        let Some(inner) = doc_ref(l).and_then(|doc| doc.inner.as_ref()) else {
+        let Some(doc) = doc_mut_synced(l) else {
             return 0;
         };
-        let position = cre_lib::PagePosition {
-            page: inner.current_page(),
-            x,
-            y,
+        let Some(inner) = doc.inner.as_mut() else {
+            return 0;
         };
+        let position = inner.page_position_from_viewport(x, y);
         let has_text =
             inner.text_at(position).ok().is_some() || inner.word_at(position).ok().is_some();
         let Some(language) = inner.metadata().language.clone() else {
@@ -971,16 +974,10 @@ pub(crate) unsafe extern "C-unwind" fn doc_get_image_data(l: *mut lua_State) -> 
         let x = arg_int(l, 2) as f32;
         let y = arg_int(l, 3) as f32;
         let accept_cre_scalable_image = arg_bool(l, 4);
-        let data = doc_ref(l).and_then(|doc| {
-            let inner = doc.inner.as_ref()?;
-            inner
-                .image_data_at(cre_lib::PagePosition {
-                    page: inner.current_page(),
-                    x,
-                    y,
-                })
-                .ok()
-                .flatten()
+        let data = doc_mut_synced(l).and_then(|doc| {
+            let inner = doc.inner.as_mut()?;
+            let position = inner.page_position_from_viewport(x, y);
+            inner.image_data_at(position).ok().flatten()
         });
         let Some(data) = data else {
             return 0;
@@ -1460,7 +1457,12 @@ pub(crate) unsafe extern "C-unwind" fn doc_get_page_map_visible(l: *mut lua_Stat
         };
         let page_count = inner.page_count();
         let start_page = inner.current_page();
-        let visible_count = doc.visible_page_count.max(1) as usize;
+        let scroll_mode = inner.is_scroll_mode();
+        let visible_count = if scroll_mode {
+            1
+        } else {
+            doc.visible_page_count.max(1) as usize
+        };
         let end_page = (start_page + visible_count).min(page_count + 1);
         let min_y = current_document_pos(inner);
         let max_y = min_y + i64::from(inner.page_height()) * i64::from(visible_count as u32);
@@ -1482,7 +1484,12 @@ pub(crate) unsafe extern "C-unwind" fn doc_get_page_map_visible(l: *mut lua_Stat
             push_int(l, (entry.page - start_page + 1) as i64);
             lua::lua_rawset(l, -3);
             push_str(l, "screen_y");
-            push_int(l, entry.doc_y - inner.page_start_y(entry.page) + offset_y);
+            let screen_base = if scroll_mode {
+                min_y
+            } else {
+                inner.page_start_y(entry.page)
+            };
+            push_int(l, entry.doc_y - screen_base + offset_y);
             lua::lua_rawset(l, -3);
             push_str(l, "page");
             push_int(l, entry.page as i64);
@@ -1631,7 +1638,17 @@ pub(crate) unsafe extern "C-unwind" fn doc_compare_xpointers(l: *mut lua_State) 
 pub(crate) unsafe extern "C-unwind" fn doc_visible_page_count(l: *mut lua_State) -> c_int {
     // SAFETY: `l` is the active Lua state.
     unsafe {
-        let count = doc_lazy_ref(l).map_or(1, |doc| i64::from(doc.visible_page_count.max(1)));
+        let count = doc_lazy_ref(l).map_or(1, |doc| {
+            if doc
+                .inner
+                .as_ref()
+                .is_some_and(|inner| inner.is_scroll_mode())
+            {
+                1
+            } else {
+                i64::from(doc.visible_page_count.max(1))
+            }
+        });
         push_int(l, count);
     }
     1

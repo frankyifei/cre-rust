@@ -201,16 +201,10 @@ pub(crate) unsafe extern "C-unwind" fn doc_word_from_position(l: *mut lua_State)
     unsafe {
         let x = arg_int(l, 2) as f32;
         let y = arg_int(l, 3) as f32;
-        let word = doc_ref(l).and_then(|doc| {
-            let inner = doc.inner.as_ref()?;
-            inner
-                .word_at(cre_lib::PagePosition {
-                    page: inner.current_page(),
-                    x,
-                    y,
-                })
-                .ok()
-                .flatten()
+        let word = doc_mut_synced(l).and_then(|doc| {
+            let inner = doc.inner.as_mut()?;
+            let position = inner.page_position_from_viewport(x, y);
+            inner.word_at(position).ok().flatten()
         });
         let Some(word) = word else {
             return 0;
@@ -263,19 +257,20 @@ pub(crate) unsafe extern "C-unwind" fn doc_nearest_word_from_position(l: *mut lu
         } else {
             arg_int(l, 4).clamp(0, 4) as u32
         };
-        let word = doc_ref(l).and_then(|doc| {
-            let inner = doc.inner.as_ref()?;
+        let word = doc_mut_synced(l).and_then(|doc| {
+            let inner = doc.inner.as_mut()?;
+            let position = inner.page_position_from_viewport(x, y);
             let page_count = inner.page_count();
-            let start = inner.current_page();
-            let pages = (start..=(start + doc.visible_page_count.max(1) as usize - 1))
-                .filter(|page| *page >= 1 && *page <= page_count)
-                .collect::<Vec<_>>();
+            let pages = if inner.is_scroll_mode() {
+                vec![position.page]
+            } else {
+                let first = position.page;
+                let last =
+                    (position.page + doc.visible_page_count.max(1) as usize - 1).min(page_count);
+                (first..=last).collect::<Vec<_>>()
+            };
             inner
-                .nearest_word_at(
-                    cre_lib::PagePosition { page: start, x, y },
-                    &pages,
-                    direction,
-                )
+                .nearest_word_at(position, &pages, direction)
                 .ok()
                 .flatten()
         });
@@ -333,13 +328,34 @@ pub(crate) unsafe extern "C-unwind" fn doc_text_from_positions(l: *mut lua_State
         let Some((text, pos0, pos1)) = doc_mut_synced(l).and_then(|doc| {
             doc.last_range = None;
             doc.last_boxes.clear();
+            let (start, end) = {
+                let inner = doc.inner.as_mut()?;
+                (
+                    inner.page_position_from_viewport(sx, sy),
+                    inner.page_position_from_viewport(ex, ey),
+                )
+            };
             let mut result = {
                 let inner = doc.inner.as_ref()?;
-                let page = inner.current_page();
-                let start = cre_lib::PagePosition { page, x: sx, y: sy };
-                let end = cre_lib::PagePosition { page, x: ex, y: ey };
+                // A drag can cross a blank line, a paragraph gap or a short
+                // line's right margin. crengine's getNodeByPoint() snaps to
+                // the nearest glyph there; hit_test() is strict, so fall back
+                // to the nearest word on the same page. Widening to
+                // neighbouring pages would be wrong here: the nearest-word
+                // comparator uses page-local coordinates, so a word on the
+                // previous page can look closer just because its local y is.
+                let nearest = |position| {
+                    inner
+                        .nearest_word_at(position, &[position.page], 0)
+                        .ok()
+                        .flatten()
+                };
                 if is_single_point {
-                    let word = inner.word_at(start).ok().flatten()?;
+                    let word = inner
+                        .word_at(start)
+                        .ok()
+                        .flatten()
+                        .or_else(|| nearest(start))?;
                     let start_pos = word.xpointer_range.start.to_xpointer();
                     let end_pos = word.xpointer_range.end.as_ref()?.to_xpointer();
                     Some((
@@ -349,8 +365,7 @@ pub(crate) unsafe extern "C-unwind" fn doc_text_from_positions(l: *mut lua_State
                         (start_pos, end_pos),
                         word.rects,
                     ))
-                } else {
-                    let selection = inner.selection(start, end).ok().flatten()?;
+                } else if let Some(selection) = inner.selection(start, end).ok().flatten() {
                     let start_pos = selection.xpointer_range.start.to_xpointer();
                     let end_pos = selection
                         .xpointer_range
@@ -364,6 +379,41 @@ pub(crate) unsafe extern "C-unwind" fn doc_text_from_positions(l: *mut lua_State
                         (start_pos, end_pos),
                         selection.rects,
                     ))
+                } else {
+                    let start_word = nearest(start)?;
+                    let end_word = nearest(end)?;
+                    let start_pos = start_word.xpointer_range.start.to_xpointer();
+                    let end_start = end_word.xpointer_range.start.to_xpointer();
+                    let end_end = end_word.xpointer_range.end.as_ref()?.to_xpointer();
+                    let (use_start, use_end) =
+                        if inner.compare_xpointers(&start_pos, &end_start).unwrap_or(1) < 0 {
+                            (end_start, start_pos.clone())
+                        } else {
+                            (start_pos.clone(), end_end)
+                        };
+                    if use_end.is_empty() {
+                        None
+                    } else {
+                        let text = inner
+                            .text_between_xpointers(&use_start, &use_end)
+                            .ok()
+                            .unwrap_or_default();
+                        let boxes = inner
+                            .boxes_between_xpointers(&use_start, &use_end)
+                            .ok()
+                            .unwrap_or_default();
+                        if text.trim().is_empty() || boxes.is_empty() {
+                            None
+                        } else {
+                            Some((
+                                text,
+                                use_start.clone(),
+                                use_end.clone(),
+                                (use_start, use_end),
+                                boxes,
+                            ))
+                        }
+                    }
                 }
             };
             if let Some((_, _, _, range, boxes)) = &result {
@@ -375,28 +425,12 @@ pub(crate) unsafe extern "C-unwind" fn doc_text_from_positions(l: *mut lua_State
             }
             if grab_words && !is_single_point {
                 let extension = if let Some(inner) = doc.inner.as_ref() {
-                    if let Some(start_word) = inner
-                        .word_at(cre_lib::PagePosition {
-                            page: inner.current_page(),
-                            x: sx,
-                            y: sy,
-                        })
-                        .ok()
-                        .flatten()
-                    {
+                    if let Some(start_word) = inner.word_at(start).ok().flatten() {
                         if let Some(start_word_end) = start_word.xpointer_range.end.as_ref() {
                             let use_start = start_word.xpointer_range.start.to_xpointer();
                             let use_start_end = start_word_end.to_xpointer();
                             if use_start != use_start_end {
-                                if let Some(end_word) = inner
-                                    .word_at(cre_lib::PagePosition {
-                                        page: inner.current_page(),
-                                        x: ex,
-                                        y: ey,
-                                    })
-                                    .ok()
-                                    .flatten()
-                                {
+                                if let Some(end_word) = inner.word_at(end).ok().flatten() {
                                     if let Some(end_pos_ref) = end_word.xpointer_range.end.as_ref()
                                     {
                                         let use_end = end_pos_ref.to_xpointer();
@@ -585,16 +619,10 @@ pub(crate) unsafe extern "C-unwind" fn doc_link_from_position(l: *mut lua_State)
     unsafe {
         let x = arg_int(l, 2) as f32;
         let y = arg_int(l, 3) as f32;
-        let hit = doc_ref(l).and_then(|doc| {
-            let inner = doc.inner.as_ref()?;
-            inner
-                .hit_test(cre_lib::PagePosition {
-                    page: inner.current_page(),
-                    x,
-                    y,
-                })
-                .ok()
-                .flatten()
+        let hit = doc_mut_synced(l).and_then(|doc| {
+            let inner = doc.inner.as_mut()?;
+            let position = inner.page_position_from_viewport(x, y);
+            inner.hit_test(position).ok().flatten()
         });
         if let Some(hit) = hit {
             let Some(inner) = doc_ref(l).and_then(|doc| doc.inner.as_ref()) else {
