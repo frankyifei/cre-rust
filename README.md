@@ -403,7 +403,9 @@ The format is detected from the file content, not from the extension.
   formats are laid out by the same engine, so a KF8 book gets the same
   typography, images, fixed pages and embedded fonts as an EPUB).
 - EPUB CFI output is simplified.
-- Two-page view, scroll view, and some page-flow APIs are partial.
+- Two-page view and some page-flow APIs are partial. Scroll view is a
+  viewport stitched from page bitmaps, so the page top margin remains
+  visible at each page seam; fixed-layout pages step whole pages.
 - There is no on-disk cache. Opening a book again makes the pages again.
 - Some cre.cpp APIs return fixed values. See [TODO.md](TODO.md).
 

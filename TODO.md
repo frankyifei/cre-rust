@@ -37,7 +37,9 @@ The method names are complete. The main work is the behavior behind the names.
 
 - `setVisiblePageCount`: change the layout and the page map. Do not only store
   the value.
-- `setViewMode`: change the layout mode (page, two-page, scroll).
+- `setViewMode`: scroll view is a page-bitmap viewport, not a continuous
+  reflow: page top margins show at page seams, and fixed-layout chunks step
+  whole pages. Two-page layout is still partial.
 - `getVisiblePageNumberCount`: match the cre.cpp meaning.
 
 ### Coordinates, progress, and CFI
