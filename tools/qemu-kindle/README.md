@@ -151,6 +151,10 @@ end
 usable for timing a path (`os.clock()` around the call) as well as for
 reproducing a bug. The hook is inert unless `QK_SCRIPT` is set.
 
+Ready-made scripts live in `examples/`: `dump-toc.lua`, `goto-page.lua`,
+`scroll-selection.lua` (corner-drag selection across pages) and
+`scroll-reading.lua` (continuous scroll reading forward and back).
+
 ## Notes and limitations
 
 - The package's `libs/libkoreader-cre.so` is replaced; the original is
