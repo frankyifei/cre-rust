@@ -8,7 +8,7 @@
 
 use crate::engine::{
     AttrName, DomNode, DomRead, DomRect, InlineLine, InlineRead, LayoutEngine, LayoutRequest,
-    NodeKey, PaintRequest, Scene, SelectorHandle, Tag, TextPiece, TextQuery,
+    NodeKey, PaintRequest, RenderCommand, Scene, SelectorHandle, Tag, TextPiece, TextQuery,
 };
 
 const CHAR_WIDTH: f32 = 9.0;
@@ -46,6 +46,9 @@ pub(crate) struct TextDoc {
     nodes: Vec<NodeData>,
     /// Index of every block that carries inline text, in document order.
     blocks: Vec<usize>,
+    /// Page origin, subtracted from DOM boxes the way a real engine's scroll
+    /// moves the viewport.
+    scroll_y: f32,
 }
 
 pub(crate) struct TextOnlyEngine;
@@ -69,6 +72,7 @@ impl LayoutEngine for TextOnlyEngine {
         let mut doc = TextDoc {
             nodes: Vec::new(),
             blocks: Vec::new(),
+            scroll_y: 0.0,
         };
         let html = doc.push_node(None, Kind::Element, "html", String::new());
         let body = doc.push_node(Some(html), Kind::Element, "body", String::new());
@@ -101,10 +105,14 @@ impl LayoutEngine for TextOnlyEngine {
 
     fn settle(_doc: &mut TextDoc) {}
 
-    fn scroll(_doc: &mut TextDoc, _y: f64) {}
+    fn scroll(doc: &mut TextDoc, y: f64) {
+        doc.scroll_y = y as f32;
+    }
 
-    fn paint(_doc: &mut TextDoc, _request: &mut PaintRequest<'_>, _scene: &mut Scene) {
-        // The contracts do not paint; an empty scene is a valid blank page.
+    fn paint(_doc: &mut TextDoc, _request: &mut PaintRequest<'_>, scene: &mut Scene) {
+        // The contracts only require a non-empty, deterministic scene, so one
+        // command proves `paint` ran. A real engine records its page here.
+        scene.commands.push(RenderCommand::PopLayer);
     }
 }
 
@@ -320,12 +328,19 @@ impl DomRead for TextDoc {
         }
     }
 
-    fn client_rect(&self, _key: NodeKey) -> Option<DomRect> {
-        None
+    fn client_rect(&self, key: NodeKey) -> Option<DomRect> {
+        let node = self.nodes.get(key.as_raw() as usize)?;
+        let inline = node.inline.as_deref()?;
+        Some(DomRect {
+            x: 0.0,
+            y: f64::from(node.top - self.scroll_y),
+            width: f64::from(chars_per_line() as f32 * CHAR_WIDTH),
+            height: f64::from(lines_for(inline) as f32 * LINE_HEIGHT),
+        })
     }
 
-    fn client_rects(&self, _key: NodeKey) -> Vec<DomRect> {
-        Vec::new()
+    fn client_rects(&self, key: NodeKey) -> Vec<DomRect> {
+        self.client_rect(key).into_iter().collect()
     }
 
     fn parse_selector(&self, _text: &str) -> Option<SelectorHandle> {

@@ -18,7 +18,7 @@ pub(crate) use cre_engine_api::{
 // Read by the test-only second engine and contracts; the product never names
 // them.
 #[cfg(test)]
-pub(crate) use cre_engine_api::{DomRect, FontBytes, TextPiece, image_dimensions};
+pub(crate) use cre_engine_api::{DomRect, FontBytes, RenderCommand, TextPiece, image_dimensions};
 
 /// The engine the upper layers are built against (selected by a Cargo
 /// feature, `engine-blitz` by default).

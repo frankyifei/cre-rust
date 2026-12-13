@@ -31,3 +31,4 @@ pub use tags::Tag;
 pub use text_query::TextQuery;
 
 pub use anyrender::Scene;
+pub use anyrender::recording::RenderCommand;

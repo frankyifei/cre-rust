@@ -17,12 +17,16 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::engine::{InlineRead, LayoutEngine, LayoutRequest, MarginRequest, TextQuery};
+use crate::engine::{
+    DomNode, DomRead, ImageRaster, InlineRead, LayoutEngine, LayoutRequest, MarginRequest,
+    PaintRequest, Scene, TextQuery,
+};
 use crate::reading::xpointer::{
     TextMapCache, page_from_xpointer, position_for_text_node, rendered_text_nodes,
     resolve_text_position, xpointer_from_page,
 };
 use crate::*;
+use cre_book::ResourceSource;
 
 const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
 
@@ -240,12 +244,122 @@ pub(crate) fn contract_hidden_text<D: InlineRead>(doc: &D) {
     );
 }
 
+/// `scroll` and `paint` are ports too: scrolling must move the geometry the
+/// DOM queries report, and painting must record a page without moving it.
+///
+/// The geometry contracts cannot see either method, so a second engine whose
+/// `scroll`/`paint` are no-ops would still pass them. This contract scrolls to
+/// the first box below the top, requires that box to land at the viewport
+/// origin, then requires two paints to produce the same non-empty scene and to
+/// leave the box where it was. It deliberately says nothing about the scene's
+/// contents beyond that: page-local drawing is the engine's business.
+pub(crate) fn contract_scroll_paint<E>(doc: &mut E::Doc, fonts: &[FontBlob])
+where
+    E: LayoutEngine,
+    E::Doc: DomRead,
+{
+    fn first_below_top<'a, D: DomRead, N: DomNode<'a>>(
+        doc: &D,
+        node: N,
+        fallback: &mut Option<NodeKey>,
+    ) -> Option<NodeKey> {
+        if let Some(rect) = doc.client_rect(node.key())
+            && rect.width > 0.0
+            && rect.height > 0.0
+        {
+            if rect.y > 0.5 {
+                return Some(node.key());
+            }
+            fallback.get_or_insert(node.key());
+        }
+        for child in node.children() {
+            if let Some(found) = first_below_top(doc, child, fallback) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    let mut fallback = None;
+    let anchor = first_below_top(doc, doc.root(), &mut fallback)
+        .or(fallback)
+        .expect("contract document has no layout box");
+
+    <E as LayoutEngine>::scroll(doc, 0.0);
+    let at_top = doc
+        .client_rect(anchor)
+        .expect("anchor lost its box at scroll 0");
+    let target = at_top.y.max(0.0);
+    <E as LayoutEngine>::scroll(doc, target);
+    let scrolled = doc
+        .client_rect(anchor)
+        .expect("anchor lost its box after scroll");
+    assert!(
+        scrolled.y.abs() <= 1.5,
+        "scroll({target}) left the anchor at y={}, not the page origin (was {})",
+        scrolled.y,
+        at_top.y
+    );
+
+    let images = ImageRaster::with_fonts(600, 800, fonts, 0);
+    let resources = ResourceSource::empty();
+    let image_nodes: [NodeKey; 0] = [];
+    let paint = |doc: &mut E::Doc, scene: &mut Scene| {
+        let mut placed = Vec::new();
+        let mut request = PaintRequest {
+            scale: 1.0,
+            width: 600,
+            height: 800,
+            offset_x: 0,
+            offset_y: 0,
+            image_nodes: &image_nodes,
+            image_page_bottom: 800.0,
+            image_scale: 1.0,
+            image_offset_x: 0.0,
+            image_offset_y: 0.0,
+            images: &images,
+            resources: &resources,
+            base_url: "",
+            placed: &mut placed,
+        };
+        <E as LayoutEngine>::paint(doc, &mut request, scene);
+    };
+
+    let mut scene = Scene::default();
+    paint(doc, &mut scene);
+    assert!(
+        !scene.commands.is_empty(),
+        "paint recorded no commands for a page with visible text"
+    );
+
+    let painted = doc
+        .client_rect(anchor)
+        .expect("anchor lost its box after paint");
+    assert!(
+        (painted.y - scrolled.y).abs() <= 0.5,
+        "paint moved the anchor from y={} to y={}",
+        scrolled.y,
+        painted.y
+    );
+
+    let mut again = Scene::default();
+    paint(doc, &mut again);
+    assert_eq!(
+        scene.commands, again.commands,
+        "paint produced a different scene on the second call"
+    );
+
+    // Leave the document at its start: the other lifecycle contracts assume
+    // the scroll state the engine was created with.
+    <E as LayoutEngine>::scroll(doc, 0.0);
+}
+
 /// Open, settle, relayout after a settings change, and close (drop) each
 /// document. Every layout in the sequence must satisfy the walking contracts.
 pub(crate) fn contract_lifecycle<E>()
 where
     E: LayoutEngine,
-    E::Doc: InlineRead + TextQuery,
+    E::Doc: DomRead + InlineRead + TextQuery,
 {
     let (fonts, _) = fonts();
     let engine_fonts = <E as LayoutEngine>::create_fonts(&fonts, None);
@@ -255,6 +369,7 @@ where
         <E as LayoutEngine>::settle(&mut doc);
         contract_xpointer_round_trip(&doc);
         contract_line_table(&doc);
+        contract_scroll_paint::<E>(&mut doc, &fonts);
         drop(doc);
     }
 }
