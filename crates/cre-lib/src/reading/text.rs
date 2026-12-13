@@ -94,7 +94,7 @@ impl Document {
             let max_offset = line.text_end.saturating_sub(line.text_start);
             let byte_offset = byte_offset.min(max_offset).min(inline_text.len());
 
-            // Ask parley for the word under the point, the same way a text
+            // Ask the engine for the word under the point, the same way a text
             // editor does (`Selection::word_from_point`), instead of deriving
             // the boundaries from clusters ourselves. The range is relative to
             // the block's layout text; the caller wants it relative to the line.
@@ -136,7 +136,7 @@ impl Document {
         })
     }
 
-    fn parley_word_byte_range(
+    fn engine_word_byte_range(
         &self,
         page: usize,
         line_index: usize,
@@ -201,22 +201,25 @@ impl Document {
             .context("line index is outside its chunk")?;
 
         let fallback = word_byte_range(&hit.text, hit.byte_offset);
-        let parley_range = hit.word_range.or_else(|| {
-            self.parley_word_byte_range(hit.page, hit.line_index, hit.byte_offset)
+        let engine_range = hit.word_range.or_else(|| {
+            self.engine_word_byte_range(hit.page, hit.line_index, hit.byte_offset)
                 .unwrap_or(None)
         });
-        let use_parley = match (fallback, parley_range) {
-            (Some((fallback_start, fallback_end)), Some((parley_start, parley_end))) => {
-                parley_start >= fallback_start
-                    && parley_end <= fallback_end
-                    && parley_start < parley_end
-                    && (parley_start, parley_end) != (fallback_start, fallback_end)
+        let use_engine_range = match (fallback, engine_range) {
+            (Some((fallback_start, fallback_end)), Some((engine_start, engine_end))) => {
+                engine_start >= fallback_start
+                    && engine_end <= fallback_end
+                    && engine_start < engine_end
+                    && (engine_start, engine_end) != (fallback_start, fallback_end)
             }
-            (None, Some((parley_start, parley_end))) => parley_start < parley_end,
+            (None, Some((engine_start, engine_end))) => engine_start < engine_end,
             (_, None) => false,
         };
-        let Some((start_byte, end_byte)) = (if use_parley { parley_range } else { fallback })
-        else {
+        let Some((start_byte, end_byte)) = (if use_engine_range {
+            engine_range
+        } else {
+            fallback
+        }) else {
             return Ok(None);
         };
 
@@ -299,12 +302,12 @@ impl Document {
         }))
     }
 
-    /// Box of a byte range on one line, from parley's selection geometry.
-    /// Returns `None` when the line has no parley layout; callers omit the box
+    /// Box of a byte range on one line, from the engine's selection geometry.
+    /// Returns `None` when the line has no engine layout; callers omit the box
     /// rather than estimating one.
     fn word_box(&self, span: WordSpan<'_>) -> Option<TextBox> {
         let (x0, x1) = self
-            .parley_segment_x_bounds(span.page, span.line_index, span.start_byte, span.end_byte)
+            .engine_segment_x_bounds(span.page, span.line_index, span.start_byte, span.end_byte)
             .ok()
             .flatten()?;
         Some(TextBox {
@@ -429,7 +432,7 @@ impl Document {
         {
             let text_slice = rect.text[slice_start..slice_end].to_string();
             let Some((x0, x1)) = self
-                .parley_segment_x_bounds(page, line_index, slice_start, slice_end)
+                .engine_segment_x_bounds(page, line_index, slice_start, slice_end)
                 .unwrap_or(None)
             else {
                 continue;
@@ -442,7 +445,7 @@ impl Document {
         Ok(boxes)
     }
 
-    fn parley_segment_x_bounds(
+    fn engine_segment_x_bounds(
         &self,
         page: usize,
         line_index: usize,
@@ -496,11 +499,11 @@ impl Document {
                         .map(|ch| byte + ch.len_utf8())
                         .unwrap_or(byte + 1);
                     if let Ok(Some((x, _))) =
-                        self.parley_segment_x_bounds(page, line_index, byte, next)
+                        self.engine_segment_x_bounds(page, line_index, byte, next)
                     {
                         return Ok(Some((page, x, rect.y, rect.height)));
                     }
-                    // The line has no parley geometry for this character; try
+                    // The line has no engine geometry for this character; try
                     // the next visible one instead of estimating.
                     break;
                 }
