@@ -19,6 +19,8 @@ mod html_document;
 mod image_placeholder;
 #[path = "formats/mobi_kf8.rs"]
 mod mobi_kf8;
+#[path = "formats/registered_formats.rs"]
+mod registered_formats;
 
 #[path = "layout/image_pagination.rs"]
 mod image_pagination;

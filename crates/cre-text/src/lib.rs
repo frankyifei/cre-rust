@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use cre_book::html::escape_html;
 use cre_book::text::decode_plain_text;
 use std::path::Path;
@@ -77,6 +77,50 @@ impl TextBook {
     }
 }
 
+/// Decodes a Psion TCR stream (`!!8-Bit!!`) to its uncompressed text bytes.
+///
+/// The format is a fixed 256-entry dictionary followed by a byte stream where
+/// every byte selects one dictionary entry. It carries no charset of its own,
+/// so the caller still runs the result through [`decode_plain_text`].
+pub fn decode_tcr(bytes: &[u8]) -> Result<Vec<u8>> {
+    const SIGNATURE: &[u8] = b"!!8-Bit!!";
+    let packed = bytes
+        .strip_prefix(SIGNATURE)
+        .context("not a TCR file: missing !!8-Bit!! signature")?;
+    let mut cursor = 0usize;
+    let mut dictionary: Vec<&[u8]> = Vec::with_capacity(256);
+    for code in 0..256 {
+        let len = *packed
+            .get(cursor)
+            .with_context(|| format!("truncated TCR dictionary at entry {code}"))?
+            as usize;
+        cursor += 1;
+        // Code 0 is the end-of-file marker and may be empty; crengine rejects
+        // an empty entry anywhere else, and so do we.
+        if len == 0 && code != 0 {
+            bail!("invalid TCR dictionary: entry {code} is empty");
+        }
+        let entry = packed
+            .get(cursor..cursor + len)
+            .with_context(|| format!("truncated TCR dictionary at entry {code}"))?;
+        cursor += len;
+        dictionary.push(entry);
+    }
+    let data = &packed[cursor..];
+    if data.len() < 10 || data.len() > 0x0800_0000 {
+        bail!("invalid TCR packed data size: {} bytes", data.len());
+    }
+    let decoded_len: usize = data.iter().map(|&b| dictionary[b as usize].len()).sum();
+    if decoded_len > 0x0800_0000 {
+        bail!("TCR decoded data too large: {decoded_len} bytes");
+    }
+    let mut out = Vec::with_capacity(decoded_len);
+    for &byte in data {
+        out.extend_from_slice(dictionary[byte as usize]);
+    }
+    Ok(out)
+}
+
 fn reflow(lines: &[&str]) -> String {
     let joined = lines
         .iter()
@@ -129,6 +173,36 @@ mod tests {
         let html = b.to_html(&TextHtmlOptions::default());
         assert!(html.contains("line one line two"));
         assert!(html.contains("second para"));
+    }
+
+    #[test]
+    fn decodes_tcr_dictionary_stream() {
+        // Code 0 is empty, codes 1 and 2 expand to multi-byte strings, and
+        // the rest are single bytes.
+        let mut stream = b"!!8-Bit!!".to_vec();
+        for code in 0..256u32 {
+            let entry: &[u8] = match code {
+                0 => b"",
+                1 => b"hello ",
+                2 => b"world!\n",
+                _ => b"x",
+            };
+            stream.push(entry.len() as u8);
+            stream.extend_from_slice(entry);
+        }
+        stream.extend_from_slice(&[1, 2, 1, 2, 1, 2, 1, 2, 1, 2]);
+        let decoded = decode_tcr(&stream).unwrap();
+        let mut expected = Vec::new();
+        for _ in 0..5 {
+            expected.extend_from_slice(b"hello world!\n");
+        }
+        assert_eq!(decoded, expected);
+    }
+
+    #[test]
+    fn rejects_non_tcr_and_truncated_streams() {
+        assert!(decode_tcr(b"plain text").is_err());
+        assert!(decode_tcr(b"!!8-Bit!!").is_err());
     }
 
     #[test]

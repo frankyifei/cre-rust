@@ -73,6 +73,7 @@ no per-format branch anywhere: the layout inliner, the painter, long-press and
 | KF8 / AZW3 | PalmDB record ranges | `ResourceIndex` | same container as MOBI |
 | FB2 | the `<binary>` map decoded from the XML | `ResourceIndex` (in-memory) | the base64 is already decoded into memory, so there is nothing to map and nothing to copy |
 | TXT / Markdown / standalone HTML | a directory next to the document | `ResourceSource::files` | there is no container to implement: the "container" is a path, and `cre-book` reads it with the same key namespace |
+| Zip-wrapped TXT/MD/FB2/HTML (`.txt.zip`, `.md.zip`, `.fb2.zip`, `.html.zip`, `.htmlz`) | the zip archive, main entry selected from its directory (`support/archive.rs`) | `ResourceProvider` for HTML, entry bytes for text/FB2/MD | `LazyResource` already serves lazy, cached zip entries; non-EPUB zips have no OPF so the main entry is picked by extension (or `index.html` for HTMLZ) |
 
 Two things deliberately stay per-format, and are not merged:
 

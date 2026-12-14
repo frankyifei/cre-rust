@@ -73,6 +73,13 @@ fn format_name(format: DocumentFormat) -> &'static str {
         DocumentFormat::Markdown => "md",
         DocumentFormat::Mobi => "mobi",
         DocumentFormat::Azw3 => "azw3",
+        DocumentFormat::Svg => "svg",
+        DocumentFormat::Fb3 => "fb3",
+        DocumentFormat::Doc => "doc",
+        DocumentFormat::Docx => "docx",
+        DocumentFormat::Odt => "odt",
+        DocumentFormat::Rtf => "rtf",
+        DocumentFormat::Chm => "chm",
     }
 }
 

@@ -1,6 +1,8 @@
 //! Document open.
 
 use super::*;
+use crate::support::archive::{ZipKind, open_zip_main};
+use crate::support::open::{Storage, format_label, is_stub_format};
 
 impl Document {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -117,7 +119,20 @@ impl Document {
         let source_bytes = std::fs::metadata(path)
             .map(|metadata| metadata.len())
             .unwrap_or(0);
-        let format = detect_format(path);
+        let detected = detect_format(path);
+        let format = detected.format;
+        if is_stub_format(format) {
+            let extension = if detected.extension.is_empty() {
+                "?"
+            } else {
+                detected.extension
+            };
+            anyhow::bail!(
+                "{} format (.{}) is registered but not implemented yet",
+                format_label(format),
+                extension
+            );
+        }
         // SVG images are rendered at page size: CSS caps them to the page's
         // content box, so this is the largest they can ever be drawn.
         let content_width = ((options.width as f32 - options.page_margin * 2.0)
@@ -273,7 +288,12 @@ impl Document {
                 Ok(document)
             }
             DocumentFormat::Fb2 => {
-                let mut book = Fb2Book::open(path)?;
+                let mut book = if detected.storage == Storage::Zip {
+                    let main = open_zip_main(path, ZipKind::Fb2)?;
+                    Fb2Book::from_bytes(&main.bytes)?
+                } else {
+                    Fb2Book::open(path)?
+                };
                 let metadata = DocumentMetadata {
                     format,
                     title: book.title.clone(),
@@ -500,7 +520,12 @@ impl Document {
                 Ok(document)
             }
             DocumentFormat::Markdown => {
-                let book = MarkdownBook::open(path)?;
+                let book = if detected.storage == Storage::Zip {
+                    let main = open_zip_main(path, ZipKind::Markdown)?;
+                    MarkdownBook::from_bytes(&main.bytes, main.title)
+                } else {
+                    MarkdownBook::open(path)?
+                };
                 let metadata = DocumentMetadata {
                     format,
                     title: book.title.clone(),
@@ -558,7 +583,27 @@ impl Document {
                 )
             }
             DocumentFormat::Txt => {
-                let book = TextBook::open(path)?;
+                let book = match detected.storage {
+                    Storage::Tcr => {
+                        let bytes = std::fs::read(path)
+                            .with_context(|| format!("read tcr {}", path.display()))?;
+                        let decoded = cre_text::decode_tcr(&bytes)
+                            .with_context(|| format!("decode tcr {}", path.display()))?;
+                        let mut book = TextBook::from_bytes(&decoded);
+                        book.title = path
+                            .file_stem()
+                            .and_then(|stem| stem.to_str())
+                            .map(str::to_string);
+                        book
+                    }
+                    Storage::Zip => {
+                        let main = open_zip_main(path, ZipKind::Txt)?;
+                        let mut book = TextBook::from_bytes(&main.bytes);
+                        book.title = main.title;
+                        book
+                    }
+                    Storage::Direct => TextBook::open(path)?,
+                };
                 let metadata = DocumentMetadata {
                     format,
                     title: book.title.clone(),
@@ -609,30 +654,153 @@ impl Document {
                     0,
                 )
             }
-            DocumentFormat::Html => {
-                // A standalone HTML/XHTML file is used as-is; relative
-                // resources (images, extra CSS) are loaded from its directory.
+            DocumentFormat::Html => match detected.storage {
+                Storage::Direct => {
+                    // A standalone HTML/XHTML file is used as-is; relative
+                    // resources (images, extra CSS) are loaded from its
+                    // directory.
+                    let bytes = std::fs::read(path)
+                        .with_context(|| format!("read html {}", path.display()))?;
+                    let html = String::from_utf8_lossy(&bytes).into_owned();
+                    let directory = path
+                        .parent()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| PathBuf::from("."));
+                    let root = std::fs::canonicalize(&directory).unwrap_or(directory);
+                    let base_url = url::Url::from_directory_path(&root)
+                        .map(|url| url.to_string())
+                        .unwrap_or_else(|_| "file:///".to_string());
+                    let title = path
+                        .file_stem()
+                        .map(|stem| stem.to_string_lossy().into_owned());
+                    let metadata = simple_metadata(format, title);
+                    let mut embedded_fonts: Vec<String> = Vec::new();
+                    let mut font_sources: Vec<String> = vec![html.clone()];
+                    // A standalone document keeps its rules in the linked
+                    // stylesheets, not in the document text; `FileNet` serves
+                    // them from this directory, so read the same files for the
+                    // list.
+                    for href in cre_book::fonts::stylesheet_hrefs(&html) {
+                        let href = href.split(['#', '?']).next().unwrap_or("");
+                        if href.is_empty() || href.contains("://") {
+                            continue;
+                        }
+                        let decoded = percent_decode_str(href).decode_utf8_lossy();
+                        let Ok(css) = std::fs::read_to_string(root.join(decoded.as_ref())) else {
+                            continue;
+                        };
+                        font_sources.push(css);
+                    }
+                    cre_book::fonts::extend_unique(
+                        &mut embedded_fonts,
+                        cre_book::fonts::collect(font_sources.iter().map(String::as_str), None),
+                    );
+                    let embedded_fonts_flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                    // A standalone document has no archive to index: its
+                    // pictures and stylesheets are files next to it, and some
+                    // are inlined as `data:` URIs. The resource source answers
+                    // both, so the plate pass and the painter use the same
+                    // namespace as every other format.
+                    let resources = ResourceSource::files(root.clone());
+                    let images = html_image_raster(options, font_datas);
+                    let net = Arc::new(FileNet::new(
+                        root.clone(),
+                        images.clone(),
+                        embedded_fonts_flag.clone(),
+                        resources.css_font_size(),
+                        resources.generated(),
+                    ));
+                    Self::finish_html(
+                        html,
+                        &base_url,
+                        resources,
+                        net,
+                        images,
+                        metadata,
+                        embedded_fonts,
+                        embedded_fonts_flag,
+                        options,
+                        font_datas,
+                        defer_layout,
+                        lazy,
+                        source_bytes,
+                    )
+                }
+                Storage::Zip => {
+                    // `.htm.zip`, `.html.zip` and Calibre `.htmlz` hold one
+                    // HTML entry; its pictures and stylesheets sit beside it
+                    // in the same archive and are served lazily from there.
+                    let main = open_zip_main(path, ZipKind::Html)?;
+                    let html = String::from_utf8_lossy(&main.bytes).into_owned();
+                    let parent = main.directory().to_string();
+                    let base_url = if parent.is_empty() {
+                        "cre://book/".to_string()
+                    } else {
+                        format!("cre://book/{}/", cre_book::html::encode_path(&parent))
+                    };
+                    let metadata = simple_metadata(format, main.title.clone());
+                    let mut embedded_fonts: Vec<String> = Vec::new();
+                    let mut font_sources: Vec<String> = vec![html.clone()];
+                    for href in cre_book::fonts::stylesheet_hrefs(&html) {
+                        let href = href.split(['#', '?']).next().unwrap_or("");
+                        if href.is_empty() || href.contains("://") {
+                            continue;
+                        }
+                        let key = cre_book::html::resolve_href(&parent, href);
+                        if let Some(bytes) = main.archive.get(&key) {
+                            font_sources.push(String::from_utf8_lossy(&bytes).into_owned());
+                        }
+                    }
+                    cre_book::fonts::extend_unique(
+                        &mut embedded_fonts,
+                        cre_book::fonts::collect(font_sources.iter().map(String::as_str), None),
+                    );
+                    let embedded_fonts_flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                    let provider: Arc<dyn cre_book::ResourceProvider> = main.archive.clone();
+                    let resources = ResourceSource::provider(provider);
+                    let images = html_image_raster(options, font_datas);
+                    let net = Arc::new(EpubNet::new(
+                        main.archive.clone(),
+                        images.clone(),
+                        embedded_fonts_flag.clone(),
+                        resources.css_font_size(),
+                        resources.generated(),
+                    ));
+                    Self::finish_html(
+                        html,
+                        &base_url,
+                        resources,
+                        net,
+                        images,
+                        metadata,
+                        embedded_fonts,
+                        embedded_fonts_flag,
+                        options,
+                        font_datas,
+                        defer_layout,
+                        lazy,
+                        source_bytes,
+                    )
+                }
+                Storage::Tcr => unreachable!("HTML files are never TCR-compressed"),
+            },
+            DocumentFormat::Svg => {
+                // A standalone SVG is one page: wrap its `<svg>` root in the
+                // same minimal HTML document a standalone HTML file gets, so
+                // inline-SVG layout, its relative pictures and the page
+                // margins all follow the shared HTML path.
                 let bytes =
-                    std::fs::read(path).with_context(|| format!("read html {}", path.display()))?;
-                let mut html = String::from_utf8_lossy(&bytes).into_owned();
-                // Mirror the generators: give bare HTML the same base
-                // typography and page padding EPUB/FB2 chunks get, so margins
-                // and font size behave the same and the first line is not
-                // laid out above the page's top margin. Both values are layout
-                // settings, so they go in as tokens and are filled in when the
-                // chunk is laid out (a font or margin change is then a
-                // relayout, not a reopen).
-                insert_style(
-                    &mut html,
-                    &format!(
-                        "/* cre-render-base */\n\
-                         html, body {{ margin: 0; padding: 0; }}\n\
-                         body {{ font-family: serif; font-size: {}px; line-height: 1.2; \
-                         padding: {}px; }}\n\
-                         img {{ max-width: 100%; height: auto; }}",
-                        cre_book::css::FONT_SIZE,
-                        cre_book::css::PAGE_MARGIN
-                    ),
+                    std::fs::read(path).with_context(|| format!("read svg {}", path.display()))?;
+                let text = String::from_utf8_lossy(&bytes);
+                let svg = svg_markup(&text)
+                    .with_context(|| format!("no <svg> element in {}", path.display()))?;
+                let title = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned());
+                let html = format!(
+                    "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>{}</title>                     <style>svg {{ max-width: 100%; height: auto; }}</style></head>\
+                     <body>{svg}</body></html>",
+                    cre_book::html::escape_html(title.as_deref().unwrap_or(""))
                 );
                 let directory = path
                     .parent()
@@ -642,100 +810,116 @@ impl Document {
                 let base_url = url::Url::from_directory_path(&root)
                     .map(|url| url.to_string())
                     .unwrap_or_else(|_| "file:///".to_string());
-                let title = path
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let metadata = DocumentMetadata {
-                    format,
-                    title: Some(title),
-                    creator: None,
-                    language: None,
-                    series: None,
-                    description: None,
-                    keywords: None,
-                    identifiers: None,
-                    item_count: 1,
-                };
-                let mut embedded_fonts: Vec<String> = Vec::new();
-                let mut font_sources: Vec<String> = vec![html.clone()];
-                // A standalone document keeps its rules in the linked
-                // stylesheets, not in the document text; `FileNet` serves them
-                // from this directory, so read the same files for the list.
-                for href in cre_book::fonts::stylesheet_hrefs(&html) {
-                    let href = href.split(['#', '?']).next().unwrap_or("");
-                    if href.is_empty() || href.contains("://") {
-                        continue;
-                    }
-                    let decoded = percent_decode_str(href).decode_utf8_lossy();
-                    let Ok(css) = std::fs::read_to_string(root.join(decoded.as_ref())) else {
-                        continue;
-                    };
-                    font_sources.push(css);
-                }
-                cre_book::fonts::extend_unique(
-                    &mut embedded_fonts,
-                    cre_book::fonts::collect(font_sources.iter().map(String::as_str), None),
-                );
+                let metadata = simple_metadata(format, title);
                 let embedded_fonts_flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                // A standalone document has no archive to index: its pictures
-                // and stylesheets are files next to it, and some are inlined as
-                // `data:` URIs. The resource source answers both, so the plate
-                // pass and the painter use the same namespace as every other
-                // format.
                 let resources = ResourceSource::files(root.clone());
-                let images = Arc::new(ImageRaster::with_fonts(
-                    options.width,
-                    options.height,
-                    font_datas,
-                    cre_book::memory::MemoryPolicy::detect().image_raster_cache_bytes(),
+                let images = html_image_raster(options, font_datas);
+                let net = Arc::new(FileNet::new(
+                    root.clone(),
+                    images.clone(),
+                    embedded_fonts_flag.clone(),
+                    resources.css_font_size(),
+                    resources.generated(),
                 ));
-                let html = prepare_page_images(html, &resources, options, &images);
-                // Stream the chunks through the compressor instead of holding
-                // every chunk's HTML at once; a standalone document chunks the
-                // same way a book body does.
-                let mut sink = ChunkSink::new();
-                match cre_book::chunk::html_body_parts(&html) {
-                    Some((head, body, _tail)) => cre_book::chunk::stream_single_document_chunks(
-                        head,
-                        body,
-                        &resources,
-                        |chunk| sink.push(chunk),
-                    )?,
-                    None => sink.push(html.clone())?,
-                }
-                let mut document = Self::build_from_sources(
-                    sink.sources,
-                    sink.fixed_layouts,
-                    sink.content_images,
+                Self::finish_html(
+                    html,
                     &base_url,
-                    Arc::new(FileNet::new(
-                        root.clone(),
-                        images.clone(),
-                        embedded_fonts_flag.clone(),
-                        resources.css_font_size(),
-                        resources.generated(),
-                    )),
                     resources,
+                    net,
                     images,
-                    None,
-                    false,
                     metadata,
                     Vec::new(),
-                    String::new(),
-                    Vec::new(),
+                    embedded_fonts_flag,
                     options,
                     font_datas,
                     defer_layout,
                     lazy,
                     source_bytes,
-                    0,
-                )?;
-                document.embedded_fonts = embedded_fonts;
-                document.embedded_fonts_flag = embedded_fonts_flag;
-                Ok(document)
+                )
             }
+            DocumentFormat::Fb3
+            | DocumentFormat::Doc
+            | DocumentFormat::Docx
+            | DocumentFormat::Odt
+            | DocumentFormat::Rtf
+            | DocumentFormat::Chm => unreachable!("stub formats return an error above"),
         }
+    }
+
+    /// Shared tail for HTML-shaped documents (standalone HTML, zip-wrapped
+    /// HTML, a standalone SVG wrapped as a page): add the base typography,
+    /// fit page images, split into chunks and build the document.
+    #[allow(clippy::too_many_arguments)]
+    fn finish_html(
+        mut html: String,
+        base_url: &str,
+        resources: ResourceSource,
+        net: Arc<dyn NetProvider>,
+        images: Arc<ImageRaster>,
+        metadata: DocumentMetadata,
+        embedded_fonts: Vec<String>,
+        embedded_fonts_flag: Arc<std::sync::atomic::AtomicBool>,
+        options: &DocumentOptions,
+        font_datas: &[FontBlob],
+        defer_layout: bool,
+        lazy: Option<bool>,
+        source_bytes: u64,
+    ) -> Result<Self> {
+        // Mirror the generators: give bare HTML the same base typography and
+        // page padding EPUB/FB2 chunks get, so margins and font size behave the
+        // same and the first line is not laid out above the page's top margin.
+        // Both values are layout settings, so they go in as tokens and are
+        // filled in when the chunk is laid out (a font or margin change is
+        // then a relayout, not a reopen).
+        insert_style(
+            &mut html,
+            &format!(
+                "/* cre-render-base */\n\
+                 html, body {{ margin: 0; padding: 0; }}\n\
+                 body {{ font-family: serif; font-size: {}px; line-height: 1.2; \
+                 padding: {}px; }}\n\
+                 img {{ max-width: 100%; height: auto; }}",
+                cre_book::css::FONT_SIZE,
+                cre_book::css::PAGE_MARGIN
+            ),
+        );
+        let html = prepare_page_images(html, &resources, options, &images);
+        // Stream the chunks through the compressor instead of holding every
+        // chunk's HTML at once; a standalone document chunks the same way a
+        // book body does.
+        let mut sink = ChunkSink::new();
+        match cre_book::chunk::html_body_parts(&html) {
+            Some((head, body, _tail)) => {
+                cre_book::chunk::stream_single_document_chunks(head, body, &resources, |chunk| {
+                    sink.push(chunk)
+                })?
+            }
+            None => sink.push(html.clone())?,
+        }
+        let mut document = Self::build_from_sources(
+            sink.sources,
+            sink.fixed_layouts,
+            sink.content_images,
+            base_url,
+            net,
+            resources,
+            images,
+            None,
+            false,
+            metadata,
+            Vec::new(),
+            String::new(),
+            Vec::new(),
+            options,
+            font_datas,
+            defer_layout,
+            lazy,
+            source_bytes,
+            0,
+        )?;
+        document.embedded_fonts = embedded_fonts;
+        document.embedded_fonts_flag = embedded_fonts_flag;
+        Ok(document)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1029,4 +1213,44 @@ impl Document {
             self.memory,
         )
     }
+}
+
+fn html_image_raster(options: &DocumentOptions, font_datas: &[FontBlob]) -> Arc<ImageRaster> {
+    Arc::new(ImageRaster::with_fonts(
+        options.width,
+        options.height,
+        font_datas,
+        cre_book::memory::MemoryPolicy::detect().image_raster_cache_bytes(),
+    ))
+}
+
+fn simple_metadata(format: DocumentFormat, title: Option<String>) -> DocumentMetadata {
+    DocumentMetadata {
+        format,
+        title,
+        creator: None,
+        language: None,
+        series: None,
+        description: None,
+        keywords: None,
+        identifiers: None,
+        item_count: 1,
+    }
+}
+
+/// The `<svg ...>` root of a standalone SVG file, dropping a BOM, XML prolog
+/// or DOCTYPE that an HTML parser would treat as text.
+fn svg_markup(text: &str) -> Option<&str> {
+    let text = text.trim_start_matches('\u{feff}');
+    let lower = text.to_ascii_lowercase();
+    let mut cursor = 0;
+    while let Some(offset) = lower[cursor..].find("<svg") {
+        let start = cursor + offset;
+        let next = lower[start + 4..].chars().next();
+        if matches!(next, Some(ch) if ch.is_ascii_whitespace() || ch == '>' || ch == '/') {
+            return Some(&text[start..]);
+        }
+        cursor = start + 4;
+    }
+    None
 }

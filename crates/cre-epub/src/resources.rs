@@ -212,6 +212,29 @@ impl LazyResource {
         self.uncompressed_size(key).is_some()
     }
 
+    /// Names of every file entry in the archive (directories excluded).
+    ///
+    /// Used by zip-wrapped formats that are not an EPUB (`.txt.zip`,
+    /// `.html.zip`, `.fb2.zip`, ...) to find their main document entry without
+    /// decompressing any resource.
+    pub fn entry_names(&self) -> Vec<String> {
+        let Ok(mut maybe_archive) = self.zip_archive.lock() else {
+            return Vec::new();
+        };
+        let Some(archive) = maybe_archive.as_mut() else {
+            return Vec::new();
+        };
+        let mut names = Vec::with_capacity(archive.len());
+        for index in 0..archive.len() {
+            if let Ok(entry) = archive.by_index_raw(index)
+                && !entry.is_dir()
+            {
+                names.push(entry.name().to_string());
+            }
+        }
+        names
+    }
+
     pub fn from_map(resources: HashMap<String, Vec<u8>>) -> Self {
         let mut cache = ResourceCache::new(resource_cache_bytes());
         for (key, value) in resources.into_iter() {

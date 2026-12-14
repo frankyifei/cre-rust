@@ -76,6 +76,18 @@ pub enum DocumentFormat {
     Mobi,
     /// KF8 (`.azw3`, and `.azw` files with a KF8 payload).
     Azw3,
+    /// A standalone SVG document (`.svg`), laid out as a one-page inline SVG.
+    Svg,
+    // Formats KOReader registers with crengine that are recognised but not
+    // implemented yet. Opening one fails with a clear error instead of being
+    // mistaken for another container.
+    Fb3,
+    Doc,
+    /// `.docx` and `.docm` (crengine reports both as DOCX).
+    Docx,
+    Odt,
+    Rtf,
+    Chm,
 }
 
 #[derive(Clone, Debug)]

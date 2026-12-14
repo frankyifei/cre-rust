@@ -63,15 +63,23 @@ those ports; see [`docs/ENGINE_ADAPTER_GUIDE.md`](docs/ENGINE_ADAPTER_GUIDE.md).
 
 | Format | Notes |
 |---|---|
-| EPUB 2 and EPUB 3 | OPF, spine, TOC, page map, CSS, images, fonts, SVG |
-| FB2 | Base64 binaries, inline images |
-| TXT and HTML | Plain text, standalone HTML with local resources |
-| Markdown | GFM tables, footnotes, task lists, alerts, raw HTML, heading TOC |
-| MOBI 6 (`.mobi`, `.prc`, `.azw`) | PalmDOC decompression, EXTH, `filepos` links, images |
-| KF8 / AZW3 | Separate crate, shared PalmDB container; fixed pages, embedded fonts, series |
+| EPUB 2 and EPUB 3 (`.epub`, `.epub3`) | OPF, spine, TOC, page map, CSS, images, fonts, SVG |
+| FB2 (`.fb2`, `.fb2.zip`) | Base64 binaries, inline images |
+| TXT and HTML (`.txt`, `.log`, `.htm`, `.html`, `.xhtml`, `.xml`) | Plain text, standalone HTML with local resources |
+| Zip-wrapped text/HTML (`.txt.zip`, `.log.zip`, `.md.zip`, `.htm.zip`, `.html.zip`, `.htmlz`) | Main entry read from the zip; HTML pictures/CSS served lazily from the archive |
+| TCR (`.tcr`) | Psion dictionary-compressed text, decoded to plain text |
+| Markdown (`.md`, `.md.zip`) | GFM tables, footnotes, task lists, alerts, raw HTML, heading TOC |
+| SVG (`.svg`) | Standalone SVG laid out as a one-page inline SVG |
+| MOBI 6 (`.mobi`, `.prc`, `.azw`, `.pdb`) | PalmDOC decompression, EXTH, `filepos` links, images |
+| KF8 / AZW3 (`.azw3`) | Separate crate, shared PalmDB container; fixed pages, embedded fonts, series |
 
-The format is detected from the file content, not from the extension. More
-formats are planned.
+The registered extension list mirrors KOReader's `CreDocument:register()`
+(longest suffix wins, so `.fb2.zip` and `.rtf.zip` are recognised). Palm
+Database files and TCR streams are identified by their header as well.
+
+Formats KOReader registers that are not implemented yet are recognised and
+return a clear error instead of being misread: FB3, DOC/DOCX/DOCM, ODT, RTF
+(including `.rtf.zip`) and CHM.
 
 ### MathML
 

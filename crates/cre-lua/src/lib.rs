@@ -1111,6 +1111,13 @@ pub(crate) unsafe fn format_name(format: DocumentFormat) -> &'static str {
         // (`getDocFormatName(doc_format_pdb)`), and KOReader compares against
         // that string when migrating XPointers.
         DocumentFormat::Mobi | DocumentFormat::Azw3 => "PDB",
+        DocumentFormat::Svg => "SVG",
+        DocumentFormat::Fb3 => "FB3",
+        DocumentFormat::Doc => "DOC",
+        DocumentFormat::Docx => "DOCX",
+        DocumentFormat::Odt => "ODT",
+        DocumentFormat::Rtf => "RTF",
+        DocumentFormat::Chm => "CHM",
     }
 }
 

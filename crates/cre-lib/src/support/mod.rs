@@ -1,5 +1,6 @@
 //! Shared support: font files, links, memory accounting and open helpers.
 
+pub(crate) mod archive;
 pub(crate) mod font_support;
 pub(crate) mod hyperlinks;
 pub(crate) mod memory_report;
