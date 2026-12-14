@@ -745,17 +745,8 @@ mod image_placeholder_tests {
 
     /// A valid RGBA PNG of the given size, all pixels transparent.
     fn png_bytes(width: u32, height: u32) -> Vec<u8> {
-        let mut out = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut out, width, height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header().expect("png header");
-            writer
-                .write_image_data(&vec![0u8; (width * height * 4) as usize])
-                .expect("png data");
-        }
-        out
+        crate::engine::encode_png(&vec![0u8; (width * height * 4) as usize], width, height)
+            .expect("png data")
     }
 
     #[test]

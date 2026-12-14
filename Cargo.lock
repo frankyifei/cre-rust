@@ -467,7 +467,6 @@ dependencies = [
  "cre-paint",
  "image",
  "percent-encoding",
- "png",
  "resvg",
  "url",
 ]
@@ -540,7 +539,6 @@ dependencies = [
  "lz4_flex",
  "memmap2",
  "percent-encoding",
- "png",
  "proptest",
  "read-fonts",
  "regex",

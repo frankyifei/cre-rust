@@ -17,7 +17,6 @@ image = { version = "0.25", default-features = false, features = [
     "bmp",
 ] }
 percent-encoding = "2"
-png = "0.18"
 resvg = { version = "0.50.0", default-features = false, features = [
     "text",
     "system-fonts",

@@ -304,14 +304,11 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    use image::ImageEncoder as _;
     let mut out = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut out, width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().ok()?;
-        writer.write_image_data(rgba).ok()?;
-    }
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(rgba, width, height, image::ExtendedColorType::Rgba8)
+        .ok()?;
     Some(out)
 }
 
@@ -342,5 +339,19 @@ fn split_toc_href(href: &str) -> (&str, Option<&str>) {
     match href.find('#') {
         Some(index) => (&href[..index], Some(&href[index + 1..])),
         None => (href, None),
+    }
+}
+
+#[cfg(test)]
+mod encode_png_tests {
+    use super::encode_png;
+
+    #[test]
+    fn encode_png_roundtrips_rgba_pixels() {
+        let rgba: Vec<u8> = (0u32..(3 * 2 * 4)).map(|i| (i * 37 % 251) as u8).collect();
+        let png = encode_png(&rgba, 3, 2).expect("encode");
+        let decoded = image::load_from_memory(&png).expect("decode");
+        assert_eq!((decoded.width(), decoded.height()), (3, 2));
+        assert_eq!(decoded.to_rgba8().as_raw(), rgba.as_slice());
     }
 }

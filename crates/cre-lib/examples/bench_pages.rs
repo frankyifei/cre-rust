@@ -111,11 +111,15 @@ fn main() {
             .unwrap_or(first as usize);
         let bitmap = document.render_page(page).expect("render shot");
         let file = std::fs::File::create(&path).expect("create shot");
-        let mut encoder = png::Encoder::new(file, bitmap.width, bitmap.height);
-        encoder.set_color(png::ColorType::Grayscale);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().expect("png header");
-        writer.write_image_data(&bitmap.data).expect("png data");
+        use image::ImageEncoder as _;
+        image::codecs::png::PngEncoder::new(file)
+            .write_image(
+                &bitmap.data,
+                bitmap.width,
+                bitmap.height,
+                image::ExtendedColorType::L8,
+            )
+            .expect("png data");
         println!("shot={path} page={page}");
     }
 }

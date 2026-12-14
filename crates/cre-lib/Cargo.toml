@@ -37,7 +37,6 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 percent-encoding = "2"
 regex.workspace = true
-png = "0.18"
 # Font metadata (names, weight, style) for the reader's font list; kept on
 # the same version parley/skrifa resolve, so there is only one copy.
 read-fonts = "0.46.0"
