@@ -267,6 +267,31 @@ they live in the adapter and stay tagged here.
   call, grep for the engine spelling everywhere (`set_viewport_scroll`,
   `paint_scene`, `handle_messages`) at every phase end.
 
+## Font parsing for glyphs (2026-12-14, `ae83be5`)
+
+`cre-paint` (glyph outlines, glyph masks) and `cre-engine-blitz`
+(selection ink, MathML metrics) read font files through `skrifa` instead
+of `ttf-parser`. `skrifa` is a neutral font library, not an engine type:
+`cre-engine-api` still names no font type, `cre-lib/src` is untouched,
+and the D1 allowlist stays empty. It is the reader parley/fontique
+already resolve (skrifa 0.49 -> read-fonts 0.46, the release
+`cre-lib/src/fonts.rs` reads), so the lockfile lost `ttf-parser` and
+gained no version.
+
+- Outlines draw through `OutlinePen` with `Size::unscaled()` and the
+  existing pen-side `size / units_per_em` scale, so glyph masks stay
+  byte-identical (ten-page A/B below).
+- Ink bounds use `GlyphMetrics::bounds`, the control-point bounds
+  ttf-parser computed from its dummy outline; CFF is covered by the
+  same path (bounds from the outline) as before.
+- MATH constants and fence ink come from `skrifa::raw` (read-fonts)
+  with the same units and filtering; the family name comes from
+  `localized_strings` (first record of each id).
+- A/B: ten fixture pages (Latin, CJK fallback, CFF OTF, MathML, tables,
+  drop caps, md/fb2/txt) rendered byte-identical before and after. The
+  golden master fails on the same books at the same columns before and
+  after, so the pre-existing drift on this machine is unchanged.
+
 ## Measurement method
 
 G5 micro-benchmarks move by a few percent with WSL2 load; at a phase end, an

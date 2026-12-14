@@ -14,10 +14,12 @@
 | `2c1cbad` | 删 cre-book 的 `libc` 死声明 | −1 | 无（libc 仍由 cre-lib/cre-lua 使用） |
 | `88d5eb5` | 两处 PNG 编码改走 `image::codecs::png::PngEncoder`，删 cre-engine-api/cre-lib 的 `png` 声明 | −2 | 无（png 仍由 image/blitz-dom 带入） |
 | `a842b47` | anyhow/base64/percent-encoding/url/roxmltree/memmap2/image/zip 收敛到 `[workspace.dependencies]` | 声明处 26 处归一为 8 条 workspace 条目 | 字节级不变（包集合 314 → 314） |
+| `ae83be5` | 第二梯队：ttf-parser 迁到 skrifa（字形轮廓/墨迹边界/MATH 度量/字体名） | −1 | 314 → 313（skrifa 已在图中） |
 
 验证：`cargo check --workspace --all-targets`、`cargo fmt --check`、clippy 全仓无告警、
 `cargo test --workspace` 全绿；新增 `encode_png_roundtrips_rgba_pixels` 回归测试。
-第二、三梯队未动。
+第二梯队的 ttf-parser 迁移也已落地：十页 A/B 渲染逐字节一致（含 CFF 字体与 CJK 回退），
+golden 失败集合与基线完全一致，deslop-please 与 D1 检查通过。第三梯队未动。
 
 ## 结论摘要
 
@@ -149,13 +151,10 @@ S3 重构（commit `2750d6d`，把 chunk budgets 搬进 cre-book）时被一起�
    deflate 走已有的 flate2）技术上可行，但 EPUB 是核心格式且要面对截断/恶意 zip
    （R43 已记录测试缺口），省 3 个名字不值得这个风险面。除非“总数”压倒一切，
    否则保留。
-5. **ttf-parser 迁移到 read-fonts/skrifa（−1，且少一个直接声明）**：ttf-parser 只有我们
-   在用——cre-paint 用它实现 OutlineBuilder 做字形轮廓、cre-engine-blitz 用它取
-   ink bounds 与 MathML 字体度量。项目里已经直接依赖同为 Linebender 系的
-   read-fonts（版本与 parley 对齐，cre-lib/src/fonts.rs 用它做字体名/字重读取），
-   且 skrifa 已随 parley 进图。把 MathML 度量与字体名查询改到 read-fonts、
-   把轮廓绘制改到 skrifa 的 outline API，可以整包去掉 ttf-parser。
-   轮廓像素结果需过现有渲染回归测试，工作量中等。
+5. **ttf-parser 迁移到 skrifa（−1，已完成，`ae83be5`）**：cre-paint 的轮廓绘制、
+   cre-engine-blitz 的 ink bounds 与 MathML 度量/字体名全部改走 skrifa（parley 已在用的
+   同一版本），ttf-parser 从依赖图移除。十页 A/B 渲染逐字节一致；详见
+   `docs/ENGINE_PORT_NOTES.md` 的 “Font parsing for glyphs”。
 
 ### feature 级裁剪（不动直接依赖，关上游开关）
 
