@@ -940,6 +940,7 @@ mod tests {
                 x: 12.0,
                 y: 40.0,
             }],
+            &[],
             Affine::IDENTITY,
             Some(shear),
             Color::from_rgba8(0, 0, 0, 255),
@@ -982,9 +983,9 @@ mod tests {
         let mut cache = PaintCache::new();
         // A third of the budget each: any two fit, three do not.
         let size = PaintCache::BUDGET / 3;
-        let first = (1usize, 1u16, 4u32);
-        let second = (2, 2, 4);
-        let third = (3, 3, 4);
+        let first = (1usize, 1u16, 4u32, 0u64);
+        let second = (2, 2, 4, 0);
+        let third = (3, 3, 4, 0);
         cache.insert(first, glyph_mask(size));
         cache.insert(second, glyph_mask(size));
         // A hit on `first` makes `second` the oldest entry.

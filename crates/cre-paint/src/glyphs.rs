@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use kurbo::{Affine, Point};
 use peniko::Color;
-use skrifa::instance::{LocationRef, Size};
+use skrifa::instance::{LocationRef, NormalizedCoord, Size};
 use skrifa::outline::DrawSettings;
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapRef, Transform};
 
@@ -16,8 +16,9 @@ use super::{
 
 /// Rasterized glyph cache. Rasterizing dominates first-page cost on slow
 /// targets, so a glyph is turned into a coverage bitmap once per paint.
-/// Key: font pointer, glyph id, and the raster size quantized to 1/4 px.
-pub(crate) type GlyphKey = (usize, u16, u32);
+/// Key: font pointer, glyph id, raster size quantized to 1/4 px, and a hash
+/// of the run's variation coordinates.
+pub(crate) type GlyphKey = (usize, u16, u32, u64);
 pub(crate) type GlyphBitmap = Arc<Option<GlyphRaster>>;
 /// One rasterized glyph as an 8-bit coverage bitmap, placed relative to the
 /// pen position on the baseline. `top` is negative for pixels above it, so
@@ -203,13 +204,21 @@ pub(crate) fn rasterize_glyph(
     face: &skrifa::FontRef<'_>,
     glyph_id: u16,
     size: f32,
+    normalized_coords: &[anyrender::NormalizedCoord],
 ) -> Option<GlyphRaster> {
     use skrifa::MetadataProvider as _;
 
     if glyph_id == 0 || !size.is_finite() || size <= 0.0 {
         return None;
     }
-    let metrics = face.metrics(Size::unscaled(), LocationRef::default());
+    // Parley hands the run's variation coordinates as raw i16s; skrifa wants
+    // the F2Dot14 wrapper. A static face simply has an empty location.
+    let coords: Vec<NormalizedCoord> = normalized_coords
+        .iter()
+        .map(|coord| NormalizedCoord::from_bits(*coord))
+        .collect();
+    let location = LocationRef::new(&coords);
+    let metrics = face.metrics(Size::unscaled(), location);
     let units_per_em = f32::from(metrics.units_per_em);
     if !units_per_em.is_finite() || units_per_em <= 0.0 {
         return None;
@@ -223,7 +232,7 @@ pub(crate) fn rasterize_glyph(
         .get(skrifa::GlyphId::new(u32::from(glyph_id)))?;
     glyph
         .draw(
-            DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
+            DrawSettings::unhinted(Size::unscaled(), location),
             &mut outline,
         )
         .ok()?;
@@ -283,6 +292,7 @@ pub(crate) fn draw_glyphs<'a>(
     font_data: &'a peniko::FontData,
     font_size: f32,
     glyphs: &[anyrender::Glyph],
+    normalized_coords: &[anyrender::NormalizedCoord],
     transform: Affine,
     glyph_transform: Option<Affine>,
     color: Color,
@@ -303,6 +313,7 @@ pub(crate) fn draw_glyphs<'a>(
         font_data,
         font_size,
         glyphs,
+        normalized_coords,
         transform,
         glyph_transform,
         clip_top,
@@ -339,6 +350,7 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
     font_data: &'a peniko::FontData,
     font_size: f32,
     glyphs: &[anyrender::Glyph],
+    normalized_coords: &[anyrender::NormalizedCoord],
     transform: Affine,
     glyph_transform: Option<Affine>,
     brush: &Paint,
@@ -361,6 +373,7 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
         font_data,
         font_size,
         glyphs,
+        normalized_coords,
         transform,
         glyph_transform,
         clip_top,
@@ -434,6 +447,19 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
     }
 }
 
+/// FNV-1a over a run's normalized variation coordinates.
+///
+/// A variable font returns the same `FontData` pointer for every instance, so
+/// the coordinate sequence has to be part of the glyph cache key or a light
+/// and a bold glyph would share one mask.
+fn glyph_coord_key(normalized_coords: &[anyrender::NormalizedCoord]) -> u64 {
+    normalized_coords
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325, |hash, coord| {
+            (hash ^ u64::from(*coord as u16)).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+}
+
 /// Walks every covered pixel of a glyph run, reporting the gamma-mapped
 /// coverage in `0..=1`. Shared by the solid and shader glyph paths so glyph
 /// placement and caching stay in one place.
@@ -444,6 +470,7 @@ fn for_each_glyph_pixel<'a>(
     font_data: &'a peniko::FontData,
     font_size: f32,
     glyphs: &[anyrender::Glyph],
+    normalized_coords: &[anyrender::NormalizedCoord],
     transform: Affine,
     glyph_transform: Option<Affine>,
     clip_top: f32,
@@ -474,6 +501,7 @@ fn for_each_glyph_pixel<'a>(
     if glyph_size <= 0.0 {
         return;
     }
+    let coords_key = glyph_coord_key(normalized_coords);
 
     for glyph in glyphs {
         if glyph.id == 0 {
@@ -489,11 +517,16 @@ fn for_each_glyph_pixel<'a>(
             continue;
         }
 
-        let cache_key: GlyphKey = (key, glyph.id as u16, (glyph_size * 4.0) as u32);
+        let cache_key: GlyphKey = (key, glyph.id as u16, (glyph_size * 4.0) as u32, coords_key);
         let raster = match glyph_cache.get(&cache_key) {
             Some(raster) => raster,
             None => {
-                let raster = Arc::new(rasterize_glyph(face, glyph.id as u16, glyph_size));
+                let raster = Arc::new(rasterize_glyph(
+                    face,
+                    glyph.id as u16,
+                    glyph_size,
+                    normalized_coords,
+                ));
                 glyph_cache.insert(cache_key, raster.clone());
                 raster
             }
@@ -637,4 +670,42 @@ fn sample_bilinear(raster: &GlyphRaster, x: f32, y: f32) -> u8 {
 fn blend_pixel(pixmap: &mut Pixmap, x: u32, y: u32, r: u8, g: u8, b: u8, alpha: f32) {
     let width = pixmap.width();
     crate::images::blend_pixel_data(pixmap.data_mut(), width, x, y, r, g, b, alpha);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skrifa::MetadataProvider as _;
+
+    /// A variable font's `wght` axis must reach the outline; before the
+    /// normalized coordinates were threaded through, bold and regular drew
+    /// the same mask (only the advances changed).
+    #[test]
+    fn variable_weight_axis_changes_the_glyph_raster() {
+        let path = "/usr/share/fonts/truetype/cjk/NotoSansSC-VF.ttf";
+        if !std::path::Path::new(path).exists() {
+            eprintln!("skipping: missing test font {path}");
+            return;
+        }
+        let data = std::fs::read(path).expect("read test font");
+        let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
+        let axis = face
+            .axes()
+            .get_by_tag(skrifa::Tag::new(b"wght"))
+            .expect("wght axis");
+        let normal = axis.normalize(400.0).to_bits();
+        let bold = axis.normalize(700.0).to_bits();
+        let glyph = face.charmap().map('H').expect("H glyph").to_u32() as u16;
+
+        let normal = rasterize_glyph(&face, glyph, 48.0, &[normal]).expect("regular raster");
+        let bold = rasterize_glyph(&face, glyph, 48.0, &[bold]).expect("bold raster");
+        let ink =
+            |raster: &GlyphRaster| -> u32 { raster.data.iter().map(|byte| u32::from(*byte)).sum() };
+        assert!(
+            ink(&bold) > ink(&normal) * 105 / 100,
+            "the bold axis should add ink: {} vs {}",
+            ink(&bold),
+            ink(&normal)
+        );
+    }
 }
