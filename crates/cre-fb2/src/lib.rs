@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, bail};
-use cre_book::html::{escape_html, escape_text};
+use cre_book::html::{encode_path, escape_html, escape_text};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -11,6 +11,8 @@ pub struct Fb2Book {
     pub isbn: Option<String>,
     pub description: Option<String>,
     pub binary: HashMap<String, Vec<u8>>,
+    /// Binary key of the picture `<coverpage>` names, if the book has one.
+    pub cover_image: Option<String>,
     pub fb2_xml: String,
 }
 
@@ -42,6 +44,7 @@ impl Fb2Book {
         let mut isbn = None;
         let mut description = None;
         let mut binary = HashMap::new();
+        let mut cover_image = None;
 
         if let Some(desc) = root.children().find(|n| n.has_tag_name("description")) {
             if let Some(ti) = desc.children().find(|n| n.has_tag_name("title-info")) {
@@ -50,6 +53,15 @@ impl Fb2Book {
                 creator = author_of(&ti);
                 publisher = text_of(&desc, "publisher");
                 isbn = text_of(&desc, "isbn");
+                // `<coverpage><image xlink:href="#cover.jpg"/></coverpage>`:
+                // the href is a fragment into the `<binary>` table.
+                cover_image = ti
+                    .children()
+                    .find(|n| n.has_tag_name("coverpage"))
+                    .and_then(|cover| cover.descendants().find(|n| n.has_tag_name("image")))
+                    .and_then(|image| attr_local(image, "href"))
+                    .map(image_key)
+                    .filter(|key| !key.is_empty());
             }
             if let Some(d) = desc.children().find(|n| n.has_tag_name("description")) {
                 let html = body_node_to_html(d);
@@ -60,7 +72,12 @@ impl Fb2Book {
         }
 
         for bin in root.children().filter(|n| n.has_tag_name("binary")) {
-            let name = bin.attribute("name").unwrap_or_default();
+            // FictionBook 2 names the table entry `id`; some tools (and this
+            // crate's original fixture) write `name`. Both name the same table.
+            let name = bin
+                .attribute("id")
+                .or_else(|| bin.attribute("name"))
+                .unwrap_or_default();
             let content_type = bin
                 .attribute("content-type")
                 .unwrap_or("application/octet-stream");
@@ -85,6 +102,7 @@ impl Fb2Book {
             isbn,
             description,
             binary,
+            cover_image,
             fb2_xml: xml.to_string(),
         })
     }
@@ -262,6 +280,21 @@ fn first_section_title(body: roxmltree::Node<'_, '_>) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// An attribute by local name, whatever its namespace.
+///
+/// FictionBook spells links `xlink:href` (Calibre and friends) or `l:href`
+/// (other producers); matching the local name accepts both and a bare `href`.
+fn attr_local<'a, 'input>(node: roxmltree::Node<'a, 'input>, name: &str) -> Option<&'a str> {
+    node.attributes()
+        .find(|attr| attr.name() == name)
+        .map(|attr| attr.value())
+}
+
+/// The `<binary>` table key an `<image href>` names.
+fn image_key(href: &str) -> String {
+    href.trim_start_matches('#').trim().to_string()
+}
+
 fn element_id_attr(node: roxmltree::Node) -> String {
     match node.attribute("id") {
         Some(id) => format!(" id=\"{}\"", escape_html(id)),
@@ -343,18 +376,23 @@ fn node_to_html(
             format!("<a id=\"{id}\"></a>")
         }
         "a" => {
-            let href = node.attribute("href").unwrap_or("");
+            // Real books spell this `xlink:href` (or `l:href`), which a plain
+            // `attribute("href")` does not match.
+            let href = attr_local(node, "href").unwrap_or("");
             let inner = inner_html(node, binary, h_level);
             let href = escape_html(href);
             format!("<a href=\"{href}\">{inner}</a>")
         }
         "image" => {
-            let href = node.attribute("href").unwrap_or("");
-            let src = escape_html(href);
-            if binary.contains_key(href) {
+            let key = attr_local(node, "href").map(image_key).unwrap_or_default();
+            if key.is_empty() {
+                return String::new();
+            }
+            let src = escape_html(&encode_path(&key));
+            if binary.contains_key(&key) {
                 format!("<img src=\"cre://binary/{src}\" alt=\"\">")
             } else {
-                let alt = escape_html(&format!("[missing image: {href}]"));
+                let alt = escape_html(&format!("[missing image: {key}]"));
                 format!("<img src=\"cre://binary/{src}\" alt=\"{alt}\">")
             }
         }
@@ -421,16 +459,28 @@ mod tests {
 
     #[test]
     fn parse_fb2_with_image() {
-        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
-<FictionBook xmlns="http://www.gribnau.de/Books/FictionBook/2">
-  <description><title-info><book-title>Img Test</book-title><lang>en</lang></title-info></description>
-  <body><p>Before<image href="img1.png"/>After</p></body>
-  <binary name="img1.png" content-type="image/png">iVBORw0KGgo=</binary>
-</FictionBook>"#;
+        // The spelling Calibre and most producers use: `<binary id>` and
+        // `xlink:href="#id"`.
+        let xml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribnau.de/Books/FictionBook/2"
+             xmlns:xlink="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <book-title>Img Test</book-title>
+      <lang>en</lang>
+      <coverpage><image xlink:href="#cover.jpg"/></coverpage>
+    </title-info>
+  </description>
+  <body><p>Before<image xlink:href="#img1.png"/>After</p></body>
+  <binary id="img1.png" content-type="image/png">iVBORw0KGgo=</binary>
+  <binary id="cover.jpg" content-type="image/jpeg">iVBORw0KGgo=</binary>
+</FictionBook>"##;
         let b = Fb2Book::from_xml(xml).unwrap();
         assert!(b.binary.contains_key("img1.png"));
+        assert_eq!(b.cover_image.as_deref(), Some("cover.jpg"));
         let html = b.to_html(&Fb2HtmlOptions::default()).unwrap();
-        assert!(html.contains("cre://binary/img1.png"));
+        assert!(html.contains("cre://binary/img1.png"), "{html}");
+        assert!(!html.contains("cre://binary/%23img1.png"), "{html}");
     }
 
     #[test]

@@ -297,8 +297,9 @@ impl Document {
                     .collect();
                 let head = book.html_head(&html_options);
                 // Move the pictures and the cover out instead of cloning a
-                // second copy of every base64-decoded image.
-                let cover_image = book.binary.keys().next().cloned();
+                // second copy of every base64-decoded image. The cover is the
+                // picture `<coverpage>` names, not whichever binary sorts first.
+                let cover_image = book.cover_image.take();
                 let binary = std::mem::take(&mut book.binary);
                 let resources = MapResources::owned(binary);
                 let resource_source = ResourceSource::map(resources.clone());

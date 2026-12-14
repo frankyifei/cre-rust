@@ -235,7 +235,11 @@ pub fn image_sources(body: &str, doc_dir: &str) -> Vec<String> {
                 // Percent-encoded names must be decoded: that is the key the
                 // provider is asked for when the picture is fetched.
                 let decoded = percent_decode_str(value).decode_utf8_lossy();
-                if let Some(relative) = decoded.strip_prefix("cre://book/") {
+                // EPUB chunks point at `cre://book/`, FB2 at `cre://binary/`.
+                if let Some(relative) = decoded
+                    .strip_prefix("cre://book/")
+                    .or_else(|| decoded.strip_prefix("cre://binary/"))
+                {
                     out.push(normalize_path(relative));
                 } else if !decoded.is_empty()
                     && !decoded.starts_with("data:")
@@ -601,6 +605,15 @@ mod tests {
         bytes.extend_from_slice(&[0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01]);
         bytes.resize(total, 0x00);
         bytes
+    }
+
+    #[test]
+    fn fb2_binary_images_are_content_images() {
+        // FB2 generated markup points at `cre://binary/<binary id>`; these
+        // must be recognized like EPUB's `cre://book/` resources, or the
+        // layout keeps whole pictures instead of size placeholders.
+        let body = r#"<p><img src="cre://binary/_0.jpg"/><img src="cre://binary/a%20b.png"/></p>"#;
+        assert_eq!(image_sources_in(body), ["_0.jpg", "a b.png"]);
     }
 
     #[test]
