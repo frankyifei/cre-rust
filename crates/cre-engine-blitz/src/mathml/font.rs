@@ -1,4 +1,6 @@
 //! Math-capable font discovery from the reader font files.
+use skrifa::instance::{LocationRef, Size};
+
 use super::FENCE_CHARS;
 use super::MathMetrics;
 use super::metrics::font_family_name;
@@ -21,18 +23,19 @@ pub struct MathFont {
 impl MathFont {
     /// Finds the first face of one font blob with an OpenType MATH table.
     pub fn from_font_data(data: &[u8]) -> Option<Self> {
-        let face_count = ttf_parser::fonts_in_collection(data).unwrap_or(1);
-        for index in 0..face_count {
-            let Ok(face) = ttf_parser::Face::parse(data, index) else {
+        use skrifa::raw::TableProvider as _;
+
+        for font in skrifa::FontRef::fonts(data) {
+            let Ok(font) = font else {
                 continue;
             };
-            if face.tables().math.is_none() {
+            if font.math().is_err() {
                 continue;
             }
-            let Some(family) = font_family_name(&face) else {
+            let Some(family) = font_family_name(&font) else {
                 continue;
             };
-            if let Some(metrics) = metrics_for_face(&face) {
+            if let Some(metrics) = metrics_for_face(&font) {
                 return Some(Self { family, metrics });
             }
         }
@@ -44,44 +47,49 @@ impl MathFont {
     }
 }
 
-fn metrics_for_face(face: &ttf_parser::Face<'_>) -> Option<MathMetrics> {
-    let units_per_em = f32::from(face.units_per_em());
+fn metrics_for_face(font: &skrifa::FontRef<'_>) -> Option<MathMetrics> {
+    use skrifa::MetadataProvider as _;
+    use skrifa::raw::TableProvider as _;
+
+    let font_metrics = font.metrics(Size::unscaled(), LocationRef::default());
+    let units_per_em = f32::from(font_metrics.units_per_em);
     if units_per_em <= 0.0 {
         return None;
     }
-    let constants = face.tables().math?.constants?;
+    let constants = font.math().ok()?.math_constants().ok()?;
     let em = |value: i16| value as f32 / units_per_em;
     let script_scale = f32::from(constants.script_percent_scale_down()) / 100.0;
     let mut metrics = MathMetrics::default();
-    let sup = em(constants.superscript_shift_up().value);
+    let sup = em(i16::from(constants.superscript_shift_up().value()));
     if sup > 0.0 {
         metrics.sup_shift_up = sup;
     }
-    let sub = em(constants.subscript_shift_down().value);
+    let sub = em(i16::from(constants.subscript_shift_down().value()));
     if sub > 0.0 {
         metrics.sub_shift_down = sub;
     }
     if (0.5..0.9).contains(&script_scale) {
         metrics.script_scale = script_scale;
     }
-    let rule = em(constants.fraction_rule_thickness().value);
+    let rule = em(i16::from(constants.fraction_rule_thickness().value()));
     if rule > 0.0 {
         metrics.fraction_rule = rule;
     }
-    let radical_rule = em(constants.radical_rule_thickness().value);
+    let radical_rule = em(i16::from(constants.radical_rule_thickness().value()));
     if radical_rule > 0.0 {
         metrics.radical_rule = radical_rule;
     }
-    let min_height = f32::from(constants.delimited_sub_formula_min_height()) / units_per_em;
+    let min_height =
+        f32::from(constants.delimited_sub_formula_min_height().to_u16()) / units_per_em;
     if min_height >= 0.5 {
         metrics.delimited_min_height = min_height;
     }
-    let axis = em(constants.axis_height().value);
+    let axis = em(i16::from(constants.axis_height().value()));
     if axis > 0.0 {
         metrics.axis_height = axis;
     }
-    let ascent = f32::from(face.ascender()) / units_per_em;
-    let descent = -f32::from(face.descender()) / units_per_em;
+    let ascent = font_metrics.ascent / units_per_em;
+    let descent = -font_metrics.descent / units_per_em;
     if (0.5..2.0).contains(&ascent) && (0.0..1.0).contains(&descent) {
         metrics.ascent = ascent;
         metrics.descent = descent;
@@ -91,18 +99,18 @@ fn metrics_for_face(face: &ttf_parser::Face<'_>) -> Option<MathMetrics> {
     // alone (it would end up short by the glyph's side bearings), and scaling
     // it about the box centre moves its ink off-centre unless the glyph's own
     // centre is taken into account.
+    let glyph_metrics = font.glyph_metrics(Size::unscaled(), LocationRef::default());
     for (slot, ch) in FENCE_CHARS.iter().enumerate() {
-        let Some(glyph) = face.glyph_index(*ch) else {
+        let Some(glyph) = font.charmap().map(*ch) else {
             continue;
         };
-        let Some(bounds) = face.glyph_bounding_box(glyph) else {
+        let Some(bounds) = glyph_metrics.bounds(glyph) else {
             continue;
         };
-        let ink = (f32::from(bounds.y_max) - f32::from(bounds.y_min)) / units_per_em;
+        let ink = (bounds.y_max - bounds.y_min) / units_per_em;
         if ink > 0.3 && ink < 2.0 {
             metrics.fence_ink[slot] = ink;
-            metrics.fence_center[slot] =
-                (f32::from(bounds.y_max) + f32::from(bounds.y_min)) / 2.0 / units_per_em;
+            metrics.fence_center[slot] = (bounds.y_max + bounds.y_min) / 2.0 / units_per_em;
         }
     }
     Some(metrics)

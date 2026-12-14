@@ -71,7 +71,7 @@ pub(crate) struct Rasterizer<'a> {
     base_color: [u8; 4],
     clip: Option<Arc<Mask>>,
     layers: Vec<LayerFrame>,
-    faces: std::collections::HashMap<usize, ttf_parser::Face<'a>>,
+    faces: std::collections::HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &'a mut super::PaintCache,
     image_cache: ImageCache,
 }

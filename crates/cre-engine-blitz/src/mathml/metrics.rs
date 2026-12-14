@@ -1,15 +1,18 @@
 //! OpenType MATH constants and their fallback defaults.
 
-pub(crate) fn font_family_name(face: &ttf_parser::Face<'_>) -> Option<String> {
-    let names = face.names();
-    let unicode_name = |name_id: u16| {
-        names
-            .into_iter()
-            .find(|name| name.name_id == name_id && name.is_unicode())
-            .and_then(|name| name.to_string())
+pub(crate) fn font_family_name(font: &skrifa::FontRef<'_>) -> Option<String> {
+    use skrifa::MetadataProvider as _;
+
+    // The math font only needs a family name for the generated CSS; the first
+    // record of each id is enough (ttf-parser picked the first Unicode one).
+    let first_name = |id| {
+        font.localized_strings(id)
+            .next()
+            .map(|name| name.to_string())
+            .filter(|name| !name.is_empty())
     };
-    unicode_name(ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
-        .or_else(|| unicode_name(ttf_parser::name_id::FAMILY))
+    first_name(skrifa::string::StringId::TYPOGRAPHIC_FAMILY_NAME)
+        .or_else(|| first_name(skrifa::string::StringId::FAMILY_NAME))
 }
 
 ///

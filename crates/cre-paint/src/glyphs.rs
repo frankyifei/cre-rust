@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use kurbo::{Affine, Point};
 use peniko::Color;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::outline::DrawSettings;
 use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapRef, Transform};
 
 use super::{
@@ -156,7 +158,7 @@ struct OutlinePath {
     scale: f32,
 }
 
-impl ttf_parser::OutlineBuilder for OutlinePath {
+impl skrifa::outline::OutlinePen for OutlinePath {
     fn move_to(&mut self, x: f32, y: f32) {
         self.builder.move_to(x * self.scale, -y * self.scale);
     }
@@ -192,20 +194,23 @@ impl ttf_parser::OutlineBuilder for OutlinePath {
 
 /// Rasterizes one glyph outline into a coverage bitmap.
 ///
-/// `ttf-parser` only parses the table directory, so this stays cheap even for
+/// `skrifa` only parses the table directory, so this stays cheap even for
 /// a 16 MB CJK font. `fontdue::Font::from_bytes` cannot be used here: it
 /// outlines *every* glyph in the file up front, which measured 307 MB of RSS
 /// and 0.63 s for NotoSansCJKsc-Regular.otf (16 MB, ~65k glyphs) and kills
 /// KOReader on a 256 MB Kindle.
 pub(crate) fn rasterize_glyph(
-    face: &ttf_parser::Face<'_>,
+    face: &skrifa::FontRef<'_>,
     glyph_id: u16,
     size: f32,
 ) -> Option<GlyphRaster> {
+    use skrifa::MetadataProvider as _;
+
     if glyph_id == 0 || !size.is_finite() || size <= 0.0 {
         return None;
     }
-    let units_per_em = f32::from(face.units_per_em());
+    let metrics = face.metrics(Size::unscaled(), LocationRef::default());
+    let units_per_em = f32::from(metrics.units_per_em);
     if !units_per_em.is_finite() || units_per_em <= 0.0 {
         return None;
     }
@@ -213,7 +218,15 @@ pub(crate) fn rasterize_glyph(
         builder: PathBuilder::new(),
         scale: size / units_per_em,
     };
-    face.outline_glyph(ttf_parser::GlyphId(glyph_id), &mut outline)?;
+    let glyph = face
+        .outline_glyphs()
+        .get(skrifa::GlyphId::new(u32::from(glyph_id)))?;
+    glyph
+        .draw(
+            DrawSettings::unhinted(Size::unscaled(), LocationRef::default()),
+            &mut outline,
+        )
+        .ok()?;
     let path = outline.builder.finish()?;
     let bounds = path.bounds();
     if !bounds.width().is_finite() || !bounds.height().is_finite() {
@@ -278,7 +291,7 @@ pub(crate) fn draw_glyphs<'a>(
     clip_bottom: f32,
     clip_mask: Option<&Mask>,
     coverage_lut: &[u8; 256],
-    faces: &mut HashMap<usize, ttf_parser::Face<'a>>,
+    faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
 ) {
     let rgba = color.to_rgba8();
@@ -335,7 +348,7 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
     clip_bottom: f32,
     clip_mask: Option<&Mask>,
     coverage_lut: &[u8; 256],
-    faces: &mut HashMap<usize, ttf_parser::Face<'a>>,
+    faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
 ) {
     let (width, height) = (pixmap.width(), pixmap.height());
@@ -436,14 +449,14 @@ fn for_each_glyph_pixel<'a>(
     clip_top: f32,
     clip_bottom: f32,
     coverage_lut: &[u8; 256],
-    faces: &mut HashMap<usize, ttf_parser::Face<'a>>,
+    faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
     mut emit: impl FnMut(u32, u32, f32),
 ) {
     let data = font_data.data.data();
     let key = data.as_ptr() as usize ^ font_data.index as usize;
     let face = faces.entry(key).or_insert_with(|| {
-        ttf_parser::Face::parse(data, font_data.index).expect("parse font data")
+        skrifa::FontRef::from_index(data, font_data.index).expect("parse font data")
     });
 
     // `glyph_transform` is a synthesis transform (faux oblique, stretched

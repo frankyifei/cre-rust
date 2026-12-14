@@ -7,7 +7,7 @@
 // `Out of memory: Kill process ... (reader.lua)` right after the first page
 // that used the CJK fallback font.
 //
-// Rasterization now goes through `ttf-parser` (table directory only, glyphs
+// Rasterization now goes through `skrifa` (table directory only, glyphs
 // outlined on demand), so a page of Chinese text must stay far below that.
 
 use std::path::{Path, PathBuf};

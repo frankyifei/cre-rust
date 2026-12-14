@@ -9,7 +9,7 @@ rust-version.workspace = true
 cre-book = { path = "../cre-book" }
 cre-engine-api = { path = "../cre-engine-api" }
 cre-paint = { path = "../cre-paint" }
-ttf-parser = "0.25"
+skrifa.workspace = true
 roxmltree.workspace = true
 parley = { version = "0.13", default-features = false, features = ["complex-scripts"] }
 blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = [

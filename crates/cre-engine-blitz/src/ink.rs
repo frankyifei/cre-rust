@@ -19,6 +19,8 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 
+use skrifa::instance::{LocationRef, Size};
+
 use super::FontData;
 
 /// Cap on cached glyph bounds. A map entry costs roughly 40 bytes (key, two
@@ -59,18 +61,19 @@ pub(crate) fn glyph_bounds(font: &FontData, glyph: u16) -> Option<(f32, f32)> {
     if let Some(bounds) = cached {
         return bounds;
     }
-    let bounds = ttf_parser::Face::parse(font.data.as_ref(), font.index)
+    let bounds = skrifa::FontRef::from_index(font.data.as_ref(), font.index)
         .ok()
-        .filter(|face| face.units_per_em() > 0)
         .and_then(|face| {
-            let units = f32::from(face.units_per_em());
-            face.glyph_bounding_box(ttf_parser::GlyphId(glyph))
-                .map(|bounds| {
-                    (
-                        f32::from(bounds.y_min) / units,
-                        f32::from(bounds.y_max) / units,
-                    )
-                })
+            use skrifa::MetadataProvider as _;
+
+            let metrics = face.metrics(Size::unscaled(), LocationRef::default());
+            if metrics.units_per_em == 0 {
+                return None;
+            }
+            let units = f32::from(metrics.units_per_em);
+            face.glyph_metrics(Size::unscaled(), LocationRef::default())
+                .bounds(skrifa::GlyphId::new(u32::from(glyph)))
+                .map(|bounds| (bounds.y_min / units, bounds.y_max / units))
         });
     CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
