@@ -148,7 +148,7 @@ blockquote {{ border-left: 3px solid #888; padding-left: 1em; margin: 1em 0; fon
         let root = doc.root_element();
 
         let mut body_html = String::new();
-        let mut toc = Vec::new();
+        let mut state = RenderState::new(&self.binary);
 
         if let Some(desc_html) = &self.description {
             body_html.push_str(&format!(
@@ -161,26 +161,30 @@ blockquote {{ border-left: 3px solid #888; padding-left: 1em; margin: 1em 0; fon
             .filter(|n| n.has_tag_name("body"))
             .enumerate()
         {
-            let sect = body.attribute("name").unwrap_or("");
+            let name = body.attribute("name").unwrap_or("");
             let section_id = format!("fb2-body-{index}");
-            if let Some(title) = first_section_title(body) {
-                toc.push(Fb2TocItem {
-                    title,
-                    href: format!("#{section_id}"),
-                    depth: 1,
-                });
+            // Notes and comments are reached through links, not by reading
+            // front to back; they would only crowd the table of contents.
+            state.toc_enabled = !matches!(name, "notes" | "comments");
+            state.heading_run = 0;
+            if state.toc_enabled
+                && let Some(title) = body
+                    .children()
+                    .find(|n| n.has_tag_name("title"))
+                    .map(collapse_text)
+                    .filter(|text| !text.is_empty())
+            {
+                state.push_toc(title, &section_id, 1);
             }
             body_html.push_str(&format!(
-                "<section id=\"{section_id}\" class=\"cre-body\" data-name=\"{sect}\">\n"
+                "<section id=\"{section_id}\" class=\"cre-body\" data-name=\"{}\">\n",
+                escape_html(name)
             ));
-            for child in body.children() {
-                let mut heading_level = 0u32;
-                body_html.push_str(&node_to_html(child, &self.binary, &mut heading_level));
-                body_html.push('\n');
-            }
+            body_html.push_str(&state.blocks_html(body, 0));
             body_html.push_str("</section>\n");
         }
 
+        let toc = state.toc;
         let title_html = escape_html(self.title.as_deref().unwrap_or(""));
         let meta_html = if let Some(ref author) = self.creator {
             format!(
@@ -268,16 +272,304 @@ fn author_of(title_info: &roxmltree::Node) -> Option<String> {
     }
 }
 
-fn first_section_title(body: roxmltree::Node<'_, '_>) -> Option<String> {
-    let title = body.descendants().find(|n| n.has_tag_name("title"))?;
-    let text = title
-        .descendants()
-        .filter(|n| n.is_text())
-        .filter_map(|n| n.text())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!text.is_empty()).then_some(text)
+/// One HTML/TOC pass over a body.
+///
+/// FB2 marks headings in two ways: a `<title>` inside a `<section>`, and -
+/// in books whose producer flattened the structure - ordinary paragraphs set
+/// entirely in `<emphasis>`/`<strong>` or introduced by "Chapter". This state
+/// tracks both, and the short run of lines a single heading may span.
+struct RenderState<'a> {
+    binary: &'a HashMap<String, Vec<u8>>,
+    h_level: u32,
+    toc: Vec<Fb2TocItem>,
+    toc_enabled: bool,
+    /// Set while rendering a section that is itself a table of contents, whose
+    /// plain-text chapter list must not become the table of contents.
+    suppress_headings: bool,
+    next_section_id: usize,
+    next_heading_id: usize,
+    /// Heading lines collected in the open run, 0 when the run is closed.
+    heading_run: usize,
+    /// True until the first paragraph of the current block container, where an
+    /// emphasis-only title page heading is allowed to open a TOC entry.
+    block_start: bool,
+}
+
+impl<'a> RenderState<'a> {
+    fn new(binary: &'a HashMap<String, Vec<u8>>) -> Self {
+        Self {
+            binary,
+            h_level: 0,
+            toc: Vec::new(),
+            toc_enabled: true,
+            suppress_headings: false,
+            next_section_id: 0,
+            next_heading_id: 0,
+            heading_run: 0,
+            block_start: true,
+        }
+    }
+
+    fn push_heading(&mut self) -> u32 {
+        self.h_level = (self.h_level + 1).min(6);
+        self.h_level
+    }
+
+    fn pop_heading(&mut self) {
+        self.h_level = self.h_level.saturating_sub(1);
+    }
+
+    fn push_toc(&mut self, title: String, id: &str, depth: usize) {
+        self.toc.push(Fb2TocItem {
+            title,
+            href: format!("#{id}"),
+            depth: depth.max(1),
+        });
+    }
+
+    /// An id for a heading or a section: the book's own when it has one, so
+    /// links into the document keep working, otherwise a generated one.
+    fn anchor_id(&mut self, node: roxmltree::Node, section: bool) -> String {
+        if let Some(id) = node.attribute("id") {
+            return id.to_string();
+        }
+        if section {
+            let id = format!("fb2-sec-{}", self.next_section_id);
+            self.next_section_id += 1;
+            id
+        } else {
+            let id = format!("fb2-h-{}", self.next_heading_id);
+            self.next_heading_id += 1;
+            id
+        }
+    }
+
+    /// Renders the block children of a body or a section and collects the TOC
+    /// entries they carry.
+    fn blocks_html(&mut self, parent: roxmltree::Node, depth: usize) -> String {
+        let mut out = String::new();
+        self.block_start = true;
+        for child in parent.children() {
+            if child.is_text() {
+                out.push_str(&escape_text(child.text().unwrap_or("")));
+                continue;
+            }
+            if !child.is_element() {
+                continue;
+            }
+            match child.tag_name().name() {
+                "p" => out.push_str(&self.paragraph_html(child, depth)),
+                "subtitle" => out.push_str(&self.subtitle_html(child, depth)),
+                "section" => {
+                    self.heading_run = 0;
+                    out.push_str(&self.section_html(child, depth + 1));
+                    self.block_start = false;
+                }
+                "empty-line" | "image" => {
+                    self.heading_run = 0;
+                    out.push_str(&self.node_html(child));
+                }
+                _ => {
+                    self.heading_run = 0;
+                    self.block_start = false;
+                    out.push_str(&self.node_html(child));
+                }
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn paragraph_html(&mut self, node: roxmltree::Node, depth: usize) -> String {
+        let text = collapse_text(node);
+        let mut id = None;
+        if self.toc_enabled && !self.suppress_headings && !text.is_empty() {
+            if is_heading_paragraph(node, &text, self.block_start) {
+                self.heading_run = 1;
+                let anchor = self.anchor_id(node, false);
+                self.push_toc(text.clone(), &anchor, depth);
+                id = Some(anchor);
+            } else if self.heading_run > 0 && self.heading_run < 3 {
+                if is_heading_continuation(node, &text) {
+                    // A chapter opening split over several short lines, e.g.
+                    // "Chapter 1" / "THE NETHERLANDS" / "Happiness Is a Number".
+                    self.heading_run += 1;
+                    if let Some(last) = self.toc.last_mut() {
+                        last.title.push(' ');
+                        last.title.push_str(&text);
+                    }
+                } else {
+                    self.heading_run = 0;
+                }
+            } else {
+                self.heading_run = 0;
+            }
+        } else if !text.is_empty() && !self.suppress_headings {
+            // A paragraph with no text (an image-only block) does not end a
+            // title page's heading run.
+            self.heading_run = 0;
+        }
+        if !text.is_empty() {
+            self.block_start = false;
+        }
+        let id_attr = match id {
+            Some(id) => format!(" id=\"{}\"", escape_html(&id)),
+            None => element_id_attr(node),
+        };
+        let inner = self.inline_html(node);
+        format!("<p{id_attr}>{inner}</p>")
+    }
+
+    fn subtitle_html(&mut self, node: roxmltree::Node, depth: usize) -> String {
+        self.heading_run = 0;
+        self.block_start = false;
+        let text = collapse_text(node);
+        let id = if self.toc_enabled && !self.suppress_headings && !text.is_empty() {
+            let anchor = self.anchor_id(node, false);
+            self.push_toc(text, &anchor, depth);
+            Some(anchor)
+        } else {
+            None
+        };
+        let id_attr = match id {
+            Some(id) => format!(" id=\"{}\"", escape_html(&id)),
+            None => element_id_attr(node),
+        };
+        let level = self.push_heading();
+        let inner = self.inline_html(node);
+        self.pop_heading();
+        format!("<h{level} class=\"cre-subtitle\"{id_attr}>{inner}</h{level}>")
+    }
+
+    fn section_html(&mut self, node: roxmltree::Node, depth: usize) -> String {
+        let id = self.anchor_id(node, true);
+        let contents_heading = self.toc_enabled.then(|| contents_heading(node)).flatten();
+        if self.toc_enabled {
+            if let Some(title) = section_title(node) {
+                self.push_toc(title, &id, depth);
+            } else if let Some(title) = &contents_heading {
+                self.push_toc(title.clone(), &id, depth);
+            }
+        }
+        self.heading_run = 0;
+        let previous = self.suppress_headings;
+        if contents_heading.is_some() {
+            self.suppress_headings = true;
+        }
+        let inner = self.blocks_html(node, depth);
+        self.suppress_headings = previous;
+        self.heading_run = 0;
+        format!("<section id=\"{}\">{inner}</section>", escape_html(&id))
+    }
+
+    fn node_html(&mut self, node: roxmltree::Node) -> String {
+        if node.is_text() {
+            return escape_text(node.text().unwrap_or(""));
+        }
+        if !node.is_element() {
+            return String::new();
+        }
+        let name = node.tag_name().name();
+        match name {
+            "p" => format!("<p{}>{}</p>", element_id_attr(node), self.inline_html(node)),
+            "empty-line" => "<br/><br/>".to_string(),
+            "title" => {
+                let level = self.push_heading();
+                let inner = self.inline_html(node);
+                self.pop_heading();
+                format!("<h{level}{}>{inner}</h{level}>", element_id_attr(node))
+            }
+            "subtitle" => {
+                let level = self.push_heading();
+                let inner = self.inline_html(node);
+                self.pop_heading();
+                format!(
+                    "<h{level} class=\"cre-subtitle\"{}>{inner}</h{level}>",
+                    element_id_attr(node)
+                )
+            }
+            "cite" => format!(
+                "<blockquote{}>{}</blockquote>",
+                element_id_attr(node),
+                self.inline_html(node)
+            ),
+            "poem" => format!(
+                "<div class=\"poem\"{}>{}</div>",
+                element_id_attr(node),
+                self.inline_html(node)
+            ),
+            "stanza" => format!(
+                "<div class=\"stanza\"{}>{}</div>",
+                element_id_attr(node),
+                self.inline_html(node)
+            ),
+            "text-author" => format!(
+                "<p class=\"cre-author\"{}>{}</p>",
+                element_id_attr(node),
+                self.inline_html(node)
+            ),
+            "strong" => format!("<strong>{}</strong>", self.inline_html(node)),
+            "emphasis" => format!("<em>{}</em>", self.inline_html(node)),
+            "strikethrough" => format!("<s>{}</s>", self.inline_html(node)),
+            "sub" => format!("<sub>{}</sub>", self.inline_html(node)),
+            "sup" => format!("<sup>{}</sup>", self.inline_html(node)),
+            "code" => format!("<code>{}</code>", self.inline_html(node)),
+            "anchor" => {
+                let id = escape_html(node.attribute("id").unwrap_or(""));
+                format!("<a id=\"{id}\"></a>")
+            }
+            "a" => {
+                // Real books spell this `xlink:href` (or `l:href`), which a
+                // plain `attribute("href")` does not match.
+                let href = attr_local(node, "href").unwrap_or("");
+                let inner = self.inline_html(node);
+                let href = escape_html(href);
+                format!("<a href=\"{href}\">{inner}</a>")
+            }
+            "image" => {
+                let key = attr_local(node, "href").map(image_key).unwrap_or_default();
+                if key.is_empty() {
+                    return String::new();
+                }
+                let src = escape_html(&encode_path(&key));
+                if self.binary.contains_key(&key) {
+                    format!("<img src=\"cre://binary/{src}\" alt=\"\">")
+                } else {
+                    let alt = escape_html(&format!("[missing image: {key}]"));
+                    format!("<img src=\"cre://binary/{src}\" alt=\"{alt}\">")
+                }
+            }
+            "epigraph" => format!(
+                "<blockquote class=\"epigraph\"{}>{}</blockquote>",
+                element_id_attr(node),
+                self.inline_html(node)
+            ),
+            "annotation" => format!(
+                "<div class=\"cre-annotation\">{}</div>",
+                self.inline_html(node)
+            ),
+            "section" => self.section_html(node, 1),
+            _ => self.inline_html(node),
+        }
+    }
+
+    fn inline_html(&mut self, node: roxmltree::Node) -> String {
+        node.children().map(|c| self.node_html(c)).collect()
+    }
+}
+
+fn element_id_attr(node: roxmltree::Node) -> String {
+    match node.attribute("id") {
+        Some(id) => format!(" id=\"{}\"", escape_html(id)),
+        None => String::new(),
+    }
+}
+
+fn body_node_to_html(node: roxmltree::Node) -> String {
+    let empty = HashMap::new();
+    let mut state = RenderState::new(&empty);
+    state.toc_enabled = false;
+    state.blocks_html(node, 0)
 }
 
 /// An attribute by local name, whatever its namespace.
@@ -295,133 +587,121 @@ fn image_key(href: &str) -> String {
     href.trim_start_matches('#').trim().to_string()
 }
 
-fn element_id_attr(node: roxmltree::Node) -> String {
-    match node.attribute("id") {
-        Some(id) => format!(" id=\"{}\"", escape_html(id)),
-        None => String::new(),
-    }
+fn collapse_text(node: roxmltree::Node) -> String {
+    let text = node
+        .descendants()
+        .filter(|n| n.is_text())
+        .filter_map(|n| n.text())
+        .collect::<Vec<_>>()
+        .join(" ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn body_node_to_html(node: roxmltree::Node) -> String {
-    let mut h = 0u32;
-    node.children()
-        .map(|c| node_to_html(c, &HashMap::new(), &mut h))
-        .collect()
+fn section_title(section: roxmltree::Node) -> Option<String> {
+    let title = section.children().find(|n| n.has_tag_name("title"))?;
+    let text = collapse_text(title);
+    (!text.is_empty()).then_some(text)
 }
 
-fn node_to_html(
-    node: roxmltree::Node,
-    binary: &HashMap<String, Vec<u8>>,
-    h_level: &mut u32,
-) -> String {
-    if node.is_text() {
-        return escape_text(node.text().unwrap_or(""));
+/// The heading text of a printed table of contents, whose chapter list is
+/// plain paragraphs and must not be read as headings.
+fn contents_heading(section: roxmltree::Node) -> Option<String> {
+    for child in section.children().filter(|n| n.is_element()) {
+        if !matches!(child.tag_name().name(), "p" | "subtitle") {
+            continue;
+        }
+        let text = collapse_text(child);
+        if text.is_empty() {
+            continue;
+        }
+        return matches!(
+            text.to_lowercase().as_str(),
+            "contents" | "table of contents" | "目次" | "目录" | "目錄"
+        )
+        .then_some(text);
     }
-    if !node.is_element() {
-        return String::new();
-    }
-    let name = node.tag_name().name();
-    match name {
-        "p" => format!(
-            "<p{}>{}</p>",
-            element_id_attr(node),
-            inner_html(node, binary, h_level)
-        ),
-        "empty-line" => "<br/><br/>".to_string(),
-        "title" => {
-            *h_level = (*h_level + 1).min(6);
-            let level = *h_level;
-            let inner = inner_html(node, binary, h_level);
-            *h_level = (*h_level).saturating_sub(1);
-            format!("<h{level}{}>{inner}</h{level}>", element_id_attr(node))
-        }
-        "subtitle" => {
-            *h_level = (*h_level + 1).min(6);
-            let level = *h_level;
-            let inner = inner_html(node, binary, h_level);
-            *h_level = (*h_level).saturating_sub(1);
-            format!(
-                "<h{level} class=\"cre-subtitle\"{}>{inner}</h{level}>",
-                element_id_attr(node)
-            )
-        }
-        "cite" => format!(
-            "<blockquote{}>{}</blockquote>",
-            element_id_attr(node),
-            inner_html(node, binary, h_level)
-        ),
-        "poem" => format!(
-            "<div class=\"poem\"{}>{}</div>",
-            element_id_attr(node),
-            inner_html(node, binary, h_level)
-        ),
-        "stanza" => format!(
-            "<div class=\"stanza\"{}>{}</div>",
-            element_id_attr(node),
-            inner_html(node, binary, h_level)
-        ),
-        "text-author" => format!(
-            "<p class=\"cre-author\"{}>{}</p>",
-            element_id_attr(node),
-            inner_html(node, binary, h_level)
-        ),
-        "strong" => format!("<strong>{}</strong>", inner_html(node, binary, h_level)),
-        "emphasis" => format!("<em>{}</em>", inner_html(node, binary, h_level)),
-        "strikethrough" => format!("<s>{}</s>", inner_html(node, binary, h_level)),
-        "sub" => format!("<sub>{}</sub>", inner_html(node, binary, h_level)),
-        "sup" => format!("<sup>{}</sup>", inner_html(node, binary, h_level)),
-        "code" => format!("<code>{}</code>", inner_html(node, binary, h_level)),
-        "anchor" => {
-            let id = escape_html(node.attribute("id").unwrap_or(""));
-            format!("<a id=\"{id}\"></a>")
-        }
-        "a" => {
-            // Real books spell this `xlink:href` (or `l:href`), which a plain
-            // `attribute("href")` does not match.
-            let href = attr_local(node, "href").unwrap_or("");
-            let inner = inner_html(node, binary, h_level);
-            let href = escape_html(href);
-            format!("<a href=\"{href}\">{inner}</a>")
-        }
-        "image" => {
-            let key = attr_local(node, "href").map(image_key).unwrap_or_default();
-            if key.is_empty() {
-                return String::new();
+    None
+}
+
+fn is_emphasis_only(node: roxmltree::Node) -> bool {
+    let mut elements = 0;
+    let mut plain_text = false;
+    for child in node.children() {
+        if child.is_text() {
+            if !child.text().unwrap_or("").trim().is_empty() {
+                plain_text = true;
             }
-            let src = escape_html(&encode_path(&key));
-            if binary.contains_key(&key) {
-                format!("<img src=\"cre://binary/{src}\" alt=\"\">")
-            } else {
-                let alt = escape_html(&format!("[missing image: {key}]"));
-                format!("<img src=\"cre://binary/{src}\" alt=\"{alt}\">")
+        } else if child.is_element() {
+            elements += 1;
+            if !matches!(
+                child.tag_name().name(),
+                "strong" | "emphasis" | "strikethrough"
+            ) {
+                return false;
             }
         }
-        "epigraph" => format!(
-            "<blockquote class=\"epigraph\"{}>{}</blockquote>",
-            element_id_attr(node),
-            inner_html(node, binary, h_level)
-        ),
-        "annotation" => format!(
-            "<div class=\"cre-annotation\">{}</div>",
-            inner_html(node, binary, h_level)
-        ),
-        "section" => format!(
-            "<section{}>{}</section>",
-            element_id_attr(node),
-            inner_html(node, binary, h_level)
-        ),
-        _ => inner_html(node, binary, h_level),
     }
+    elements > 0 && !plain_text
 }
 
-fn inner_html(
-    node: roxmltree::Node,
-    binary: &HashMap<String, Vec<u8>>,
-    h_level: &mut u32,
-) -> String {
-    node.children()
-        .map(|c| node_to_html(c, binary, h_level))
-        .collect()
+fn is_heading_text(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let first = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|word| !word.is_empty())
+        .unwrap_or("");
+    matches!(
+        first,
+        "chapter"
+            | "part"
+            | "book"
+            | "volume"
+            | "section"
+            | "prologue"
+            | "epilogue"
+            | "introduction"
+            | "preface"
+            | "foreword"
+            | "contents"
+            | "appendix"
+            | "notes"
+            | "afterword"
+            | "acknowledgments"
+            | "acknowledgements"
+    )
+}
+
+fn is_heading_paragraph(node: roxmltree::Node, text: &str, at_block_start: bool) -> bool {
+    is_heading_text(text)
+        // An emphasis-only line is only a heading when it opens a section: the
+        // same markup is used for dedication lines and epigraphs elsewhere.
+        || (at_block_start
+            && is_emphasis_only(node)
+            && starts_upper(text)
+            && looks_like_title_line(text))
+}
+
+fn starts_upper(text: &str) -> bool {
+    text.chars()
+        .find(|c| !c.is_whitespace())
+        .is_some_and(|c| c.is_uppercase() || c.is_ascii_digit())
+}
+
+/// A short line that continues the heading run a chapter opening started,
+/// e.g. "THE NETHERLANDS" under "Chapter 1".
+fn looks_like_title_line(text: &str) -> bool {
+    let last = text.chars().last();
+    text.chars().count() <= 60
+        && text.split_whitespace().count() <= 8
+        && text.chars().next().is_some_and(char::is_alphabetic)
+        && !matches!(
+            last,
+            Some('.' | '!' | '?' | ';' | '。' | '！' | '？' | '：' | ':')
+        )
+}
+
+fn is_heading_continuation(node: roxmltree::Node, text: &str) -> bool {
+    is_heading_text(text) || is_emphasis_only(node) || looks_like_title_line(text)
 }
 
 #[cfg(test)]
@@ -481,6 +761,100 @@ mod tests {
         let html = b.to_html(&Fb2HtmlOptions::default()).unwrap();
         assert!(html.contains("cre://binary/img1.png"), "{html}");
         assert!(!html.contains("cre://binary/%23img1.png"), "{html}");
+    }
+
+    #[test]
+    fn section_titles_become_nested_toc_entries() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribnau.de/Books/FictionBook/2">
+  <description><title-info><book-title>Toc Test</book-title><lang>en</lang></title-info></description>
+  <body>
+    <section>
+      <title><p>Part One</p></title>
+      <section><title><p>Chapter One</p></title><p>Text.</p></section>
+      <section><title><p>Chapter Two</p></title><p>Text.</p></section>
+    </section>
+    <section><title><p>Part Two</p></title><p>Text.</p></section>
+  </body>
+</FictionBook>"#;
+        let book = Fb2Book::from_xml(xml).unwrap();
+        let (html, toc) = book
+            .to_body_html_with_toc(&Fb2HtmlOptions::default())
+            .unwrap();
+        let titles: Vec<&str> = toc.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["Part One", "Chapter One", "Chapter Two", "Part Two"]
+        );
+        let depths: Vec<usize> = toc.iter().map(|item| item.depth).collect();
+        assert_eq!(depths, [1, 2, 2, 1]);
+        assert!(toc.iter().all(|item| item.href.starts_with("#fb2-sec-")));
+        assert!(html.contains("<section id=\"fb2-sec-0\""));
+    }
+
+    #[test]
+    fn heading_paragraphs_form_toc_without_title_elements() {
+        // Calibre's FB2 export flattens chapters into plain paragraphs with no
+        // `<title>` and no nested `<section>`; the chapter opening is the only
+        // structure left to build a table of contents from.
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribnau.de/Books/FictionBook/2">
+  <description><title-info><book-title>Flat Test</book-title><lang>en</lang></title-info></description>
+  <body>
+    <section>
+      <p><strong>Chapter 1</strong></p>
+      <p>THE NETHERLANDS</p>
+      <p>Happiness Is a Number</p>
+      <p>It is a fact of human nature that we derive pleasure from watching others.</p>
+      <p><emphasis>Chapter 2</emphasis></p>
+      <p>More prose that is far too long to be mistaken for a chapter title line.</p>
+    </section>
+  </body>
+  <body name="notes">
+    <p><strong>Chapter 9</strong></p>
+    <p>A note.</p>
+  </body>
+</FictionBook>"#;
+        let book = Fb2Book::from_xml(xml).unwrap();
+        let (_html, toc) = book
+            .to_body_html_with_toc(&Fb2HtmlOptions::default())
+            .unwrap();
+        let titles: Vec<&str> = toc.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Chapter 1 THE NETHERLANDS Happiness Is a Number",
+                "Chapter 2"
+            ]
+        );
+        assert!(toc.iter().all(|item| item.href.starts_with("#fb2-h-")));
+    }
+
+    #[test]
+    fn printed_contents_list_is_not_itself_the_toc() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribnau.de/Books/FictionBook/2">
+  <description><title-info><book-title>Contents Test</book-title><lang>en</lang></title-info></description>
+  <body>
+    <section>
+      <p>Contents</p>
+      <p>Introduction</p>
+      <p>Chapter 1: A Number</p>
+      <p>Chapter 2: Boredom</p>
+    </section>
+    <section>
+      <p><strong>Chapter 1</strong></p>
+      <p>A NUMBER</p>
+      <p>Prose.</p>
+    </section>
+  </body>
+</FictionBook>"#;
+        let book = Fb2Book::from_xml(xml).unwrap();
+        let (_html, toc) = book
+            .to_body_html_with_toc(&Fb2HtmlOptions::default())
+            .unwrap();
+        let titles: Vec<&str> = toc.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, ["Contents", "Chapter 1 A NUMBER"]);
     }
 
     #[test]
