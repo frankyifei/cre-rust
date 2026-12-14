@@ -23,6 +23,25 @@ members = [
 # would save 352 KiB on the Kindle build (1.8%) and silently change what those
 # patterns match.
 regex = "1.13.1"
+# Shared by the format crates and cre-lib; centralised so the declared
+# requirement cannot drift between crates (see
+# docs/DEPENDENCY-AUDIT-2026-12-14.md). image's format set and zip's
+# feature set are identical at every declaration site, so they live here
+# in full; the other crates below only ever use the default features.
+anyhow = "1"
+base64 = "0.23"
+percent-encoding = "2"
+url = "2"
+roxmltree = "0.21"
+memmap2 = "0.9"
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "gif",
+    "webp",
+    "bmp",
+] }
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.package]
 edition = "2024"

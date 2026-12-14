@@ -19,7 +19,7 @@ vello-cpu = ["cre-lib/vello-cpu"]
 old-glibc = []
 
 [dependencies]
-anyhow = "1"
+anyhow.workspace = true
 cre-lib = { path = "../cre-lib" }
 libc = "0.2"
 mlua = { version = "0.11", features = ["luajit", "module"] }

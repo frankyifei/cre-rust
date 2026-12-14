@@ -9,17 +9,11 @@ rust-version.workspace = true
 anyrender = "0.15"
 cre-book = { path = "../cre-book" }
 cre-paint = { path = "../cre-paint" }
-image = { version = "0.25", default-features = false, features = [
-    "png",
-    "jpeg",
-    "gif",
-    "webp",
-    "bmp",
-] }
-percent-encoding = "2"
+image.workspace = true
+percent-encoding.workspace = true
 resvg = { version = "0.50.0", default-features = false, features = [
     "text",
     "system-fonts",
     "raster-images",
 ] }
-url = "2"
+url.workspace = true

@@ -6,6 +6,6 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-anyhow = "1"
+anyhow.workspace = true
 cre-book = { path = "../cre-book" }
 cre-pdb = { path = "../cre-pdb" }

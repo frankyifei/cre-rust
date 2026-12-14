@@ -14,8 +14,8 @@ vello-cpu = ["cre-paint/vello-cpu"]
 # Chunk HTML is kept for relayouts; a large text book is mostly text, so a fast
 # block compressor cuts that resident copy in half.
 lz4_flex = "0.11"
-base64 = "0.23"
-anyhow = "1"
+base64.workspace = true
+anyhow.workspace = true
 cre-book = { path = "../cre-book" }
 cre-engine-api = { path = "../cre-engine-api" }
 cre-engine-blitz = { path = "../cre-engine-blitz", optional = true }
@@ -27,15 +27,9 @@ cre-mobi = { path = "../cre-mobi" }
 cre-paint = { path = "../cre-paint" }
 cre-text = { path = "../cre-text" }
 libc = "0.2"
-memmap2 = "0.9"
-image = { version = "0.25", default-features = false, features = [
-    "png",
-    "jpeg",
-    "gif",
-    "webp",
-    "bmp",
-] }
-percent-encoding = "2"
+memmap2.workspace = true
+image.workspace = true
+percent-encoding.workspace = true
 regex.workspace = true
 # Font metadata (names, weight, style) for the reader's font list; kept on
 # the same version parley/skrifa resolve, so there is only one copy.
@@ -53,11 +47,11 @@ resvg = { version = "0.50.0", default-features = false, features = [
     "system-fonts",
     "raster-images",
 ] }
-url = "2"
+url.workspace = true
 
 [dev-dependencies]
 proptest = "1"
 # The integration tests build a synthetic EPUB; nothing in the engine
 # reads or writes a zip (that is `cre-epub`'s container).
-zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip.workspace = true
 # Building small EPUBs on the fly for the image-placeholder tests.

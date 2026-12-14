@@ -6,9 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-anyhow = "1"
+anyhow.workspace = true
 cre-book = { path = "../cre-book" }
-percent-encoding = "2"
-roxmltree = "0.21"
-url = "2"
-zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+percent-encoding.workspace = true
+roxmltree.workspace = true
+url.workspace = true
+zip.workspace = true

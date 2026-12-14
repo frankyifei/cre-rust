@@ -6,15 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-anyhow = "1"
-base64 = "0.23"
-percent-encoding = "2"
+anyhow.workspace = true
+base64.workspace = true
+percent-encoding.workspace = true
 regex.workspace = true
-image = { version = "0.25", default-features = false, features = [
-    "png",
-    "jpeg",
-    "gif",
-    "webp",
-    "bmp",
-] }
+image.workspace = true
 cre-resource = { path = "../cre-resource" }
