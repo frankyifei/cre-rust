@@ -407,6 +407,8 @@ mod tests {
                             own_bottom: top + 10.0,
                             paint_top: top,
                             paint_bottom: top + 10.0,
+                            clip_top: top,
+                            clip_bottom: top + 10.0,
                         },
                         render_height: 10.0,
                         page_flow: 0,

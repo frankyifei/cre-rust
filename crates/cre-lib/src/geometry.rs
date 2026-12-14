@@ -41,6 +41,7 @@ pub(crate) fn collect_lines<D: InlineRead>(doc: &D) -> Vec<LineBox> {
             visual_top: line.visual_top,
             bottom: line.bottom,
             ink_top: line.ink_top,
+            ink_bottom: line.ink_bottom,
             select_bottom: line.select_bottom,
             box_top,
             box_bottom,
@@ -138,6 +139,7 @@ pub(crate) fn paginate(
             // fit).
             full_box_bottom: line.ink_top + (line.bottom - line.top),
             ink_top: line.ink_top,
+            ink_bottom: line.ink_bottom,
             has_text: line.text_end > line.text_start,
         })
         .collect();

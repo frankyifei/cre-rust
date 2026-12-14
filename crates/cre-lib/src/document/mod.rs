@@ -509,7 +509,8 @@ fn layout_chunk_html(
                 previous_page_flow,
             );
             previous_page_flow = page_flow;
-            let render_height = (window.local_paint().1.max(0.0) * options.viewport_scale).max(0.0);
+            let render_height =
+                ((window.paint_bottom - window.origin).max(0.0) * options.viewport_scale).max(0.0);
             pages.push(LocalPage {
                 window: *window,
                 render_height,

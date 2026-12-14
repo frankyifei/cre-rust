@@ -35,7 +35,7 @@ impl Document {
             bail!("page {page} is outside 1..={}", self.page_count());
         };
         let chunk_index = snapshot.chunk();
-        let (paint_top, paint_bottom) = snapshot.window().local_paint();
+        let (paint_top, paint_bottom) = snapshot.window().local_clip();
         let geometry = self.view_geometry();
 
         if let Some(cached) = self.cached_page_image(page) {
@@ -183,7 +183,7 @@ impl Document {
             bail!("page {page} is outside 1..={}", self.page_count());
         };
         let chunk_index = snapshot.chunk();
-        let (paint_top, paint_bottom) = snapshot.window().local_paint();
+        let (paint_top, paint_bottom) = snapshot.window().local_clip();
 
         self.ensure_chunk(chunk_index)?;
         let mut active = self.active.borrow_mut();

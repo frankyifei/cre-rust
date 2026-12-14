@@ -88,6 +88,7 @@ fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
             // window starts, so the page above is not clipped through a
             // descender.
             let mut ink_top = f32::INFINITY;
+            let mut ink_bottom = f32::NEG_INFINITY;
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
@@ -96,10 +97,10 @@ fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
                 let font = run_style.font();
                 let font_size = run_style.font_size();
                 for glyph in run.positioned_glyphs() {
-                    let Some((_, y_max)) = super::glyph_bounds(font, glyph.id as u16) else {
+                    let Some((y_min, y_max)) = super::glyph_bounds(font, glyph.id as u16) else {
                         continue;
                     };
-                    if y_max <= 0.0 {
+                    if y_max <= 0.0 && y_min >= 0.0 {
                         continue;
                     }
                     // parley_engine stores glyph.y relative to the baseline
@@ -108,13 +109,23 @@ fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
                     // y-down displacement is -font-space y, so a CFF/TrueType
                     // bound above the baseline becomes a negative y-offset.
                     let baseline = node.0.absolute_position(inset.left, origin_y + glyph.y).y;
-                    ink_top = ink_top.min(baseline - y_max * font_size);
+                    // `ink_top` keeps its old meaning: the highest outline
+                    // above the baseline. A glyph entirely below it (an
+                    // underscore, a comma) must not move the line's metric
+                    // top down, because pagination keys off `ink_top`.
+                    if y_max > 0.0 {
+                        ink_top = ink_top.min(baseline - y_max * font_size);
+                    }
+                    ink_bottom = ink_bottom.max(baseline - y_min * font_size);
                 }
             }
             if !ink_top.is_finite() {
                 // A line with no outline above the baseline (a picture
                 // placeholder, only spaces): its metric top is all there is.
                 ink_top = top;
+            }
+            if !ink_bottom.is_finite() {
+                ink_bottom = bottom;
             }
             let left = node
                 .0
@@ -164,6 +175,7 @@ fn walk_lines(node: BlitzNode<'_>, visit: &mut impl FnMut(InlineLine)) {
                 visual_top,
                 bottom,
                 ink_top,
+                ink_bottom,
                 select_bottom: ink_top + (bottom - top),
                 own_top,
                 own_bottom,

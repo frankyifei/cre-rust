@@ -47,6 +47,9 @@ pub(crate) struct LineSpan {
     /// page starts here so the previous page is clipped below the last glyph's
     /// ink.
     pub(crate) ink_top: f32,
+    /// Bottom of the line's painted ink. A descender can reach below the
+    /// metric `bottom`; the page's paint window must still contain it.
+    pub(crate) ink_bottom: f32,
     pub(crate) has_text: bool,
 }
 
@@ -72,17 +75,20 @@ pub(crate) struct PageGeometry {
 /// `own_top`/`own_bottom` with its own tolerance.
 pub(crate) const PAGE_EPS: f32 = 0.5;
 
-/// One page: where page-local coordinates start, the lines it owns, and the
-/// band it paints.
+/// One page: where page-local coordinates start, the lines it owns, the window
+/// text boxes use, and the band the rasteriser clips to.
 ///
 /// Invariants `paginate` guarantees (asserted in the property tests):
 ///
 /// - own windows are contiguous: `own_bottom[k] == own_top[k + 1]`, and the
 ///   last page ends at `origin + page_height - margin_bottom`;
-/// - paint windows are contiguous the same way, so no pixel belongs to two
-///   pages and none is dropped;
+/// - paint and clip windows are both contiguous the same way, so no pixel
+///   belongs to two pages and none is dropped;
 /// - `paint_top >= own_top`; a page that begins at an image or a forced break
 ///   has them equal;
+/// - `clip_top >= own_top`, `clip_bottom >= clip_top`, and every text line a
+///   page owns has its ink inside `[clip_top, clip_bottom]` where the next
+///   page's first ink leaves room for it;
 /// - every line is owned by exactly one page (`y + PAGE_EPS` decides, so a
 ///   line sitting exactly on a boundary belongs to the later page only).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,8 +97,16 @@ pub(crate) struct PageWindow {
     pub(crate) origin: f32,
     pub(crate) own_top: f32,
     pub(crate) own_bottom: f32,
+    /// Window for text boxes and hit-testing: the page's content clipped to the
+    /// lines it owns. It never grows to cover glyph ink outside the line box.
     pub(crate) paint_top: f32,
     pub(crate) paint_bottom: f32,
+    /// Window the rasteriser clips to. It usually equals the paint window; at
+    /// a boundary where the page above owns a descender, that page's
+    /// `clip_bottom` grows down and this page's `clip_top` starts below its
+    /// `paint_top`, so the ink is painted once.
+    pub(crate) clip_top: f32,
+    pub(crate) clip_bottom: f32,
 }
 
 impl PageWindow {
@@ -108,12 +122,9 @@ impl PageWindow {
         y + PAGE_EPS >= self.own_top
     }
 
-    /// The paint window in page-local coordinates.
-    pub(crate) fn local_paint(&self) -> (f32, f32) {
-        (
-            self.paint_top - self.origin,
-            self.paint_bottom - self.origin,
-        )
+    /// The rasteriser's clip window in page-local coordinates.
+    pub(crate) fn local_clip(&self) -> (f32, f32) {
+        (self.clip_top - self.origin, self.clip_bottom - self.origin)
     }
 
     /// The single page of a fixed-layout chunk, which is never paginated:
@@ -127,6 +138,8 @@ impl PageWindow {
             own_bottom: bottom,
             paint_top: 0.0,
             paint_bottom: bottom,
+            clip_top: 0.0,
+            clip_bottom: bottom,
         }
     }
 
@@ -161,6 +174,8 @@ impl StartDraft {
             own_bottom,
             paint_top: self.paint_top,
             paint_bottom,
+            clip_top: self.paint_top,
+            clip_bottom: paint_bottom,
         }
     }
 }
@@ -521,7 +536,60 @@ pub(crate) fn paginate(
             Next::Block(index) => paginator.on_block(&blocks[index]),
         }
     }
-    paginator.finish()
+    let mut windows = paginator.finish();
+    keep_owned_ink_inside_clip(&mut windows, lines, blocks);
+    windows
+}
+
+/// Grows each shared raster clip until the last text line the page above owns
+/// keeps its descender.
+///
+/// A page that starts at a forced break or at a block begins at a *metric*
+/// coordinate (the previous line's box bottom, an element's top). Glyph ink can
+/// reach below that box bottom, and clip windows are contiguous, so clipping
+/// there cut the descender off one page and painted the remainder at the top of
+/// the next. Page ownership (`own_top`/`own_bottom`) and the text-box paint
+/// window are deliberately left alone: only the clip the rasteriser uses moves.
+///
+/// The boundary stops at the next page's first painted ink or block top, so the
+/// descender is not traded for a clipped ascender on the next page. A boundary
+/// that cannot satisfy both (truly overlapping content) is left where it was.
+fn keep_owned_ink_inside_clip(
+    windows: &mut [PageWindow],
+    lines: &[LineSpan],
+    blocks: &[BlockSpan],
+) {
+    for index in 0..windows.len().saturating_sub(1) {
+        let page = windows[index];
+        let last_ink = lines
+            .iter()
+            .filter(|line| line.has_text && page.owns_top(line.top))
+            .map(|line| line.ink_bottom)
+            .fold(f32::NEG_INFINITY, f32::max);
+        if !last_ink.is_finite() {
+            continue;
+        }
+        let next = windows[index + 1];
+        let next_line_ink = lines
+            .iter()
+            .filter(|line| line.has_text && next.owns_top(line.top))
+            .map(|line| line.ink_top)
+            .fold(f32::INFINITY, f32::min);
+        let next_block_top = blocks
+            .iter()
+            .filter(|block| next.owns_top(block.top))
+            .map(|block| block.top)
+            .fold(f32::INFINITY, f32::min);
+        let limit = next_line_ink.min(next_block_top);
+        if !limit.is_finite() {
+            continue;
+        }
+        let boundary = page.clip_bottom.max(last_ink).min(limit);
+        if boundary > page.clip_bottom && boundary <= next.paint_bottom {
+            windows[index].clip_bottom = boundary;
+            windows[index + 1].clip_top = boundary;
+        }
+    }
 }
 
 /// A page start at a clip top that is also its own top (forced breaks, image
@@ -622,6 +690,7 @@ mod tests {
                                     bottom: top + height,
                                     full_box_bottom: top + height + line.ink_gap,
                                     ink_top: top + line.ink_gap,
+                                    ink_bottom: top + height + line.ink_gap,
                                     has_text: line.has_text,
                                 });
                                 let next = generated.get(index + 1);
@@ -689,6 +758,8 @@ mod tests {
             own_bottom,
             paint_top,
             paint_bottom,
+            clip_top: paint_top,
+            clip_bottom: paint_bottom,
         }
     }
 
@@ -699,6 +770,7 @@ mod tests {
             bottom: top + height,
             full_box_bottom: top + height,
             ink_top: top,
+            ink_bottom: top + height,
             has_text: true,
         }
     }
@@ -774,6 +846,77 @@ mod tests {
         );
     }
 
+    /// A forced break (a new spine section) starts at the previous line's
+    /// metric bottom. A descender can reach below it; the page above must keep
+    /// those pixels instead of having them painted at the top of the next page.
+    #[test]
+    fn a_forced_break_keeps_the_previous_lines_descender() {
+        let geometry = PageGeometry {
+            page_height: 100.0,
+            margin_top: 10.0,
+            margin_bottom: 10.0,
+        };
+        let lines = vec![
+            LineSpan {
+                top: 0.0,
+                visual_top: 0.0,
+                bottom: 20.0,
+                full_box_bottom: 20.0,
+                ink_top: 0.0,
+                ink_bottom: 20.0,
+                has_text: true,
+            },
+            LineSpan {
+                top: 20.0,
+                visual_top: 20.0,
+                bottom: 40.0,
+                full_box_bottom: 46.0,
+                ink_top: 20.0,
+                ink_bottom: 46.0,
+                has_text: true,
+            },
+            // The next section opens with an empty line box; it paints
+            // nothing, so it must not limit the boundary.
+            LineSpan {
+                top: 40.0,
+                visual_top: 40.0,
+                bottom: 46.0,
+                full_box_bottom: 46.0,
+                ink_top: 40.0,
+                ink_bottom: 46.0,
+                has_text: false,
+            },
+            LineSpan {
+                top: 46.0,
+                visual_top: 46.0,
+                bottom: 66.0,
+                full_box_bottom: 66.0,
+                ink_top: 52.0,
+                ink_bottom: 66.0,
+                has_text: true,
+            },
+        ];
+        let windows = paginate(&lines, &[], &[40.0], geometry);
+        assert_eq!(windows.len(), 2);
+        assert_eq!(
+            windows[1].own_top, 40.0,
+            "ownership still follows the metric line top"
+        );
+        assert_eq!(
+            windows[0].paint_bottom, 40.0,
+            "text boxes still end at the forced break"
+        );
+        assert_eq!(
+            windows[0].clip_bottom, 46.0,
+            "the descender must stay on the page that owns the line"
+        );
+        assert_eq!(
+            windows[1].clip_top, windows[0].clip_bottom,
+            "clip windows must stay contiguous"
+        );
+        assert!(windows[1].clip_top <= lines[3].ink_top);
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig { cases: 200, ..ProptestConfig::default() })]
 
@@ -794,10 +937,16 @@ mod tests {
                     "own windows must meet: {:?}", windows);
                 prop_assert!((pair[0].paint_bottom - pair[1].paint_top).abs() < 1e-4,
                     "paint windows must meet: {:?}", windows);
+                prop_assert!((pair[0].clip_bottom - pair[1].clip_top).abs() < 1e-4,
+                    "clip windows must meet: {:?}", windows);
             }
             for w in &windows {
                 prop_assert!(w.paint_top >= w.own_top,
                     "a page cannot paint above its own window: {:?}", windows);
+                prop_assert!(w.clip_top >= w.own_top,
+                    "a page cannot clip above its own window: {:?}", windows);
+                prop_assert!(w.clip_bottom >= w.clip_top,
+                    "clip window must not invert: {:?}", windows);
                 prop_assert!(w.own_bottom >= w.own_top,
                     "own window must not invert: {:?}", windows);
             }

@@ -30,6 +30,9 @@ pub struct InlineLine {
     /// Top of the line's actual glyph ink: the selection box starts here,
     /// measured from the glyphs the line contains, in any script.
     pub ink_top: f32,
+    /// Bottom of the line's actual glyph ink. A descender can reach below the
+    /// metric line box, so this is not `bottom`.
+    pub ink_bottom: f32,
     /// Selection box bottom: the next line's ink top, so a paragraph's boxes
     /// tile; the last line of a block uses the metric line height.
     pub select_bottom: f32,

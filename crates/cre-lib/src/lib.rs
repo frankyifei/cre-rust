@@ -307,6 +307,9 @@ pub(crate) struct LineBox {
     /// here, and a text page's paint window too, so the page above is not
     /// clipped through a descender.
     pub(crate) ink_top: f32,
+    /// Bottom of the line's actual glyph ink. A descender can reach below the
+    /// metric line box, so this is not `bottom`.
+    pub(crate) ink_bottom: f32,
     /// Bottom of the selection box: the next line's `ink_top`, so adjacent
     /// boxes meet exactly; the last line of a block uses the metric line
     /// height instead.
