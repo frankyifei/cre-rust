@@ -12,7 +12,9 @@ mod bridge_helpers;
 pub(crate) use bridge_helpers::*;
 mod ffi;
 
-pub(crate) use ffi::{GAMMA_INDEX, find_font_face, gamma_level_for_index};
+pub(crate) use ffi::{
+    GAMMA_INDEX, find_font_face, font_family_paths, font_family_style_paths, gamma_level_for_index,
+};
 
 pub(crate) const CREDOC: &[u8] = b"credocument\0";
 pub(crate) const CREIMAGE: &[u8] = b"creimage\0";
@@ -582,14 +584,22 @@ impl Doc {
 
     fn fallback_font_paths(&self) -> Vec<PathBuf> {
         let mut paths: Vec<PathBuf> = Vec::new();
+        let mut push = |path: PathBuf| {
+            if !paths.iter().any(|existing| existing == &path) {
+                paths.push(path);
+            }
+        };
+        // The selected family's other faces (bold, italic, bold-italic, and
+        // every weight for the weight slider). Without them CSS bold has no
+        // face to select and silently draws the regular one.
+        for path in font_family_paths(&self.font_face) {
+            push(path);
+        }
         // KOReader always assigns the `math` family (FreeSerif by default, or
-        // whatever the user picked in the font-family menu). Put it first so
-        // the MATH-capable font is found before other fallbacks and used for
-        // math content, like Chromium's `math { font-family: math }`.
-        if let Some(math_path) = self.math_font_path()
-            && !paths.iter().any(|path| path == &math_path)
-        {
-            paths.push(math_path);
+        // whatever the user picked in the font-family menu). Add its face so
+        // the MathML rewrite can find the MATH table in the loaded fonts.
+        if let Some(math_path) = self.math_font_path() {
+            push(math_path);
         }
         let value = self
             .properties
@@ -597,10 +607,10 @@ impl Doc {
             .cloned()
             .unwrap_or(String::new());
         for name in value.split('|') {
-            if let Some(face) = find_font_face(name, false, false)
-                && !paths.iter().any(|path| path == &face.path)
-            {
-                paths.push(face.path.clone());
+            // Fallback families only need the four reader styles; loading
+            // every weight of a large CJK family would map many extra files.
+            for path in font_family_style_paths(name) {
+                push(path);
             }
         }
         paths

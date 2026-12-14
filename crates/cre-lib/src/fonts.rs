@@ -337,6 +337,44 @@ pub fn available_weights(faces: &[FontFace], name: &str) -> Vec<i32> {
     weights
 }
 
+/// Files that hold a face of `name`'s family, one path per file.
+///
+/// A family spreads its regular, bold and italic faces over separate files
+/// (a TTC/OTC is one file and already registers every face). Loading them all
+/// is what lets `font-weight: bold` select a real bold face instead of falling
+/// back to the regular one.
+pub fn family_face_paths(faces: &[FontFace], name: &str) -> Vec<PathBuf> {
+    let Some(anchor) = select_font_face(faces, name, false, false) else {
+        return Vec::new();
+    };
+    let family = normalize_face_name(&anchor.family);
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for face in faces {
+        if normalize_face_name(&face.family) == family && !paths.contains(&face.path) {
+            paths.push(face.path.clone());
+        }
+    }
+    paths
+}
+
+/// Files that hold the regular/bold upright/italic faces of `name`'s family.
+///
+/// Fallback families do not need every one of their weights; the reader only
+/// asks them for normal and bold text, upright and italic. Picking those four
+/// faces keeps a long fallback list (CJK fonts are tens of megabytes each)
+/// from mapping every weight of every family.
+pub fn family_style_paths(faces: &[FontFace], name: &str) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+        if let Some(face) = select_font_face(faces, name, bold, italic)
+            && !paths.contains(&face.path)
+        {
+            paths.push(face.path.clone());
+        }
+    }
+    paths
+}
+
 /// One weight a family lacks exactly, so a face was relabelled to fill it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WeightUpdate {
@@ -408,6 +446,17 @@ impl FontRegistry {
 
     pub fn weights(&self, name: &str) -> Vec<i32> {
         available_weights(&self.faces, name)
+    }
+
+    /// Every face file of `name`'s family; see [`family_face_paths`].
+    pub fn family_face_paths(&self, name: &str) -> Vec<PathBuf> {
+        family_face_paths(&self.faces, name)
+    }
+
+    /// The four regular/bold upright/italic face files; see
+    /// [`family_style_paths`].
+    pub fn family_style_paths(&self, name: &str) -> Vec<PathBuf> {
+        family_style_paths(&self.faces, name)
     }
 
     /// Records the reader's preference for one family.
@@ -622,6 +671,43 @@ mod tests {
         let italic = select_font_face(&faces, "Cre Serif", false, true).expect("italic");
         assert_eq!((italic.weight, italic.italic), (400, true));
         assert!(select_font_face(&faces, "Missing", false, false).is_none());
+    }
+
+    #[test]
+    fn family_paths_include_every_face_and_the_reader_styles() {
+        let mut regular_italic = face("Cre Serif", 400, true);
+        regular_italic.path = PathBuf::from("/fonts/Cre Serif-400i.ttf");
+        let mut bold_italic = face("Cre Serif", 700, true);
+        bold_italic.path = PathBuf::from("/fonts/Cre Serif-700i.ttf");
+        let faces = vec![
+            face("Cre Serif", 400, false),
+            face("Cre Serif", 700, false),
+            face("Cre Serif", 900, false),
+            regular_italic,
+            bold_italic,
+            face("Other", 700, false),
+        ];
+        // The weight slider may ask for 900, so every face file is listed.
+        let all = family_face_paths(&faces, "cre serif");
+        assert_eq!(all.len(), 5);
+        assert!(
+            all.iter()
+                .all(|path| path.to_string_lossy().contains("Cre Serif"))
+        );
+        // Fallbacks only need regular/bold, upright/italic; 900 is not one.
+        let styles = family_style_paths(&faces, "Cre Serif");
+        assert_eq!(styles.len(), 4);
+        assert!(
+            !styles
+                .iter()
+                .any(|path| path.to_string_lossy().contains("900"))
+        );
+
+        // A regular-only family has one file for every requested style.
+        let solo = vec![face("Cre Solo", 400, false)];
+        assert_eq!(family_face_paths(&solo, "Cre Solo").len(), 1);
+        assert_eq!(family_style_paths(&solo, "Cre Solo").len(), 1);
+        assert!(family_face_paths(&solo, "Missing").is_empty());
     }
 
     #[test]

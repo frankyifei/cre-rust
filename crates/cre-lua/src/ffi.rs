@@ -84,6 +84,22 @@ pub(crate) fn find_font_face(name: &str, bold: bool, italic: bool) -> Option<Fon
         .and_then(|registry| registry.resolve(name, bold, italic))
 }
 
+/// Every face file of the named family (see [`cre_lib::fonts::family_face_paths`]).
+pub(crate) fn font_family_paths(name: &str) -> Vec<PathBuf> {
+    fonts()
+        .lock()
+        .map(|registry| registry.family_face_paths(name))
+        .unwrap_or_default()
+}
+
+/// The regular/bold upright/italic face files of the named family.
+pub(crate) fn font_family_style_paths(name: &str) -> Vec<PathBuf> {
+    fonts()
+        .lock()
+        .map(|registry| registry.family_style_paths(name))
+        .unwrap_or_default()
+}
+
 fn font_families() -> Vec<String> {
     fonts()
         .lock()
