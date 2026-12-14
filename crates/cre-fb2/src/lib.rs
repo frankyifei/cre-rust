@@ -13,6 +13,8 @@ pub struct Fb2Book {
     pub binary: HashMap<String, Vec<u8>>,
     /// Binary key of the picture `<coverpage>` names, if the book has one.
     pub cover_image: Option<String>,
+    /// Root `<stylesheet type="text/css">` blocks, applied ahead of the book.
+    pub stylesheets: Vec<String>,
     pub fb2_xml: String,
 }
 
@@ -45,6 +47,19 @@ impl Fb2Book {
         let mut description = None;
         let mut binary = HashMap::new();
         let mut cover_image = None;
+        let mut stylesheets = Vec::new();
+
+        for sheet in root.children().filter(|n| n.has_tag_name("stylesheet")) {
+            if sheet
+                .attribute("type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("text/css"))
+            {
+                let css = sheet.text().unwrap_or("").trim();
+                if !css.is_empty() {
+                    stylesheets.push(css.to_string());
+                }
+            }
+        }
 
         if let Some(desc) = root.children().find(|n| n.has_tag_name("description")) {
             if let Some(ti) = desc.children().find(|n| n.has_tag_name("title-info")) {
@@ -103,6 +118,7 @@ impl Fb2Book {
             description,
             binary,
             cover_image,
+            stylesheets,
             fb2_xml: xml.to_string(),
         })
     }
@@ -130,12 +146,28 @@ h1,h2,h3,h4,h5,h6 {{ font-family: sans-serif; }}
 blockquote {{ border-left: 3px solid #888; padding-left: 1em; margin: 1em 0; font-style: italic; }}
 .cre-author {{ font-style: italic; text-align: right; }}
 .cre-annotation {{ background: #f0f0f0; padding: 0.5em; margin-bottom: 1em; }}
-.poem {{ font-style: normal; }}",
+.poem {{ font-style: normal; }}
+.stanza {{ margin: 0.6em 0; }}
+.cre-v {{ margin: 0; }}
+table {{ border-collapse: collapse; }}
+td, th {{ padding: 0.2em 0.4em; vertical-align: top; }}
+th {{ font-weight: bold; }}",
             cre_book::css::FONT_SIZE, opts.line_height, opts.margin_y, opts.margin_x,
         );
+        let book_css = self
+            .stylesheets
+            .iter()
+            .map(|css| escape_style_end(css))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let book_style = if book_css.is_empty() {
+            String::new()
+        } else {
+            format!("<style>{book_css}</style>")
+        };
         let title_html = escape_html(self.title.as_deref().unwrap_or(""));
         format!(
-            "<!DOCTYPE html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{title_html}</title><style>{css}</style></head><body>",
+            "<!DOCTYPE html><html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{title_html}</title><style>{css}</style>{book_style}</head><body>",
             self.language.as_deref().unwrap_or("und"),
         )
     }
@@ -417,7 +449,7 @@ impl<'a> RenderState<'a> {
             None => element_id_attr(node),
         };
         let inner = self.inline_html(node);
-        format!("<p{id_attr}>{inner}</p>")
+        format!("<p{id_attr}{}>{inner}</p>", element_style_attr(node))
     }
 
     fn subtitle_html(&mut self, node: roxmltree::Node, depth: usize) -> String {
@@ -438,7 +470,10 @@ impl<'a> RenderState<'a> {
         let level = self.push_heading();
         let inner = self.inline_html(node);
         self.pop_heading();
-        format!("<h{level} class=\"cre-subtitle\"{id_attr}>{inner}</h{level}>")
+        format!(
+            "<h{level} class=\"cre-subtitle\"{id_attr}{}>{inner}</h{level}>",
+            element_style_attr(node)
+        )
     }
 
     fn section_html(&mut self, node: roxmltree::Node, depth: usize) -> String {
@@ -471,7 +506,12 @@ impl<'a> RenderState<'a> {
         }
         let name = node.tag_name().name();
         match name {
-            "p" => format!("<p{}>{}</p>", element_id_attr(node), self.inline_html(node)),
+            "p" => format!(
+                "<p{}{}>{}</p>",
+                element_id_attr(node),
+                element_style_attr(node),
+                self.inline_html(node)
+            ),
             "empty-line" => "<br/><br/>".to_string(),
             "title" => {
                 let level = self.push_heading();
@@ -484,10 +524,46 @@ impl<'a> RenderState<'a> {
                 let inner = self.inline_html(node);
                 self.pop_heading();
                 format!(
-                    "<h{level} class=\"cre-subtitle\"{}>{inner}</h{level}>",
-                    element_id_attr(node)
+                    "<h{level} class=\"cre-subtitle\"{}{}>{inner}</h{level}>",
+                    element_id_attr(node),
+                    element_style_attr(node)
                 )
             }
+            // Poem verse line: a block of its own, or every line of a stanza
+            // would run together on one row.
+            "v" => format!(
+                "<div class=\"cre-v\"{}>{}</div>",
+                element_id_attr(node),
+                self.inline_html(node)
+            ),
+            // Named inline style (`<style name="...">`); the matching rules
+            // come from the book's `<stylesheet>` or the reader's CSS.
+            "style" => {
+                let style_name = node.attribute("name").unwrap_or("").trim();
+                let inner = self.inline_html(node);
+                if style_name.is_empty() {
+                    inner
+                } else {
+                    format!("<span class=\"{}\">{inner}</span>", escape_html(style_name))
+                }
+            }
+            "table" => format!(
+                "<table{}{}>{}</table>",
+                element_id_attr(node),
+                element_style_attr(node),
+                self.inline_html(node)
+            ),
+            "tr" => {
+                let align = match node.attribute("align") {
+                    Some("left" | "right" | "center") => {
+                        format!(" align=\"{}\"", node.attribute("align").unwrap_or(""))
+                    }
+                    _ => String::new(),
+                };
+                format!("<tr{align}>{}</tr>", self.inline_html(node))
+            }
+            "th" => format!("<th{}>{}</th>", cell_attrs(node), self.inline_html(node)),
+            "td" => format!("<td{}>{}</td>", cell_attrs(node), self.inline_html(node)),
             "cite" => format!(
                 "<blockquote{}>{}</blockquote>",
                 element_id_attr(node),
@@ -532,12 +608,24 @@ impl<'a> RenderState<'a> {
                     return String::new();
                 }
                 let src = escape_html(&encode_path(&key));
-                if self.binary.contains_key(&key) {
-                    format!("<img src=\"cre://binary/{src}\" alt=\"\">")
-                } else {
-                    let alt = escape_html(&format!("[missing image: {key}]"));
-                    format!("<img src=\"cre://binary/{src}\" alt=\"{alt}\">")
-                }
+                let alt = attr_local(node, "alt")
+                    .filter(|alt| !alt.trim().is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        if self.binary.contains_key(&key) {
+                            String::new()
+                        } else {
+                            format!("[missing image: {key}]")
+                        }
+                    });
+                let title = attr_local(node, "title")
+                    .filter(|title| !title.trim().is_empty())
+                    .map(|title| format!(" title=\"{}\"", escape_html(title)))
+                    .unwrap_or_default();
+                format!(
+                    "<img src=\"cre://binary/{src}\" alt=\"{}\"{title}>",
+                    escape_html(&alt)
+                )
             }
             "epigraph" => format!(
                 "<blockquote class=\"epigraph\"{}>{}</blockquote>",
@@ -563,6 +651,55 @@ fn element_id_attr(node: roxmltree::Node) -> String {
         Some(id) => format!(" id=\"{}\"", escape_html(id)),
         None => String::new(),
     }
+}
+
+/// The FB2 `style` attribute on `<p>`, `<subtitle>`, `<table>` and cells.
+fn element_style_attr(node: roxmltree::Node) -> String {
+    match node.attribute("style") {
+        Some(style) if !style.trim().is_empty() => {
+            format!(" style=\"{}\"", escape_html(style))
+        }
+        _ => String::new(),
+    }
+}
+
+/// Attributes of a `<td>`/`<th>`: id, spans, alignment enums and style.
+fn cell_attrs(node: roxmltree::Node) -> String {
+    let mut out = element_id_attr(node);
+    for attr in ["colspan", "rowspan"] {
+        if let Some(value) = node.attribute(attr)
+            && !value.is_empty()
+            && value.chars().all(|c| c.is_ascii_digit())
+        {
+            out.push_str(&format!(" {attr}=\"{}\"", escape_html(value)));
+        }
+    }
+    if let Some(align @ ("left" | "right" | "center")) = node.attribute("align") {
+        out.push_str(&format!(" align=\"{align}\""));
+    }
+    if let Some(valign @ ("top" | "middle" | "bottom")) = node.attribute("valign") {
+        out.push_str(&format!(" valign=\"{valign}\""));
+    }
+    out.push_str(&element_style_attr(node));
+    out
+}
+
+/// Keeps a book stylesheet from closing the `<style>` element it is inlined
+/// into; CSS never needs a literal `</style`.
+fn escape_style_end(css: &str) -> String {
+    let lower = css.to_ascii_lowercase();
+    let mut out = String::with_capacity(css.len());
+    let mut last = 0;
+    let mut search = 0;
+    while let Some(found) = lower[search..].find("</style") {
+        let at = search + found;
+        out.push_str(&css[last..at]);
+        out.push_str("<\\/style");
+        last = at + "</style".len();
+        search = last;
+    }
+    out.push_str(&css[last..]);
+    out
 }
 
 fn body_node_to_html(node: roxmltree::Node) -> String {
@@ -855,6 +992,56 @@ mod tests {
             .unwrap();
         let titles: Vec<&str> = toc.iter().map(|item| item.title.as_str()).collect();
         assert_eq!(titles, ["Contents", "Chapter 1 A NUMBER"]);
+    }
+
+    #[test]
+    fn schema_blocks_tables_verse_and_named_styles() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<FictionBook xmlns="http://www.gribnau.de/Books/FictionBook/2">
+  <stylesheet type="text/css">.accent { color: red; }</stylesheet>
+  <description><title-info><book-title>Schema Test</book-title><lang>en</lang></title-info></description>
+  <body>
+    <section>
+      <poem><stanza><v>line one</v><v>line two</v></stanza></poem>
+      <table id="t" style="width: 100%">
+        <tr align="center"><th colspan="2">Head</th></tr>
+        <tr><td rowspan="2" align="right" valign="bottom" style="color: red">A</td><td>B</td></tr>
+      </table>
+      <p style="text-align: center"><style name="accent">hi</style></p>
+      <p><image href="none.png" alt="a picture" title="caption"/></p>
+    </section>
+  </body>
+</FictionBook>"#;
+        let book = Fb2Book::from_xml(xml).unwrap();
+        let html = book.to_html(&Fb2HtmlOptions::default()).unwrap();
+        assert!(
+            html.contains("<style>.accent { color: red; }</style>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<div class=\"cre-v\">line one</div>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<table id=\"t\" style=\"width: 100%\">"),
+            "{html}"
+        );
+        assert!(html.contains("<tr align=\"center\">"), "{html}");
+        assert!(html.contains("<th colspan=\"2\">Head</th>"), "{html}");
+        assert!(
+            html.contains(
+                "<td rowspan=\"2\" align=\"right\" valign=\"bottom\" style=\"color: red\">A</td>"
+            ),
+            "{html}"
+        );
+        assert!(html.contains("<p style=\"text-align: center\">"), "{html}");
+        assert!(html.contains("<span class=\"accent\">hi</span>"), "{html}");
+        assert!(
+            html.contains(
+                "<img src=\"cre://binary/none.png\" alt=\"a picture\" title=\"caption\">"
+            ),
+            "{html}"
+        );
     }
 
     #[test]
