@@ -197,9 +197,9 @@ th {{ font-weight: bold; }}",
             let section_id = format!("fb2-body-{index}");
             // Notes and comments are reached through links, not by reading
             // front to back; they would only crowd the table of contents.
-            state.toc_enabled = !matches!(name, "notes" | "comments");
-            state.heading_run = 0;
-            if state.toc_enabled
+            let body_in_toc = !matches!(name, "notes" | "comments");
+            state.begin_body(body_in_toc);
+            if body_in_toc
                 && let Some(title) = body
                     .children()
                     .find(|n| n.has_tag_name("title"))
@@ -340,6 +340,13 @@ impl<'a> RenderState<'a> {
             heading_run: 0,
             block_start: true,
         }
+    }
+
+    /// Resets the state for a new `<body>` and says whether its headings join
+    /// the table of contents.
+    fn begin_body(&mut self, toc_enabled: bool) {
+        self.toc_enabled = toc_enabled;
+        self.heading_run = 0;
     }
 
     fn push_heading(&mut self) -> u32 {
@@ -705,7 +712,7 @@ fn escape_style_end(css: &str) -> String {
 fn body_node_to_html(node: roxmltree::Node) -> String {
     let empty = HashMap::new();
     let mut state = RenderState::new(&empty);
-    state.toc_enabled = false;
+    state.begin_body(false);
     state.blocks_html(node, 0)
 }
 
