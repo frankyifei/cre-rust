@@ -454,7 +454,6 @@ dependencies = [
  "base64",
  "cre-resource",
  "image",
- "libc",
  "percent-encoding",
  "regex",
 ]
