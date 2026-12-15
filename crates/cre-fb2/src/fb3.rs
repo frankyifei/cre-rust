@@ -106,7 +106,7 @@ impl Fb3Book {
             let Some(key) = package.resolve(&target) else {
                 continue;
             };
-            let Some(bytes) = package.entries.get(&key) else {
+            let Some(bytes) = package.bytes_for_key(&key) else {
                 continue;
             };
             let rel_is_image = rel_type_ends(&rel.rel_type, "/relationships/image");
@@ -121,12 +121,12 @@ impl Fb3Book {
 
         // Every picture in the package is addressable by its path too, for
         // producers that write `<img src="img/foo.png">` without a rel id.
-        for (key, bytes) in &package.entries {
+        for (key, bytes) in package.iter() {
             let typed_image = package
                 .content_type(key)
                 .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("image/"));
             if typed_image || looks_like_image(bytes) {
-                needed.insert(key.clone());
+                needed.insert(key.to_string());
             }
         }
 
@@ -134,12 +134,12 @@ impl Fb3Book {
             .iter()
             .find(|rel| rel_type_ends(&rel.rel_type, "/metadata/thumbnail"))
             .and_then(|rel| package.resolve(&resolve_target("", &rel.target)))
-            .filter(|key| package.entries.contains_key(key));
+            .filter(|key| package.has_entry(key));
         if let Some(key) = &cover_image {
             needed.insert(key.clone());
         }
 
-        let mut entries = package.entries;
+        let mut entries = package.into_entries();
         let mut binary = HashMap::new();
         for key in needed {
             if let Some(bytes) = entries.remove(&key) {
@@ -497,7 +497,35 @@ impl Package {
 
     fn entry(&self, path: &str) -> Option<&[u8]> {
         let key = self.resolve(path)?;
-        self.entries.get(&key).map(Vec::as_slice)
+        self.bytes_for_key(&key)
+    }
+
+    /// Bytes for an exact canonical key, without another path lookup.
+    fn bytes_for_key(&self, key: &str) -> Option<&[u8]> {
+        self.entries.get(key).map(Vec::as_slice)
+    }
+
+    /// Whether an exact canonical key exists.
+    fn has_entry(&self, key: &str) -> bool {
+        self.entries.contains_key(key)
+    }
+
+    /// Every `(canonical path, bytes)` pair in the package.
+    fn iter(&self) -> impl Iterator<Item = (&str, &[u8])> + '_ {
+        self.entries
+            .iter()
+            .map(|(key, bytes)| (key.as_str(), bytes.as_slice()))
+    }
+
+    /// Canonical keys of every entry, for fallback scans.
+    fn keys(&self) -> impl Iterator<Item = &str> + '_ {
+        self.entries.keys().map(String::as_str)
+    }
+
+    /// Consumes the package, handing back the entry table so callers can move
+    /// picture bytes out without cloning them.
+    fn into_entries(self) -> HashMap<String, Vec<u8>> {
+        self.entries
     }
 
     fn content_type(&self, path: &str) -> Option<&str> {
@@ -520,8 +548,7 @@ impl Package {
             .iter()
             .find(|(_, value)| value.eq_ignore_ascii_case(content_type))
             .map(|(part, _)| part.clone())?;
-        self.resolve(&part)
-            .filter(|key| self.entries.contains_key(key))
+        self.resolve(&part).filter(|key| self.has_entry(key))
     }
 }
 
@@ -559,7 +586,7 @@ fn find_description(package: &Package, root_rels: &[Relationship]) -> Result<Str
     {
         let target = resolve_target("", &rel.target);
         if let Some(key) = package.resolve(&target)
-            && package.entries.contains_key(&key)
+            && package.has_entry(&key)
         {
             return Ok(key);
         }
@@ -567,16 +594,16 @@ fn find_description(package: &Package, root_rels: &[Relationship]) -> Result<Str
     if let Some(key) = package.override_for(CONTENT_TYPE_DESCRIPTION) {
         return Ok(key);
     }
-    for key in package.entries.keys() {
+    for key in package.keys() {
         if key.to_ascii_lowercase().ends_with("description.xml") {
-            return Ok(key.clone());
+            return Ok(key.to_string());
         }
     }
-    for (key, bytes) in &package.entries {
+    for (key, bytes) in package.iter() {
         if let Some(text) = xml_text(bytes)
             && text.contains("<fb3-description")
         {
-            return Ok(key.clone());
+            return Ok(key.to_string());
         }
     }
     bail!("not a FictionBook3 package: no fb3-description part")
@@ -594,7 +621,7 @@ fn find_body(package: &Package, description_path: &str) -> Result<String> {
     {
         let target = resolve_target(description_path, &rel.target);
         if let Some(key) = package.resolve(&target)
-            && package.entries.contains_key(&key)
+            && package.has_entry(&key)
         {
             return Ok(key);
         }
@@ -602,19 +629,19 @@ fn find_body(package: &Package, description_path: &str) -> Result<String> {
     if let Some(key) = package.override_for(CONTENT_TYPE_BODY) {
         return Ok(key);
     }
-    for key in package.entries.keys() {
+    for key in package.keys() {
         if package
             .content_type(key)
             .is_some_and(|ct| ct.eq_ignore_ascii_case(CONTENT_TYPE_BODY))
         {
-            return Ok(key.clone());
+            return Ok(key.to_string());
         }
     }
-    for (key, bytes) in &package.entries {
+    for (key, bytes) in package.iter() {
         if let Some(text) = xml_text(bytes)
             && text.contains("<fb3-body")
         {
-            return Ok(key.clone());
+            return Ok(key.to_string());
         }
     }
     bail!("not a FictionBook3 package: no fb3-body part")
