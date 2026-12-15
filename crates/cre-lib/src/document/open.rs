@@ -287,49 +287,81 @@ impl Document {
                 document.embedded_fonts_flag = embedded_fonts_flag;
                 Ok(document)
             }
-            DocumentFormat::Fb2 => {
-                let mut book = if detected.storage == Storage::Zip {
-                    let main = open_zip_main(path, ZipKind::Fb2)?;
-                    Fb2Book::from_bytes(&main.bytes)?
-                } else {
-                    Fb2Book::open(path)?
-                };
-                let metadata = DocumentMetadata {
-                    format,
-                    title: book.title.clone(),
-                    creator: book.creator.clone(),
-                    language: book.language.clone(),
-                    series: None,
-                    description: book.description.clone(),
-                    keywords: None,
-                    identifiers: book.isbn.clone().map(|isbn| format!("ISBN: {isbn}")),
-                    item_count: book.binary.len(),
-                };
-                let html_options = Fb2HtmlOptions::default();
-                let (body, fb2_toc) = book.to_body_html_with_toc(&html_options)?;
-                let raw_toc = fb2_toc
-                    .into_iter()
-                    .map(|item| RawTocItem {
-                        title: item.title,
-                        href: item.href,
-                        depth: item.depth,
-                    })
-                    .collect();
-                let head = book.html_head(&html_options);
-                // Move the pictures and the cover out instead of cloning a
-                // second copy of every base64-decoded image. The cover is the
-                // picture `<coverpage>` names, not whichever binary sorts first.
-                let cover_image = book.cover_image.take();
-                let binary = std::mem::take(&mut book.binary);
+            DocumentFormat::Fb2 | DocumentFormat::Fb3 => {
+                let (metadata, cover_image, binary, head, body, raw_toc) =
+                    if format == DocumentFormat::Fb2 {
+                        let mut book = if detected.storage == Storage::Zip {
+                            let main = open_zip_main(path, ZipKind::Fb2)?;
+                            Fb2Book::from_bytes(&main.bytes)?
+                        } else {
+                            Fb2Book::open(path)?
+                        };
+                        let metadata = DocumentMetadata {
+                            format,
+                            title: book.title.clone(),
+                            creator: book.creator.clone(),
+                            language: book.language.clone(),
+                            series: None,
+                            description: book.description.clone(),
+                            keywords: None,
+                            identifiers: book.isbn.clone().map(|isbn| format!("ISBN: {isbn}")),
+                            item_count: book.binary.len(),
+                        };
+                        let html_options = Fb2HtmlOptions::default();
+                        let (body, fb2_toc) = book.to_body_html_with_toc(&html_options)?;
+                        let raw_toc = fb2_toc
+                            .into_iter()
+                            .map(|item| RawTocItem {
+                                title: item.title,
+                                href: item.href,
+                                depth: item.depth,
+                            })
+                            .collect();
+                        let head = book.html_head(&html_options);
+                        // Move the pictures and the cover out instead of cloning a
+                        // second copy of every base64-decoded image. The cover is the
+                        // picture `<coverpage>` names, not whichever binary sorts first.
+                        let cover_image = book.cover_image.take();
+                        let binary = std::mem::take(&mut book.binary);
+                        // The parsed XML is no longer needed: drop it before the
+                        // layout so the book is not resident next to its chunks.
+                        drop(book);
+                        (metadata, cover_image, binary, head, body, raw_toc)
+                    } else {
+                        let mut book = Fb3Book::open(path)?;
+                        let metadata = DocumentMetadata {
+                            format,
+                            title: book.title.clone(),
+                            creator: book.creator.clone(),
+                            language: book.language.clone(),
+                            series: book.series.clone(),
+                            description: book.description.clone(),
+                            keywords: None,
+                            identifiers: book.isbn.clone().map(|isbn| format!("ISBN: {isbn}")),
+                            item_count: book.binary.len(),
+                        };
+                        let html_options = Fb3HtmlOptions::default();
+                        let (body, fb3_toc) = book.to_body_html_with_toc(&html_options)?;
+                        let raw_toc = fb3_toc
+                            .into_iter()
+                            .map(|item| RawTocItem {
+                                title: item.title,
+                                href: item.href,
+                                depth: item.depth,
+                            })
+                            .collect();
+                        let head = book.html_head(&html_options);
+                        let cover_image = book.cover_image.take();
+                        let binary = std::mem::take(&mut book.binary);
+                        drop(book);
+                        (metadata, cover_image, binary, head, body, raw_toc)
+                    };
                 let resources = MapResources::owned(binary);
                 let resource_source = ResourceSource::map(resources.clone());
                 let mut sink = ChunkSink::new();
                 stream_single_document_chunks(&head, &body, &resource_source, |html| {
                     sink.push(html)
                 })?;
-                // The parsed XML is no longer needed: drop it before the
-                // layout so the book is not resident next to its chunks.
-                drop(book);
                 drop(body);
                 Self::build_from_sources(
                     sink.sources,
@@ -837,8 +869,7 @@ impl Document {
                     source_bytes,
                 )
             }
-            DocumentFormat::Fb3
-            | DocumentFormat::Doc
+            DocumentFormat::Doc
             | DocumentFormat::Docx
             | DocumentFormat::Odt
             | DocumentFormat::Rtf

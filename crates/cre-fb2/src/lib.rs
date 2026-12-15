@@ -1,3 +1,7 @@
+mod fb3;
+
+pub use fb3::{Fb3Book, Fb3HtmlOptions, Fb3TocItem};
+
 use anyhow::{Context, Result, bail};
 use cre_book::html::{encode_path, escape_html, escape_text};
 use std::collections::HashMap;

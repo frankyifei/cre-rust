@@ -240,7 +240,7 @@ fn standalone_svg_renders_as_a_page() {
 fn unimplemented_registered_formats_return_stub_errors() {
     assert_missing_font();
     let dir = test_dir("stubs");
-    for extension in ["fb3", "doc", "docx", "docm", "odt", "rtf", "rtf.zip", "chm"] {
+    for extension in ["doc", "docx", "docm", "odt", "rtf", "rtf.zip", "chm"] {
         let path = dir.join(format!("book.{extension}"));
         std::fs::write(&path, b"not implemented yet").unwrap();
         let error = match Document::with_options(&path, &options()) {
@@ -252,4 +252,95 @@ fn unimplemented_registered_formats_return_stub_errors() {
             ".{extension}: unexpected error: {error}"
         );
     }
+}
+
+#[test]
+fn fb3_package_opens_and_renders() {
+    assert_missing_font();
+    let dir = test_dir("fb3");
+    let path = dir.join("sample.fb3");
+
+    let content_types = r#"<?xml version="1.0"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="png" ContentType="image/png"/>
+  <Default Extension="jpg" ContentType="image/jpeg"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/fb3/description.xml" ContentType="application/fb3-description+xml"/>
+  <Override PartName="/fb3/body.xml" ContentType="application/fb3-body+xml"/>
+</Types>"#;
+    let root_rels = r#"<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://www.fictionbook.org/FictionBook3/relationships/Book" Target="fb3/description.xml"/>
+</Relationships>"#;
+    let description = r#"<?xml version="1.0" encoding="UTF-8"?>
+<fb3-description xmlns="http://www.fictionbook.org/FictionBook3/description" id="b1" version="1.0">
+  <title><main>FB3 Fixture</main></title>
+  <fb3-relations><subject id="a1" link="author"><title><main>Jane Doe</main></title><first-name>Jane</first-name><last-name>Doe</last-name></subject></fb3-relations>
+  <lang>en</lang>
+  <annotation><p>An FB3 fixture.</p></annotation>
+</fb3-description>"#;
+    let description_rels = r#"<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://www.fictionbook.org/FictionBook3/relationships/body" Target="body.xml"/>
+</Relationships>"#;
+    let body = r#"<?xml version="1.0" encoding="UTF-8"?>
+<fb3-body xmlns="http://www.fictionbook.org/FictionBook3/body" id="h1">
+  <section id="sec-1">
+    <title><p>Chapter One</p></title>
+    <p>FB3-MARK first paragraph.</p>
+    <p>Second paragraph with <em>emphasis</em>.</p>
+    <p><img src="img1"/></p>
+  </section>
+</fb3-body>"#;
+    let body_rels = r#"<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="img1" Type="http://www.fictionbook.org/FictionBook3/relationships/image" Target="img/pic.jpg"/>
+</Relationships>"#;
+    let image = image::RgbImage::from_pixel(600, 400, image::Rgb([0, 0, 0]));
+    let mut jpeg = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
+    encoder
+        .encode(image.as_raw(), 600, 400, image::ExtendedColorType::Rgb8)
+        .unwrap();
+
+    write_zip(
+        &path,
+        &[
+            ("[Content_Types].xml", content_types.as_bytes()),
+            ("_rels/.rels", root_rels.as_bytes()),
+            ("fb3/description.xml", description.as_bytes()),
+            (
+                "fb3/_rels/description.xml.rels",
+                description_rels.as_bytes(),
+            ),
+            ("fb3/body.xml", body.as_bytes()),
+            ("fb3/_rels/body.xml.rels", body_rels.as_bytes()),
+            ("fb3/img/pic.jpg", jpeg.as_slice()),
+        ],
+    );
+
+    let mut doc = Document::with_options(&path, &options()).expect("open fb3");
+    assert_eq!(doc.metadata().format, DocumentFormat::Fb3);
+    assert_eq!(doc.metadata().title.as_deref(), Some("FB3 Fixture"));
+    assert_eq!(doc.metadata().creator.as_deref(), Some("Jane Doe"));
+    let text = page_text(&path);
+    assert!(text.contains("FB3-MARK"), "page text: {text}");
+    assert!(text.contains("Second paragraph"), "page text: {text}");
+    assert!(
+        doc.toc().iter().any(|entry| entry.title == "Chapter One"),
+        "toc: {:?}",
+        doc.toc()
+    );
+    // The body picture is resolved through the body `.rels` and painted.
+    let ink: usize = (1..=doc.page_count())
+        .map(|page| {
+            doc.render_page(page)
+                .unwrap()
+                .data
+                .iter()
+                .filter(|value| **value < 128)
+                .count()
+        })
+        .sum();
+    assert!(ink > 20_000, "fb3 image should be painted, ink={ink}");
 }

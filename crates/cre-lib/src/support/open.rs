@@ -161,8 +161,7 @@ fn sniff_tcr(path: &Path) -> bool {
 pub(crate) fn is_stub_format(format: DocumentFormat) -> bool {
     matches!(
         format,
-        DocumentFormat::Fb3
-            | DocumentFormat::Doc
+        DocumentFormat::Doc
             | DocumentFormat::Docx
             | DocumentFormat::Odt
             | DocumentFormat::Rtf
@@ -306,8 +305,8 @@ mod tests {
         );
         assert_eq!(storage("htmlz"), Some((DocumentFormat::Html, Storage::Zip)));
         assert_eq!(storage("svg"), Some((DocumentFormat::Svg, Storage::Direct)));
+        assert!(!is_stub_format(DocumentFormat::Fb3));
         for stub in [
-            DocumentFormat::Fb3,
             DocumentFormat::Doc,
             DocumentFormat::Docx,
             DocumentFormat::Odt,

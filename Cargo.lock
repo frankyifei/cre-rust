@@ -506,7 +506,9 @@ dependencies = [
  "anyhow",
  "base64",
  "cre-book",
+ "percent-encoding",
  "roxmltree 0.21.1",
+ "zip",
 ]
 
 [[package]]
