@@ -14,6 +14,17 @@ pub(crate) fn shape_mask(
     width: u32,
     height: u32,
 ) -> Option<Mask> {
+    shape_mask_with_aa(path, transform, fill, width, height, true)
+}
+
+pub(crate) fn shape_mask_with_aa(
+    path: &BezPath,
+    transform: Affine,
+    fill: Fill,
+    width: u32,
+    height: u32,
+    anti_alias: bool,
+) -> Option<Mask> {
     // A plain axis-aligned rectangle covering the whole page clips nothing.
     // Skipping it avoids allocating a full-page coverage mask for the very
     // common "clip an overflow box that happens to fill the page" case.
@@ -26,7 +37,7 @@ pub(crate) fn shape_mask(
         AnyFill::NonZero => FillRule::Winding,
         AnyFill::EvenOdd => FillRule::EvenOdd,
     };
-    mask.fill_path(&sk_path, rule, true, Transform::identity());
+    mask.fill_path(&sk_path, rule, anti_alias, Transform::identity());
     Some(mask)
 }
 

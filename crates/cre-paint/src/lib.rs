@@ -37,7 +37,7 @@ pub(crate) use images::{
     premultiplied_rgba, skia_paint, spread_mode,
 };
 pub use images::{ImageFit, PlacedImage, draw_placed_images};
-pub(crate) use masks::to_skia_path;
+pub(crate) use masks::{shape_mask_with_aa, to_skia_path};
 
 #[derive(Clone)]
 pub struct PageBitmap {
@@ -393,8 +393,10 @@ fn draw_fill(
     color: Color,
     fill: AnyFill,
     clip_mask: Option<&Mask>,
+    anti_alias: bool,
 ) {
-    let paint = skia_paint(color);
+    let mut paint = skia_paint(color);
+    paint.anti_alias = anti_alias;
     // A page is mostly backgrounds and boxes: axis-aligned, pixel-aligned
     // rectangles. `fill_rect` blends rows directly instead of running the
     // coverage rasterizer, and for integral edges the result is identical.
@@ -478,6 +480,7 @@ fn axis_aligned_rect(shape: &BezPath, transform: Affine) -> Option<tiny_skia::Re
     tiny_skia::Rect::from_ltrb(x0 as f32, y0 as f32, x1 as f32, y1 as f32)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_stroke(
     pixmap: &mut Pixmap,
     shape: &BezPath,
@@ -486,6 +489,7 @@ fn draw_stroke(
     brush_transform: Option<Affine>,
     style: &Stroke,
     clip_mask: Option<&Mask>,
+    anti_alias: bool,
 ) {
     // Stroke in the shape's own space, then let tiny-skia transform the
     // outlined stroke (and its dashes) into device space. Transforming the
@@ -522,7 +526,8 @@ fn draw_stroke(
     };
     match brush {
         Paint::Solid(color) => {
-            let paint = skia_paint(*color);
+            let mut paint = skia_paint(*color);
+            paint.anti_alias = anti_alias;
             pixmap.stroke_path(&path, &paint, &stroke, sk_transform, clip_mask);
         }
         Paint::Gradient(gradient) => {
@@ -532,7 +537,7 @@ fn draw_stroke(
             if let Some(shader) = gradient_shader(gradient, brush_transform) {
                 let paint = SkPaint {
                     shader,
-                    anti_alias: true,
+                    anti_alias,
                     ..Default::default()
                 };
                 pixmap.stroke_path(&path, &paint, &stroke, sk_transform, clip_mask);
@@ -560,7 +565,7 @@ fn draw_stroke(
             );
             let paint = SkPaint {
                 shader,
-                anti_alias: true,
+                anti_alias,
                 ..Default::default()
             };
             pixmap.stroke_path(&path, &paint, &stroke, sk_transform, clip_mask);
@@ -958,6 +963,7 @@ mod tests {
             &lut,
             &mut faces,
             &mut cache,
+            true,
         );
         let data = pixmap.data();
         let (top_x, top_n, bottom_x, bottom_n) =
@@ -1602,6 +1608,70 @@ mod tests {
         scene.pop_layer();
         let pixmap = render_tiny(&scene, 10, 10);
         assert_eq!(pixel(&pixmap, 5, 5), (0, 0, 0, 255));
+    }
+
+    #[test]
+    fn disabled_antialiasing_snaps_fill_edges() {
+        let mut scene = Scene::default();
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(0, 0, 0, 255),
+            None,
+            &kurbo::Rect::new(0.25, 0.25, 8.75, 8.75),
+            AntiAliasing::Disabled,
+        );
+        let pixmap = render_tiny(&scene, 10, 10);
+        for y in 0..10 {
+            for x in 0..10 {
+                let value = pixel(&pixmap, x, y).0;
+                assert!(
+                    value == 0 || value == 255,
+                    "non-antialiased fill left an intermediate pixel at ({x},{y}): {value}"
+                );
+            }
+        }
+
+        let mut smooth = Scene::default();
+        smooth.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(0, 0, 0, 255),
+            None,
+            &kurbo::Rect::new(0.25, 0.25, 8.75, 8.75),
+            AntiAliasing::Enabled,
+        );
+        let smooth = render_tiny(&smooth, 10, 10);
+        assert!(
+            (0..10).any(|x| {
+                let value = pixel(&smooth, x, 0).0;
+                value > 0 && value < 255
+            }),
+            "the enabled path should still antialias its edge"
+        );
+    }
+
+    #[test]
+    fn disabled_antialiasing_snaps_stroke_edges() {
+        let mut scene = Scene::default();
+        scene.stroke(
+            &kurbo::Stroke::new(3.0),
+            Affine::IDENTITY,
+            Color::from_rgba8(0, 0, 0, 255),
+            None,
+            &kurbo::Line::new((0.0, 0.5), (10.0, 9.5)),
+            AntiAliasing::Disabled,
+        );
+        let pixmap = render_tiny(&scene, 10, 10);
+        for y in 0..10 {
+            for x in 0..10 {
+                let value = pixel(&pixmap, x, y).0;
+                assert!(
+                    value == 0 || value == 255,
+                    "non-antialiased stroke left an intermediate pixel at ({x},{y}): {value}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -307,20 +307,26 @@ impl<'a> Rasterizer<'a> {
                     Some(adjusted),
                     clip,
                     &mut self.image_cache,
+                    cmd.anti_aliasing.is_enabled(),
                 );
             }
             return;
         }
         let clip = self.clip.as_deref();
         let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
+        let anti_alias = cmd.anti_aliasing.is_enabled();
         match &cmd.brush {
             Paint::Solid(color) => {
-                draw_fill(pixmap, &cmd.shape, transform, *color, cmd.fill, clip);
+                draw_fill(
+                    pixmap, &cmd.shape, transform, *color, cmd.fill, clip, anti_alias,
+                );
             }
             Paint::Gradient(gradient) => {
                 let brush_transform = cmd.brush_transform.unwrap_or(Affine::IDENTITY);
                 if let Some(shader) = gradient_shader(gradient, transform * brush_transform) {
-                    draw_fill_shader(pixmap, &cmd.shape, transform, shader, cmd.fill, clip);
+                    draw_fill_shader(
+                        pixmap, &cmd.shape, transform, shader, cmd.fill, clip, anti_alias,
+                    );
                 }
             }
             Paint::Image(image) => {
@@ -333,17 +339,9 @@ impl<'a> Rasterizer<'a> {
                     cmd.brush_transform,
                     clip,
                     &mut self.image_cache,
+                    anti_alias,
                 );
             }
-            // `Paint::Pattern` (an anyrender_svg `<pattern>` fill) is not
-            // painted here: a pattern is a whole
-            // nested scene, which needs rasterising into a tile before
-            // tiny-skia can use it as a shader. Nothing reaches this arm today
-            // because cre-lib rasterises pattern SVGs to a PNG with resvg
-            // before Blitz sees them.
-            // anyrender_svg 0.17 emits `Paint::Pattern`; the missing piece is
-            // our backend. Paint the tile scene here, then drop that conversion
-            // (see docs/blitz-beta6-workaround-review.md, W2).
             _ => {}
         }
     }
@@ -364,6 +362,7 @@ impl<'a> Rasterizer<'a> {
                     Some(adjusted),
                     &cmd.style,
                     clip,
+                    cmd.anti_aliasing.is_enabled(),
                 );
             }
             return;
@@ -378,6 +377,7 @@ impl<'a> Rasterizer<'a> {
             cmd.brush_transform,
             &cmd.style,
             clip,
+            cmd.anti_aliasing.is_enabled(),
         );
     }
 
@@ -409,6 +409,7 @@ impl<'a> Rasterizer<'a> {
                     coverage_lut,
                     &mut self.faces,
                     self.glyph_cache,
+                    cmd.anti_aliasing.is_enabled(),
                 );
             }
             return;
@@ -433,6 +434,7 @@ impl<'a> Rasterizer<'a> {
                 coverage_lut,
                 &mut self.faces,
                 self.glyph_cache,
+                cmd.anti_aliasing.is_enabled(),
             );
             return;
         }
@@ -453,6 +455,7 @@ impl<'a> Rasterizer<'a> {
             coverage_lut,
             &mut self.faces,
             self.glyph_cache,
+            cmd.anti_aliasing.is_enabled(),
         );
     }
 
@@ -718,6 +721,7 @@ impl<'a> Rasterizer<'a> {
                 cmd.color,
                 AnyFill::NonZero,
                 clip.as_deref(),
+                true,
             );
             return;
         }

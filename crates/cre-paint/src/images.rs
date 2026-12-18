@@ -172,6 +172,7 @@ pub fn draw_placed_images(pixmap: &mut Pixmap, images: &[PlacedImage], clip_mask
             None,
             mask.as_ref(),
             &mut cache,
+            true,
         );
     }
 }
@@ -492,13 +493,14 @@ pub(crate) fn draw_fill_shader(
     shader: Shader<'static>,
     fill: AnyFill,
     clip_mask: Option<&Mask>,
+    anti_alias: bool,
 ) {
     let Some(path) = to_skia_path(shape, transform) else {
         return;
     };
     let paint = SkPaint {
         shader,
-        anti_alias: true,
+        anti_alias,
         ..Default::default()
     };
     let rule = match fill {
@@ -553,6 +555,7 @@ pub(crate) fn draw_image_fill(
     brush_transform: Option<Affine>,
     clip_mask: Option<&Mask>,
     cache: &mut ImageCache,
+    anti_alias: bool,
 ) {
     let image = &brush.image;
     let sampler = &brush.sampler;
@@ -563,8 +566,14 @@ pub(crate) fn draw_image_fill(
     else {
         return;
     };
-    let shape_mask =
-        crate::shape_mask(shape, fill_transform, fill, pixmap.width(), pixmap.height());
+    let shape_mask = crate::shape_mask_with_aa(
+        shape,
+        fill_transform,
+        fill,
+        pixmap.width(),
+        pixmap.height(),
+        anti_alias,
+    );
     let mask = crate::intersect_optional(clip_mask, shape_mask);
     let brush_transform = brush_transform.unwrap_or(Affine::IDENTITY);
     let transform = fill_transform * brush_transform;
@@ -626,6 +635,7 @@ pub(crate) fn draw_image_fill(
                 sampler,
                 kurbo_to_skia(transform),
                 mask.as_ref(),
+                anti_alias,
             );
         }
         return;
@@ -663,6 +673,7 @@ pub(crate) fn draw_image_fill(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_with_pattern(
     pixmap: &mut Pixmap,
     fill_rect: &tiny_skia::Path,
@@ -671,6 +682,7 @@ fn fill_with_pattern(
     sampler: &peniko::ImageSampler,
     transform: Transform,
     mask: Option<&Mask>,
+    anti_alias: bool,
 ) {
     let shader = tiny_skia::Pattern::new(
         image,
@@ -681,7 +693,7 @@ fn fill_with_pattern(
     );
     let paint = SkPaint {
         shader,
-        anti_alias: true,
+        anti_alias,
         ..Default::default()
     };
     pixmap.fill_path(

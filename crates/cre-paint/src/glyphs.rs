@@ -264,6 +264,18 @@ pub(crate) fn rasterize_glyph(
     })
 }
 
+/// Crisp text when anti-aliasing is disabled: snap glyph coverage to fully
+/// opaque or fully transparent at the same 127/255 threshold vello_cpu uses.
+fn glyph_antialiasing(coverage: f32, anti_alias: bool) -> f32 {
+    if anti_alias {
+        coverage
+    } else if coverage * 255.0 >= 127.0 {
+        1.0
+    } else {
+        0.0
+    }
+}
+
 /// Maps glyph coverage bytes through the font-contrast gamma in one place:
 /// the composite of black text covers the background proportionally to
 /// `1 - coverage`, so post-compositing `out' = out^gamma` is exactly
@@ -303,6 +315,7 @@ pub(crate) fn draw_glyphs<'a>(
     coverage_lut: &[u8; 256],
     faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
+    anti_alias: bool,
 ) {
     let rgba = color.to_rgba8();
     let alpha = (rgba.a as f32 / 255.0) * brush_alpha;
@@ -322,6 +335,7 @@ pub(crate) fn draw_glyphs<'a>(
         faces,
         glyph_cache,
         |x, y, coverage| {
+            let coverage = glyph_antialiasing(coverage, anti_alias);
             let mask_a = clip_mask.map_or(1.0, |mask| {
                 mask.data()[(y * width + x) as usize] as f32 / 255.0
             });
@@ -362,6 +376,7 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
     coverage_lut: &[u8; 256],
     faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
+    anti_alias: bool,
 ) {
     let (width, height) = (pixmap.width(), pixmap.height());
     let Some(mut mask) = Mask::new(width, height) else {
@@ -382,6 +397,7 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
         faces,
         glyph_cache,
         |x, y, coverage| {
+            let coverage = glyph_antialiasing(coverage, anti_alias);
             let alpha = (coverage * brush_alpha * 255.0).clamp(0.0, 255.0) as u8;
             let slot = &mut mask.data_mut()[(y * width + x) as usize];
             *slot = (*slot).max(alpha);
@@ -676,6 +692,14 @@ fn blend_pixel(pixmap: &mut Pixmap, x: u32, y: u32, r: u8, g: u8, b: u8, alpha: 
 mod tests {
     use super::*;
     use skrifa::MetadataProvider as _;
+
+    #[test]
+    fn crisp_glyph_coverage_snaps_at_the_vello_threshold() {
+        assert_eq!(glyph_antialiasing(0.0, false), 0.0);
+        assert_eq!(glyph_antialiasing(0.4, false), 0.0);
+        assert_eq!(glyph_antialiasing(0.6, false), 1.0);
+        assert_eq!(glyph_antialiasing(0.4, true), 0.4);
+    }
 
     /// A variable font's `wght` axis must reach the outline; before the
     /// normalized coordinates were threaded through, bold and regular drew
