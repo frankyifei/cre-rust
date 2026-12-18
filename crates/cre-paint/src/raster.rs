@@ -7,12 +7,11 @@
 
 use std::sync::Arc;
 
-use anyrender::BoxShadowGeometry;
-use anyrender::Paint;
 use anyrender::filters::{Filter, FilterEffect};
 use anyrender::recording::{
     BoxShadowCommand, ClipCommand, LayerCommand, MaskLayerCommand, RenderCommand,
 };
+use anyrender::{BoxShadowGeometry, MaskMode, Paint};
 use kurbo::{Affine, BezPath, Shape};
 use peniko::{BlendMode, Color, Compose, Mix};
 use tiny_skia::{
@@ -44,6 +43,9 @@ struct FullLayer {
     /// Set when the layer renders into a tile: the page geometry to restore on
     /// pop. `None` means the layer is page-sized.
     tile: Option<TileRestore>,
+    /// Set for a mask layer: on pop, the layer's content is applied as a mask
+    /// to the enclosing layer instead of being painted over it.
+    mask_mode: Option<MaskMode>,
 }
 
 /// Page geometry saved while a filtered layer renders into a tile.
@@ -262,19 +264,35 @@ impl<'a> Rasterizer<'a> {
         );
     }
 
-    /// `mask-image` and CSS masks: the content drawn until the pop becomes the
-    /// mask for the content drawn before it.
+    /// `mask-image`, CSS masks and SVG clip masks: the content drawn until the
+    /// pop becomes the mask for the content drawn before it in the enclosing
+    /// layer. Everything outside the mask's clip counts as fully masked.
     ///
-    /// The tiny-skia rasterizer has no mask layers, so this clips to the same
-    /// shape instead. No book we ship uses CSS masks; the fallback keeps the
-    /// command from being silently dropped when one does.
+    /// A mask layer is recorded like an ordinary layer, with `mask_mode` set:
+    /// on pop, its content multiplies the parent's existing pixels instead of
+    /// being composited over them. The mask content is clipped to the mask
+    /// shape while it is drawn, so the layer is transparent outside it.
     fn push_mask_layer(&mut self, cmd: &MaskLayerCommand) {
-        let clip = ClipCommand {
-            fill: cmd.fill,
-            transform: cmd.transform,
-            clip: cmd.clip.clone(),
-        };
-        self.push_clip(&clip);
+        let old = self.clip.take();
+        let transform = self.page_transform * cmd.transform;
+        let shape = shape_mask(&cmd.clip, transform, cmd.fill, self.width, self.height);
+        let clip = push_clip_mask(old.clone(), shape);
+        self.clip = clip.clone();
+        let pixmap = Pixmap::new(self.width, self.height).expect("non-zero layer bitmap");
+        self.layers.push(LayerFrame {
+            old_clip: old,
+            full: Some(FullLayer {
+                pixmap,
+                clip,
+                alpha: 1.0,
+                blend: SkBlendMode::SourceOver,
+                filter: None,
+                backdrop_filter: None,
+                region: FilterRegion::Page,
+                tile: None,
+                mask_mode: Some(cmd.mode),
+            }),
+        });
     }
 
     fn push_clip(&mut self, cmd: &ClipCommand) {
@@ -358,6 +376,7 @@ impl<'a> Rasterizer<'a> {
                     backdrop_filter: None,
                     region,
                     tile: Some(tile_restore),
+                    mask_mode: None,
                 }),
             });
             return;
@@ -377,6 +396,7 @@ impl<'a> Rasterizer<'a> {
                 backdrop_filter: cmd.backdrop_filter.clone(),
                 region: FilterRegion::Page,
                 tile: None,
+                mask_mode: None,
             }),
         });
     }
@@ -390,6 +410,13 @@ impl<'a> Rasterizer<'a> {
             self.clip = old_clip;
             return;
         };
+        if let Some(mode) = full.mask_mode {
+            self.clip = old_clip;
+            let clip = self.clip.as_deref();
+            let parent = pixmap_mut(&mut self.base, &mut self.layers);
+            apply_mask_layer(parent, &full.pixmap, mode, clip);
+            return;
+        }
         if let Some(tile_restore) = full.tile.take() {
             // Tile-sized filtered layer: filter the tile and composite it at
             // the origin `filter_region` chose.
@@ -920,6 +947,60 @@ fn blur_axis_rgba(
                     sum[channel] = sum[channel].saturating_sub(u32::from(src[old + channel]));
                 }
             }
+        }
+    }
+}
+
+/// Multiplies the parent layer's existing pixels by a mask layer's content,
+/// matching anyrender's `PushMaskLayer` contract: `Alpha` uses the mask's
+/// coverage, `Luminance` its luminance times its alpha. The mask layer was
+/// drawn inside the mask clip, so its pixels are transparent outside it and
+/// the parent is cleared there. `clip` restricts the change to the enclosing
+/// layer's clip.
+fn apply_mask_layer(parent: &mut Pixmap, mask: &Pixmap, mode: MaskMode, clip: Option<&Mask>) {
+    let (width, height) = (parent.width(), parent.height());
+    if mask.width() != width || mask.height() != height {
+        return;
+    }
+    let pixels = (width as usize) * (height as usize);
+    let clip_data = clip
+        .filter(|clip| clip.width() == width && clip.height() == height)
+        .map(Mask::data);
+    let mask_data = mask.data();
+    let parent_data = parent.data_mut();
+    for index in 0..pixels {
+        let mask_offset = index * 4;
+        let mask_alpha = u32::from(mask_data[mask_offset + 3]);
+        let mut factor = match mode {
+            MaskMode::Alpha => mask_alpha,
+            MaskMode::Luminance => {
+                if mask_alpha == 0 {
+                    0
+                } else {
+                    // Mask pixels are premultiplied; recover the straight
+                    // channels before weighting them by Rec. 709 luminance.
+                    let channel = |offset: usize| {
+                        (u32::from(mask_data[mask_offset + offset]) * 255 / mask_alpha).min(255)
+                    };
+                    let luminance =
+                        (channel(0) * 2126 + channel(1) * 7152 + channel(2) * 722 + 5000) / 10000;
+                    (luminance * mask_alpha + 127) / 255
+                }
+            }
+        };
+        if let Some(clip_data) = clip_data {
+            factor = (factor * u32::from(clip_data[index]) + 127) / 255;
+        }
+        if factor == 255 {
+            continue;
+        }
+        let offset = index * 4;
+        if factor == 0 {
+            parent_data[offset..offset + 4].fill(0);
+            continue;
+        }
+        for value in &mut parent_data[offset..offset + 4] {
+            *value = ((u32::from(*value) * factor + 127) / 255) as u8;
         }
     }
 }

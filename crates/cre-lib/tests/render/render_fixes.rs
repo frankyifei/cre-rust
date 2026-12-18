@@ -118,6 +118,26 @@ fn inline_svg_uses_document_css_and_pattern_fills() {
     assert_eq!(red, 0, "no part of the pattern should paint red");
 }
 
+/// `shape-rendering="optimizeSpeed"` disables anti-aliasing on a clip path,
+/// which makes anyrender_svg emit a mask layer instead of a clipped layer.
+/// The mask content must multiply the drawn shape, not paint over it.
+#[test]
+fn inline_svg_clip_with_optimized_shape_rendering_keeps_colour() {
+    require_font();
+
+    let mut doc = Document::open(fixture("svg-clip-optimize-speed.html")).unwrap();
+    let bitmap = doc.render_page(1).unwrap();
+
+    assert!(
+        min_in(&bitmap, 80, 80, 4) < 124,
+        "the clipped square should paint the red rectangle's dark luminance"
+    );
+    assert!(
+        min_in(&bitmap, 20, 20, 2) > 200 && min_in(&bitmap, 150, 150, 2) > 200,
+        "outside the clip path the page should stay white"
+    );
+}
+
 #[test]
 fn forced_page_breaks_create_new_pages() {
     require_font();

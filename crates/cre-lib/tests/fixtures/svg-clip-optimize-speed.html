@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>SVG clip mask</title>
+<style>
+html, body { margin: 0; padding: 0; }
+svg { display: block; }
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100" shape-rendering="optimizeSpeed">
+<defs><clipPath id="clip"><rect x="10" y="10" width="80" height="80"/></clipPath></defs>
+<g clip-path="url(#clip)"><rect x="0" y="0" width="100" height="100" fill="#ff0000"/></g>
+</svg>
+</body>
+</html>

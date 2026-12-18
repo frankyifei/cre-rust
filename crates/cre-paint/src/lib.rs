@@ -1446,6 +1446,149 @@ mod tests {
     }
 
     #[test]
+    fn mask_layer_clips_without_painting_its_content() {
+        let mut scene = Scene::default();
+        scene.push_layer(
+            AnyFill::NonZero,
+            peniko::Mix::Normal,
+            1.0,
+            Affine::IDENTITY,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            None,
+            None,
+        );
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(255, 0, 0, 255),
+            None,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
+        );
+        scene.push_mask_layer(
+            AnyFill::NonZero,
+            anyrender::MaskMode::Alpha,
+            Affine::IDENTITY,
+            &kurbo::Rect::new(0.0, 0.0, 5.0, 10.0),
+        );
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(0, 0, 0, 255),
+            None,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
+        );
+        scene.pop_layer();
+        scene.pop_layer();
+        let pixmap = render_tiny(&scene, 10, 10);
+        assert_eq!(
+            pixel(&pixmap, 2, 5),
+            (255, 0, 0, 255),
+            "inside the mask the layer content must stay red, not be painted black"
+        );
+        assert_eq!(
+            pixel(&pixmap, 7, 5),
+            (255, 255, 255, 255),
+            "the parent layer is cleared outside the mask's clip shape"
+        );
+    }
+
+    #[test]
+    fn mask_layer_alpha_scales_the_parent() {
+        let mut scene = Scene::default();
+        scene.push_layer(
+            AnyFill::NonZero,
+            peniko::Mix::Normal,
+            1.0,
+            Affine::IDENTITY,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            None,
+            None,
+        );
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(255, 0, 0, 255),
+            None,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
+        );
+        scene.push_mask_layer(
+            AnyFill::NonZero,
+            anyrender::MaskMode::Alpha,
+            Affine::IDENTITY,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+        );
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(0, 0, 0, 128),
+            None,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
+        );
+        scene.pop_layer();
+        scene.pop_layer();
+        let pixmap = render_tiny(&scene, 10, 10);
+        let (r, g, b, a) = pixel(&pixmap, 5, 5);
+        assert_eq!(a, 255);
+        assert_eq!(r, 255);
+        assert!(
+            (100..=155).contains(&g) && g == b,
+            "half-alpha mask should leave the red layer half transparent: {:?}",
+            (r, g, b, a)
+        );
+    }
+
+    #[test]
+    fn luminance_mask_uses_luminance_times_alpha() {
+        let mut scene = Scene::default();
+        scene.push_layer(
+            AnyFill::NonZero,
+            peniko::Mix::Normal,
+            1.0,
+            Affine::IDENTITY,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            None,
+            None,
+        );
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(255, 0, 0, 255),
+            None,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
+        );
+        scene.push_mask_layer(
+            AnyFill::NonZero,
+            anyrender::MaskMode::Luminance,
+            Affine::IDENTITY,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+        );
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(0, 255, 0, 255),
+            None,
+            &kurbo::Rect::new(0.0, 0.0, 10.0, 10.0),
+            AntiAliasing::Enabled,
+        );
+        scene.pop_layer();
+        scene.pop_layer();
+        let pixmap = render_tiny(&scene, 10, 10);
+        let (r, g, b, a) = pixel(&pixmap, 5, 5);
+        assert_eq!(a, 255);
+        assert_eq!(r, 255);
+        assert!(
+            (55..=95).contains(&g) && g == b,
+            "green has ~0.715 luminance, so the red layer should be ~71% opaque: {:?}",
+            (r, g, b, a)
+        );
+    }
+
+    #[test]
     fn nested_clip_layers_restore_outer_clip() {
         let mut scene = Scene::default();
         scene.push_clip_layer(
