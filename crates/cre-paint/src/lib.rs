@@ -1368,6 +1368,111 @@ mod tests {
         }
     }
 
+    fn checker_pattern() -> anyrender::Pattern {
+        let mut tile_scene = Scene::default();
+        tile_scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            Color::from_rgba8(255, 0, 0, 255),
+            None,
+            &kurbo::Rect::new(0.0, 0.0, 1.0, 1.0),
+            AntiAliasing::Enabled,
+        );
+        anyrender::Pattern::new(tile_scene, kurbo::Rect::new(0.0, 0.0, 2.0, 2.0))
+    }
+
+    #[test]
+    fn pattern_fill_repeats_the_tile_with_transparency() {
+        let mut scene = Scene::default();
+        let paint = Paint::Pattern(checker_pattern());
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            &paint,
+            None,
+            &kurbo::Rect::new(0.0, 0.0, 6.0, 4.0),
+            AntiAliasing::Enabled,
+        );
+        let pixmap = render_tiny(&scene, 6, 4);
+        assert_eq!(pixel(&pixmap, 0, 0), (255, 0, 0, 255));
+        assert_eq!(pixel(&pixmap, 1, 0), (255, 255, 255, 255));
+        assert_eq!(pixel(&pixmap, 2, 0), (255, 0, 0, 255));
+        assert_eq!(pixel(&pixmap, 0, 1), (255, 255, 255, 255));
+        assert_eq!(pixel(&pixmap, 2, 2), (255, 0, 0, 255));
+        assert_eq!(pixel(&pixmap, 3, 3), (255, 255, 255, 255));
+    }
+
+    #[test]
+    fn pattern_fill_follows_the_shape_transform() {
+        let mut scene = Scene::default();
+        let paint = Paint::Pattern(checker_pattern());
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::scale(2.0),
+            &paint,
+            None,
+            &kurbo::Rect::new(0.0, 0.0, 4.0, 4.0),
+            AntiAliasing::Enabled,
+        );
+        let pixmap = render_tiny(&scene, 8, 8);
+        assert_eq!(pixel(&pixmap, 0, 0), (255, 0, 0, 255));
+        assert_eq!(pixel(&pixmap, 1, 1), (255, 0, 0, 255));
+        assert_eq!(pixel(&pixmap, 2, 0), (255, 255, 255, 255));
+        assert_eq!(pixel(&pixmap, 4, 4), (255, 0, 0, 255));
+        assert_eq!(pixel(&pixmap, 6, 6), (255, 255, 255, 255));
+    }
+
+    #[test]
+    fn pattern_fill_follows_the_brush_transform() {
+        let mut scene = Scene::default();
+        let paint = Paint::Pattern(checker_pattern());
+        scene.fill(
+            AnyFill::NonZero,
+            Affine::IDENTITY,
+            &paint,
+            Some(Affine::scale(2.0)),
+            &kurbo::Rect::new(0.0, 0.0, 8.0, 8.0),
+            AntiAliasing::Enabled,
+        );
+        let pixmap = render_tiny(&scene, 8, 8);
+        assert_eq!(pixel(&pixmap, 0, 0), (255, 0, 0, 255));
+        assert_eq!(pixel(&pixmap, 2, 0), (255, 255, 255, 255));
+        assert_eq!(pixel(&pixmap, 4, 4), (255, 0, 0, 255));
+    }
+
+    #[test]
+    fn pattern_stroke_paints_the_tile() {
+        let mut scene = Scene::default();
+        let paint = Paint::Pattern(checker_pattern());
+        scene.stroke(
+            &kurbo::Stroke::new(4.0),
+            Affine::IDENTITY,
+            &paint,
+            None,
+            &kurbo::Line::new((0.0, 2.0), (8.0, 2.0)),
+            AntiAliasing::Enabled,
+        );
+        let pixmap = render_tiny(&scene, 8, 4);
+        let red = (0..8)
+            .flat_map(|x| (0..4).map(move |y| (x, y)))
+            .filter(|(x, y)| {
+                let (r, g, _b, a) = pixel(&pixmap, *x as u32, *y as u32);
+                a == 255 && r > 200 && g < 40
+            })
+            .count();
+        let white = (0..8)
+            .flat_map(|x| (0..4).map(move |y| (x, y)))
+            .filter(|(x, y)| {
+                let (r, g, b, a) = pixel(&pixmap, *x as u32, *y as u32);
+                a == 255 && r > 200 && g > 200 && b > 200
+            })
+            .count();
+        assert!(
+            red > 4 && white > 4,
+            "pattern stroke should alternate red and white, got red={red} white={white}"
+        );
+    }
+
     #[test]
     fn sweep_gradient_fill_is_painted() {
         let gradient = Gradient::new_sweep((8.0, 8.0), 0.0, std::f32::consts::TAU).with_stops([

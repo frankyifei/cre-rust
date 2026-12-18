@@ -7,14 +7,9 @@ use percent_encoding::percent_decode_str;
 
 use cre_book::{ResourceSource, plate::normalize_page_images};
 
-use crate::engine::{
-    ImageRaster, default_svg_fonts, encode_png, render_svg_scaled, svg_font_database,
-};
+use crate::engine::{ImageRaster, default_svg_fonts, render_svg_scaled};
 
-use crate::{
-    DocumentOptions, normalize_path, style::contains_ignore_ascii_case,
-    support::font_support::FontBlob,
-};
+use crate::{DocumentOptions, normalize_path, style::contains_ignore_ascii_case};
 
 /// Rasterizes an SVG document into premultiplied RGBA bytes on a white background.
 ///
@@ -94,24 +89,11 @@ pub(crate) const SVG_PRESENTATION_PROPERTIES: &[&str] = &[
 /// page `<head>` is ignored and the element keeps the SVG defaults. Rules that
 /// describe painting are copied into each element, where `usvg` reads them.
 ///
-/// `anyrender_svg` turns `usvg::Paint::Pattern` into `Paint::Pattern`, but our
-/// tiny-skia rasteriser does not paint a pattern tile yet. Those drawings are
-/// rasterized with resvg instead (which does support patterns) and put back as
-/// one `<image>` inside the same `<svg>`, so the element keeps its size.
-///
-/// SVG `<text>` is no longer handled here: Blitz beta.7 resolves SVG fonts
-/// through the document Fontique context (blitz-dom #1889), so text drawings
-/// stay vector and use the reader fonts.
-///
-/// TODO(tiny-skia): drop this once our backend paints `Paint::Pattern`.
-pub(crate) fn prepare_inline_svgs(
-    html: &str,
-    css: &str,
-    width_hint: u32,
-    fonts: &[FontBlob],
-) -> String {
-    let styled = apply_document_css_to_inline_svgs(html, &svg_presentation_rules(css));
-    rasterize_unsupported_inline_svgs(&styled, width_hint, fonts)
+/// SVG `<text>` stays vector and uses the document's Fontique context
+/// (blitz-dom #1889); `anyrender_svg`'s `Paint::Pattern` is painted by the
+/// tiny-skia backend, so pattern drawings are left as SVG too.
+pub(crate) fn prepare_inline_svgs(html: &str, css: &str) -> String {
+    apply_document_css_to_inline_svgs(html, &svg_presentation_rules(css))
 }
 /// Copies the SVG presentation rules of a document into every inline `<svg>`.
 pub(crate) fn apply_document_css_to_inline_svgs(html: &str, rules: &str) -> String {
@@ -231,103 +213,6 @@ pub(crate) fn inline_svg_ranges(html: &str) -> Vec<(usize, usize)> {
 }
 pub(crate) fn svg_tag_boundary(byte: Option<u8>) -> bool {
     matches!(byte, Some(b'>') | Some(b'/')) || byte.is_some_and(|b| b.is_ascii_whitespace())
-}
-/// Rasterizes the inline SVG blocks that Blitz cannot draw correctly and swaps
-/// the drawing for the resulting picture:
-///
-/// * a `<pattern>` fill, because our tiny-skia backend has no pattern shader
-///   yet (anyrender parses it, we do not paint `Paint::Pattern`).
-///
-/// SVG `<text>` is no longer handled here: Blitz resolves SVG fonts through the
-/// document Fontique context (blitz-dom #1889).
-pub(crate) fn rasterize_unsupported_inline_svgs(
-    html: &str,
-    width_hint: u32,
-    fonts: &[FontBlob],
-) -> String {
-    if !contains_ignore_ascii_case(html, "<pattern") {
-        return html.to_string();
-    }
-    let ranges = inline_svg_ranges(html);
-    if ranges.is_empty() {
-        return html.to_string();
-    }
-    // Only built when something actually has to be rasterised: registering a
-    // CJK font is cheap but not free, and most chunks have no such SVG.
-    let mut database: Option<Arc<resvg::usvg::fontdb::Database>> = None;
-    let mut out = String::with_capacity(html.len());
-    let mut cursor = 0usize;
-    for (start, end) in ranges {
-        let block = &html[start..end];
-        if !contains_ignore_ascii_case(block, "<pattern") || !pattern_is_referenced(block) {
-            continue;
-        }
-        let Some(open_end) = html[start..].find('>').map(|pos| start + pos + 1) else {
-            continue;
-        };
-        let open_tag = &html[start..open_end];
-        let Some((x, y, width, height)) = svg_view_box(open_tag) else {
-            continue;
-        };
-        // Twice the CSS size of the drawing keeps it sharp on screen without
-        // holding a full-page bitmap per picture.
-        let target = (width * 2.0).clamp(240.0, width_hint.max(240) as f32 * 2.0);
-        let database = database.get_or_insert_with(|| svg_font_database(fonts));
-        let Some((rgba, raster_width, raster_height)) =
-            render_svg_scaled(block.as_bytes(), Some(target as u32), None, true, database)
-        else {
-            continue;
-        };
-        let Some(png) = encode_png(&rgba, raster_width, raster_height) else {
-            continue;
-        };
-        let encoded = cre_book::base64_encode(&png);
-        out.push_str(&html[cursor..open_end]);
-        out.push_str(&format!(
-            "<image x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" \
-             href=\"data:image/png;base64,{encoded}\"/></svg>"
-        ));
-        cursor = end;
-    }
-    out.push_str(&html[cursor..]);
-    out
-}
-
-/// True when the drawing references one of its own `<pattern>` elements.
-pub(crate) fn pattern_is_referenced(block: &str) -> bool {
-    static PATTERN_ID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let pattern_id = PATTERN_ID.get_or_init(|| {
-        regex::Regex::new(r#"(?is)<pattern\b[^>]*\bid\s*=\s*(?:"([^"]+)"|'([^']+)')"#)
-            .expect("pattern id regex is valid")
-    });
-    let lower = block.to_ascii_lowercase();
-    pattern_id.captures_iter(block).any(|captures| {
-        let id = captures
-            .get(1)
-            .or_else(|| captures.get(2))
-            .map_or("", |id| id.as_str());
-        !id.is_empty() && lower.contains(&format!("url(#{})", id.to_ascii_lowercase()))
-    })
-}
-/// The `viewBox` of the root `<svg>` open tag.
-pub(crate) fn svg_view_box(open_tag: &str) -> Option<(f32, f32, f32, f32)> {
-    static VIEW_BOX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let view_box = VIEW_BOX.get_or_init(|| {
-        regex::Regex::new(r#"(?i)\bviewBox\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
-            .expect("viewBox regex is valid")
-    });
-    let captures = view_box.captures(open_tag)?;
-    let value = captures.get(1).or_else(|| captures.get(2))?.as_str();
-    let numbers: Vec<f32> = value
-        .split(|character: char| character.is_whitespace() || character == ',')
-        .filter(|part| !part.is_empty())
-        .filter_map(|part| part.parse::<f32>().ok())
-        .collect();
-    let [x, y, width, height] = numbers.as_slice() else {
-        return None;
-    };
-    (width.is_finite() && height.is_finite() && *width > 0.0 && *height > 0.0)
-        .then_some((*x, *y, *width, *height))
 }
 /// The document's CSS, from its `<style>` blocks and linked stylesheets.
 pub(crate) fn document_css_for_svg(html: &str, resources: &ResourceSource) -> String {
@@ -555,7 +440,7 @@ mod inline_svg_tests {
     use super::*;
     use std::path::Path;
 
-    use crate::{load_font_blob, svg_font_database, svg_view_box};
+    use crate::{load_font_blob, svg_font_database};
 
     #[test]
     fn only_painting_rules_are_copied_into_an_svg() {
@@ -593,41 +478,6 @@ body { font-size: 12px; }
         assert!(svg_start < style && style < rect, "{out}");
         // Nothing outside the element is touched.
         assert!(out.starts_with("<p>text</p><svg"));
-    }
-
-    #[test]
-    fn patterns_are_rasterized_and_plain_drawings_are_not() {
-        let pattern = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
-                 <defs><pattern id="p" width="10%" height="10%">
-                   <rect width="5" height="5" fill="green"/>
-                 </pattern></defs>
-                 <rect width="20" height="20" fill="url(#p)"/></svg>"#;
-        let out = rasterize_unsupported_inline_svgs(pattern, 600, &[]);
-        assert!(
-            out.contains("<image x=\"0\" y=\"0\" width=\"20\" height=\"20\""),
-            "{out}"
-        );
-        assert!(out.contains("data:image/png;base64,"));
-        assert!(!out.contains("<pattern"));
-
-        let plain = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="5" height="5" fill="green"/></svg>"#;
-        assert_eq!(rasterize_unsupported_inline_svgs(plain, 600, &[]), plain);
-
-        // A `<pattern>` nobody references still paints fine as vectors.
-        let unused = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><defs><pattern id="p" width="10%" height="10%"/></defs><rect width="5" height="5" fill="green"/></svg>"#;
-        assert_eq!(rasterize_unsupported_inline_svgs(unused, 600, &[]), unused);
-    }
-
-    /// Inline SVG `<text>` stays in the markup: Blitz resolves it through the
-    /// document Fontique context (beta.7), so the drawing keeps its vectors
-    /// and image-map hotspots.
-    #[test]
-    fn inline_svg_text_is_left_as_vectors() {
-        let plain = r##"<p>x</p><svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><text x="10" y="50" font-size="20">Hi</text></svg><p>y</p>"##;
-        assert_eq!(rasterize_unsupported_inline_svgs(plain, 600, &[]), plain);
-
-        let map = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><text x="10" y="50">Hi</text><a href="chapter2"><rect width="50" height="50" fill-opacity="0"/></a></svg>"##;
-        assert_eq!(rasterize_unsupported_inline_svgs(map, 600, &[]), map);
     }
 
     /// SVG `<text>` is converted to paths while parsing, using the fonts in
@@ -684,16 +534,6 @@ body { font-size: 12px; }
             control_dark, 100,
             "without the generic aliases the text must be dropped (marker only)"
         );
-    }
-
-    #[test]
-    fn view_box_is_read_from_the_root_open_tag_only() {
-        assert_eq!(
-            svg_view_box(r#"<svg viewBox="0,0 100 50" xmlns="x">"#),
-            Some((0.0, 0.0, 100.0, 50.0))
-        );
-        assert_eq!(svg_view_box(r#"<svg width="10" height="10">"#), None);
-        assert_eq!(svg_view_box(r#"<svg viewBox="0 0 0 10">"#), None);
     }
 }
 

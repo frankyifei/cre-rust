@@ -8,7 +8,7 @@
 //! else.
 
 pub(crate) use cre_engine_api::image::{
-    ImageRaster, default_svg_fonts, encode_png, href_key, render_svg_scaled, svg_font_database,
+    ImageRaster, default_svg_fonts, href_key, render_svg_scaled,
 };
 pub(crate) use cre_engine_api::page_geometry;
 pub(crate) use cre_engine_api::{
@@ -18,7 +18,9 @@ pub(crate) use cre_engine_api::{
 // Read by the test-only second engine and contracts; the product never names
 // them.
 #[cfg(test)]
-pub(crate) use cre_engine_api::{DomRect, FontBytes, RenderCommand, TextPiece, image_dimensions};
+pub(crate) use cre_engine_api::{
+    DomRect, FontBytes, RenderCommand, TextPiece, encode_png, image_dimensions, svg_font_database,
+};
 
 /// The engine the upper layers are built against (selected by a Cargo
 /// feature, `engine-blitz` by default).

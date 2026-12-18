@@ -305,11 +305,11 @@ fn layout_chunk_html(
         let html = fitted.as_deref().unwrap_or(html);
         let inlined = cre_book::images::inline_svg_images_to_data_uris(html, &inlined);
         let html = inlined.as_deref().unwrap_or(html);
-        // Inline SVG needs the document's CSS and a pattern-capable rasterizer;
-        // see `prepare_inline_svgs`. Text-only chunks skip the work entirely.
+        // Inline SVG needs the document's CSS copied into the element; see
+        // `prepare_inline_svgs`. Text-only chunks skip the work entirely.
         let prepared_svg = contains_ignore_ascii_case(html, "<svg").then(|| {
             let css = document_css_for_svg(html, resources);
-            prepare_inline_svgs(html, &css, options.width, font_blobs)
+            prepare_inline_svgs(html, &css)
         });
         let html = prepared_svg.as_deref().unwrap_or(html);
         let request = LayoutRequest {

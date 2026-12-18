@@ -20,6 +20,7 @@
 
 ### 0.2 已删除的兼容层
 
+- **内联 SVG `<pattern>` 的 resvg 预栅格化（旧 W2）已删除（2026-12-18）**：tiny-skia 后端补齐 `Paint::Pattern` 后，`prepare_inline_svgs` 只负责把文档 CSS 画进内联 SVG，图案由 `anyrender_svg` 原生产出、由我方后端栅格化。`svg-pattern.epub` 回归测试与 `inline_svg_uses_document_css_and_pattern_fills` 覆盖。
 - **内联 SVG `<text>` 的 resvg 预栅格化（旧 K3 文本半边 / K10）已删除**：上游 `49ca7ba`（#1889，Resolve SVG fonts through the document's Fontique FontContext）让内联 SVG 解析（`parse_svg` / `ImageHandler`）使用文档的 Fontique 上下文选字体，并在解析时把 `<text>` 转成矢量路径。我们的 `FontContext` 已注册 reader fonts 并设置 generic serif/sans-serif fallback，因此 `prepare_inline_svgs` 不再需要把含 `<text>` 的 SVG 换成 PNG；带 `<a>` 热点的图也不再有“保链接还是保文字”的例外（`contains_svg_anchor` 删除）。
   - 保留：`svg_font_database` 仍用于我们自己用 resvg 栅格化的图片资源（`<img src=*.svg>`、封面等）；`svg_text_falls_back_to_the_reader_font`、`svg_cover_text_is_drawn_with_the_reader_font` 继续覆盖。
   - 验证：`inline_svg_text_is_visible_on_a_page`、`inline_svg_text_is_left_as_vectors`、`inline_svg_uses_document_css_and_pattern_fills` 均通过。
@@ -29,7 +30,7 @@
 | 项 | beta.8 复核结论 |
 |---|---|
 | W1 / K4 `<font size>` | 保留。Stylo 0.26 的 `from_html_size` 仍映射为 keyword，medium 仍是固定 16px；`face` 半边早已不需要（未实现）。 |
-| W2 pattern 预栅格化 | 保留。anyrender_svg 0.17 已产出 `Paint::Pattern`，但 cre-paint 的 tiny-skia 后端在 fill/stroke/glyph 仍落入 `_ => {}`；实现 tile 绘制后再删。 |
+| W2 pattern 预栅格化 | **已删除（2026-12-18）**：cre-paint tiny-skia 后端实现 `Paint::Pattern`（透明 tile 栅格化 + repeat image），`prepare_inline_svgs` 不再用 resvg 预栅格化含 `<pattern>` 的内联 SVG。 |
 | W4 text-shadow | 保留。beta.8 仍按 line 批处理（`draw_line_text_shadows`），`raster.rs` 的 tile/off-page 优化仍必要。 |
 | W5 PushMaskLayer | 保留。tiny-skia 仍以 clip 近似；anyrender 0.16 此处无 API 变化。 |
 | W6 tiny-skia 后端能力 | 保留；这些一直是我方后端实现，不是上游 blocker。 |

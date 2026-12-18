@@ -76,6 +76,8 @@ pub(crate) struct Rasterizer<'a> {
     faces: std::collections::HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &'a mut super::PaintCache,
     image_cache: ImageCache,
+    /// Rasterized pattern tiles, by pattern id and pixel size.
+    pattern_cache: std::collections::HashMap<(u64, u32, u32), Arc<Vec<u8>>>,
 }
 
 impl<'a> Rasterizer<'a> {
@@ -105,6 +107,65 @@ impl<'a> Rasterizer<'a> {
             base_color[2],
             base_color[3],
         ));
+        Self::with_base(
+            scene,
+            width,
+            height,
+            page_transform,
+            local_top,
+            local_bottom,
+            font_gamma,
+            base,
+            base_color,
+            initial_clip,
+            glyph_cache,
+        )
+    }
+
+    /// A rasterizer for a pattern tile: the base pixmap starts transparent so
+    /// only what the pattern scene paints becomes part of the tile.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_transparent(
+        scene: &'a Scene,
+        width: u32,
+        height: u32,
+        page_transform: Affine,
+        local_top: f32,
+        local_bottom: f32,
+        font_gamma: f32,
+        initial_clip: Option<Mask>,
+        glyph_cache: &'a mut super::PaintCache,
+    ) -> (Self, usize, usize) {
+        let base = Pixmap::new(width, height).expect("non-zero tile bitmap");
+        Self::with_base(
+            scene,
+            width,
+            height,
+            page_transform,
+            local_top,
+            local_bottom,
+            font_gamma,
+            base,
+            [0, 0, 0, 0],
+            initial_clip,
+            glyph_cache,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_base(
+        scene: &'a Scene,
+        width: u32,
+        height: u32,
+        page_transform: Affine,
+        local_top: f32,
+        local_bottom: f32,
+        font_gamma: f32,
+        base: Pixmap,
+        base_color: [u8; 4],
+        initial_clip: Option<Mask>,
+        glyph_cache: &'a mut super::PaintCache,
+    ) -> (Self, usize, usize) {
         let (image_count, image_surface) = image_draw_stats(
             scene,
             width,
@@ -128,10 +189,71 @@ impl<'a> Rasterizer<'a> {
                 faces: std::collections::HashMap::new(),
                 glyph_cache,
                 image_cache: ImageCache::default(),
+                pattern_cache: std::collections::HashMap::new(),
             },
             image_count,
             image_surface,
         )
+    }
+
+    /// Rasterizes one pattern tile at the size it is drawn at with `transform`
+    /// (the device transform of the shape plus the brush transform) and
+    /// returns an image brush repeating it, together with the brush transform
+    /// that maps tile pixels back into the shape's user space.
+    fn pattern_brush(
+        &mut self,
+        pattern: &anyrender::Pattern,
+        transform: Affine,
+        brush_transform: Option<Affine>,
+    ) -> Option<(peniko::ImageBrush, Affine)> {
+        let tile = pattern.tile();
+        let brush_transform = brush_transform.unwrap_or(Affine::IDENTITY);
+        let (width, height) = anyrender::pattern_raster_size(tile, transform * brush_transform)?;
+        let scale = Affine::scale_non_uniform(
+            f64::from(width) / tile.width(),
+            f64::from(height) / tile.height(),
+        );
+        let pixel_transform = Affine::translate(tile.origin().to_vec2()) * scale.inverse();
+        let key = (pattern.id(), width, height);
+        let pixels = match self.pattern_cache.get(&key) {
+            Some(pixels) => pixels.clone(),
+            None => {
+                let tile_transform = scale * Affine::translate(-tile.origin().to_vec2());
+                let mut cache = super::PaintCache::new();
+                let (rasterizer, _, _) = Rasterizer::new_transparent(
+                    pattern.scene(),
+                    width,
+                    height,
+                    tile_transform,
+                    0.0,
+                    height as f32,
+                    1.0,
+                    None,
+                    &mut cache,
+                );
+                let pixmap = rasterizer.run(pattern.scene());
+                let pixels = Arc::new(pixmap.data().to_vec());
+                self.pattern_cache.insert(key, pixels.clone());
+                pixels
+            }
+        };
+        let image = peniko::ImageData {
+            data: peniko::Blob::new(pixels),
+            format: peniko::ImageFormat::Rgba8,
+            alpha_type: peniko::ImageAlphaType::AlphaPremultiplied,
+            width,
+            height,
+        };
+        let brush = peniko::ImageBrush {
+            image,
+            sampler: peniko::ImageSampler {
+                x_extend: peniko::Extend::Repeat,
+                y_extend: peniko::Extend::Repeat,
+                quality: peniko::ImageQuality::Medium,
+                alpha: 1.0,
+            },
+        };
+        Some((brush, brush_transform * pixel_transform))
     }
 
     pub(crate) fn run(mut self, scene: &'a Scene) -> Pixmap {
@@ -155,7 +277,6 @@ impl<'a> Rasterizer<'a> {
 
     fn fill(&mut self, cmd: &anyrender::recording::FillCommand) {
         let transform = self.page_transform * cmd.transform;
-        let clip = self.clip.as_deref();
         if let Paint::Solid(color) = &cmd.brush {
             let rgba = color.to_rgba8().to_u8_array();
             // A fully transparent fill paints nothing (the paint tree emits one
@@ -172,6 +293,25 @@ impl<'a> Rasterizer<'a> {
                 return;
             }
         }
+        if let Paint::Pattern(pattern) = &cmd.brush {
+            let converted = self.pattern_brush(pattern, transform, cmd.brush_transform);
+            let clip = self.clip.as_deref();
+            let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
+            if let Some((brush, adjusted)) = converted {
+                draw_image_fill(
+                    pixmap,
+                    &brush,
+                    &cmd.shape,
+                    cmd.fill,
+                    transform,
+                    Some(adjusted),
+                    clip,
+                    &mut self.image_cache,
+                );
+            }
+            return;
+        }
+        let clip = self.clip.as_deref();
         let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
         match &cmd.brush {
             Paint::Solid(color) => {
@@ -210,10 +350,34 @@ impl<'a> Rasterizer<'a> {
 
     fn stroke(&mut self, cmd: &anyrender::recording::StrokeCommand) {
         let transform = self.page_transform * cmd.transform;
+        if let Paint::Pattern(pattern) = &cmd.brush {
+            let converted = self.pattern_brush(pattern, transform, cmd.brush_transform);
+            let clip = self.clip.as_deref();
+            let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
+            if let Some((brush, adjusted)) = converted {
+                let paint = Paint::Image(brush);
+                draw_stroke(
+                    pixmap,
+                    &cmd.shape,
+                    transform,
+                    &paint,
+                    Some(adjusted),
+                    &cmd.style,
+                    clip,
+                );
+            }
+            return;
+        }
         let clip = self.clip.as_deref();
         let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
         draw_stroke(
-            pixmap, &cmd.shape, transform, &cmd.brush, None, &cmd.style, clip,
+            pixmap,
+            &cmd.shape,
+            transform,
+            &cmd.brush,
+            cmd.brush_transform,
+            &cmd.style,
+            clip,
         );
     }
 
@@ -221,6 +385,34 @@ impl<'a> Rasterizer<'a> {
         let transform = self.page_transform * cmd.transform;
         let local_top = self.local_top;
         let local_bottom = self.local_bottom;
+        if let Paint::Pattern(pattern) = &cmd.brush {
+            let converted = self.pattern_brush(pattern, transform, None);
+            let coverage_lut = &self.coverage_lut;
+            let clip = self.clip.as_deref();
+            let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
+            if let Some((brush, adjusted)) = converted {
+                let paint = Paint::Image(brush);
+                draw_glyphs_with_brush(
+                    pixmap,
+                    &cmd.font_data,
+                    cmd.font_size,
+                    &cmd.glyphs,
+                    &cmd.normalized_coords,
+                    transform,
+                    cmd.glyph_transform,
+                    &paint,
+                    Some(adjusted),
+                    cmd.brush_alpha,
+                    local_top,
+                    local_bottom,
+                    clip,
+                    coverage_lut,
+                    &mut self.faces,
+                    self.glyph_cache,
+                );
+            }
+            return;
+        }
         let coverage_lut = &self.coverage_lut;
         let clip = self.clip.as_deref();
         let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
