@@ -79,8 +79,8 @@ fn inline_svg_text_is_visible_on_a_page() {
         return;
     };
     let dir = std::env::temp_dir().join("cre-svg-text");
-    // Blitz's own usvg has no reader fonts, so `prepare_inline_svgs` rasterises
-    // a drawing with text before the parser sees it.
+    // Blitz resolves SVG fonts through the document Fontique context (beta.7),
+    // so inline text uses the reader font without our resvg pre-pass.
     let page = write(
         &dir,
         "inline.html",

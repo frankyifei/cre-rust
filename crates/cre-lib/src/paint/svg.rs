@@ -94,14 +94,16 @@ pub(crate) const SVG_PRESENTATION_PROPERTIES: &[&str] = &[
 /// page `<head>` is ignored and the element keeps the SVG defaults. Rules that
 /// describe painting are copied into each element, where `usvg` reads them.
 ///
-/// `anyrender_svg`, which blitz-paint uses to paint the element, has no
-/// `<pattern>` support: `usvg::Paint::Pattern` becomes `None` and its error
-/// handler paints a translucent red box over the shape. Those drawings are
+/// `anyrender_svg` turns `usvg::Paint::Pattern` into `Paint::Pattern`, but our
+/// tiny-skia rasteriser does not paint a pattern tile yet. Those drawings are
 /// rasterized with resvg instead (which does support patterns) and put back as
 /// one `<image>` inside the same `<svg>`, so the element keeps its size.
 ///
-/// TODO(upstream): drop both halves once Blitz passes the document's cascaded
-/// `fill`/`stroke` into the inline SVG and `anyrender_svg` renders patterns.
+/// SVG `<text>` is no longer handled here: Blitz beta.7 resolves SVG fonts
+/// through the document Fontique context (blitz-dom #1889), so text drawings
+/// stay vector and use the reader fonts.
+///
+/// TODO(tiny-skia): drop this once our backend paints `Paint::Pattern`.
 pub(crate) fn prepare_inline_svgs(
     html: &str,
     css: &str,
@@ -234,22 +236,16 @@ pub(crate) fn svg_tag_boundary(byte: Option<u8>) -> bool {
 /// the drawing for the resulting picture:
 ///
 /// * a `<pattern>` fill, because our tiny-skia backend has no pattern shader
-///   yet (anyrender parses it, we do not paint `Paint::Pattern`);
-/// * `<text>`, because usvg inside Blitz reads the system font database, which
-///   is empty on a device — the words would be dropped. Blocking drawings with
-///   `<a>` hotspots are left as vectors when only the text is the problem, so
-///   an image map keeps its links.
+///   yet (anyrender parses it, we do not paint `Paint::Pattern`).
 ///
-/// TODO(upstream): delete the text half once Blitz can be given the document's
-/// fonts for SVG parsing (see `svg_font_database`).
+/// SVG `<text>` is no longer handled here: Blitz resolves SVG fonts through the
+/// document Fontique context (blitz-dom #1889).
 pub(crate) fn rasterize_unsupported_inline_svgs(
     html: &str,
     width_hint: u32,
     fonts: &[FontBlob],
 ) -> String {
-    let patterns = contains_ignore_ascii_case(html, "<pattern");
-    let text = contains_ignore_ascii_case(html, "<text");
-    if !patterns && !text {
+    if !contains_ignore_ascii_case(html, "<pattern") {
         return html.to_string();
     }
     let ranges = inline_svg_ranges(html);
@@ -263,12 +259,7 @@ pub(crate) fn rasterize_unsupported_inline_svgs(
     let mut cursor = 0usize;
     for (start, end) in ranges {
         let block = &html[start..end];
-        let pattern = contains_ignore_ascii_case(block, "<pattern") && pattern_is_referenced(block);
-        let text = contains_ignore_ascii_case(block, "<text");
-        if !pattern && !text {
-            continue;
-        }
-        if text && !pattern && contains_svg_anchor(block) {
+        if !contains_ignore_ascii_case(block, "<pattern") || !pattern_is_referenced(block) {
             continue;
         }
         let Some(open_end) = html[start..].find('>').map(|pos| start + pos + 1) else {
@@ -301,23 +292,7 @@ pub(crate) fn rasterize_unsupported_inline_svgs(
     out.push_str(&html[cursor..]);
     out
 }
-/// True when the drawing contains an `<a>` element (an image-map hotspot).
-pub(crate) fn contains_svg_anchor(block: &str) -> bool {
-    let lower = block.to_ascii_lowercase();
-    let bytes = lower.as_bytes();
-    let mut from = 0usize;
-    while let Some(pos) = lower[from..].find("<a") {
-        let index = from + pos + 2;
-        if bytes
-            .get(index)
-            .is_none_or(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'>'))
-        {
-            return true;
-        }
-        from = index;
-    }
-    false
-}
+
 /// True when the drawing references one of its own `<pattern>` elements.
 pub(crate) fn pattern_is_referenced(block: &str) -> bool {
     static PATTERN_ID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -643,31 +618,16 @@ body { font-size: 12px; }
         assert_eq!(rasterize_unsupported_inline_svgs(unused, 600, &[]), unused);
     }
 
-    /// Inline SVG text is rasterised before Blitz parses the chunk: Blitz's own
-    /// usvg has the system fonts only (none on a device), and our rasteriser
-    /// has the reader's. A drawing with image-map hotspots keeps its vectors,
-    /// because turning it into a picture would drop the links.
+    /// Inline SVG `<text>` stays in the markup: Blitz resolves it through the
+    /// document Fontique context (beta.7), so the drawing keeps its vectors
+    /// and image-map hotspots.
     #[test]
-    fn inline_svg_text_becomes_a_picture_unless_it_has_hotspots() {
+    fn inline_svg_text_is_left_as_vectors() {
         let plain = r##"<p>x</p><svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><text x="10" y="50" font-size="20">Hi</text></svg><p>y</p>"##;
-        let out = rasterize_unsupported_inline_svgs(plain, 600, &[]);
-        assert!(
-            !contains_ignore_ascii_case(&out, "<text"),
-            "the text should be part of the picture: {out}"
-        );
-        assert!(out.contains("<image"), "{out}");
-        assert!(out.contains("data:image/png;base64,"), "{out}");
-        assert!(
-            out.contains("<p>x</p>") && out.contains("<p>y</p>"),
-            "{out}"
-        );
+        assert_eq!(rasterize_unsupported_inline_svgs(plain, 600, &[]), plain);
 
         let map = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100"><text x="10" y="50">Hi</text><a href="chapter2"><rect width="50" height="50" fill-opacity="0"/></a></svg>"##;
-        assert_eq!(
-            rasterize_unsupported_inline_svgs(map, 600, &[]),
-            map,
-            "an image map must keep its hotspots"
-        );
+        assert_eq!(rasterize_unsupported_inline_svgs(map, 600, &[]), map);
     }
 
     /// SVG `<text>` is converted to paths while parsing, using the fonts in
