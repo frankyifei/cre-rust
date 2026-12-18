@@ -310,13 +310,15 @@ pub(crate) unsafe extern "C-unwind" fn doc_render(l: *mut lua_State) -> c_int {
     let _ = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: `l` is the active Lua state.
         unsafe {
-            if let Some(doc) = doc_mut_synced(l)
-                && let Some(inner) = doc.inner.as_mut()
-            {
-                if inner.is_scroll_mode() {
-                    let _ = inner.render_viewport_with_stats();
-                } else {
-                    let _ = inner.render_current_page();
+            if let Some(doc) = doc_mut_synced(l) {
+                let hinting = doc.render_font_hinting();
+                if let Some(inner) = doc.inner.as_mut() {
+                    inner.set_font_hinting(hinting);
+                    if inner.is_scroll_mode() {
+                        let _ = inner.render_viewport_with_stats();
+                    } else {
+                        let _ = inner.render_current_page();
+                    }
                 }
             }
         }
@@ -799,6 +801,7 @@ pub(crate) unsafe extern "C-unwind" fn doc_draw_current_page(l: *mut lua_State) 
                 return (0, 0.0);
             };
             let gamma = doc.render_font_gamma();
+            let hinting = doc.render_font_hinting();
             let Some(inner) = doc.inner.as_mut() else {
                 return (0, 0.0);
             };
@@ -809,6 +812,7 @@ pub(crate) unsafe extern "C-unwind" fn doc_draw_current_page(l: *mut lua_State) 
             let color = arg_bool(l, 3);
             let highlight = doc.highlight.clone();
             inner.set_font_gamma(gamma);
+            inner.set_font_hinting(hinting);
             if color {
                 let rendered = if inner.is_scroll_mode() {
                     inner.render_viewport_color_with_stats()

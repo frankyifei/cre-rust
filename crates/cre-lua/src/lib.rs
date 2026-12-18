@@ -20,6 +20,18 @@ pub(crate) const CREDOC: &[u8] = b"credocument\0";
 pub(crate) const CREIMAGE: &[u8] = b"creimage\0";
 pub(crate) const INDEX: &[u8] = b"__index\0";
 
+/// Text-bearing elements the reader's typography rules apply to.
+const TEXT_ELEMENTS: &str = "body, div, p, span, li, td, th, h1, h2, h3, h4, h5, h6";
+
+/// OpenType features crengine's HarfBuzz light mode omits (ligatures,
+/// contextual and required substitutions, fractions, alternates). HarfRust
+/// always shapes with the full pipeline, so the reader's kerning modes are
+/// approximated by switching these features off.
+const LIGHT_OMITTED_FEATURES: [&str; 17] = [
+    "liga", "rlig", "clig", "ccmp", "calt", "rclt", "rvrn", "ltra", "ltrm", "rtla", "rtlm", "frac",
+    "numr", "dnom", "rand", "trak", "vert",
+];
+
 #[repr(C)]
 pub(crate) struct BlitBuffer {
     w: u32,
@@ -210,13 +222,62 @@ impl Doc {
         requested / scale
     }
 
-    fn default_font_feature_css(&self) -> String {
+    fn font_feature_css(&self) -> String {
         // `chws` squeezes CJK punctuation and spacing marks, which is what
         // crengine's character-width handling does. `halt` (alternate
         // half-widths) is deliberately not enabled: it also changes Latin
         // punctuation and some spacing glyphs to half an em, which crengine
         // never does.
-        r#"body, div, p, span, li, td, th, h1, h2, h3, h4, h5, h6 { font-feature-settings: "chws" 1; }"#.to_string()
+        let mut features: Vec<String> = vec![r#""chws" 1"#.to_string()];
+        // Only modes weaker than HarfRust's default shaping add features, and
+        // they must win over the book's own `font-feature-settings`.
+        let mut forced = false;
+        match self.int_property("font.kerning.mode") {
+            // off: no pair kerning and none of the substitution features.
+            Some(0) => {
+                features.push(r#""kern" 0"#.to_string());
+                features.extend(
+                    LIGHT_OMITTED_FEATURES
+                        .iter()
+                        .chain(&["mark", "mkmk", "curs", "locl"])
+                        .map(|tag| format!(r#""{tag}" 0"#)),
+                );
+                forced = true;
+            }
+            // fast: FreeType kerning without ligatures or complex shaping.
+            Some(1) => {
+                features.push(r#""kern" 1"#.to_string());
+                features.extend(
+                    LIGHT_OMITTED_FEATURES
+                        .iter()
+                        .chain(&["mark", "mkmk", "curs", "locl"])
+                        .map(|tag| format!(r#""{tag}" 0"#)),
+                );
+                forced = true;
+            }
+            // good: HarfBuzz light — kerning and mark positioning, no
+            // ligatures or substitutions.
+            Some(2) => {
+                for tag in ["kern", "mark", "mkmk", "curs", "locl"] {
+                    features.push(format!(r#""{tag}" 1"#));
+                }
+                features.extend(
+                    LIGHT_OMITTED_FEATURES
+                        .iter()
+                        .map(|tag| format!(r#""{tag}" 0"#)),
+                );
+                forced = true;
+            }
+            // best (and unset): HarfRust's defaults already enable kerning and
+            // standard ligatures, like crengine's full HarfBuzz mode.
+            _ => {}
+        }
+        let declaration = format!("font-feature-settings: {}", features.join(", "));
+        if forced {
+            format!("{TEXT_ELEMENTS} {{ {declaration} !important; }}")
+        } else {
+            format!("{TEXT_ELEMENTS} {{ {declaration}; }}")
+        }
     }
 
     /// The reader's settings that are expressed as CSS, plus the reader's own
@@ -250,11 +311,11 @@ impl Doc {
     /// | `crengine.style.space.width.scale.percent` | `word-spacing` |
     /// | `crengine.style.max.added.letter.spacing.percent` | `letter-spacing` |
     fn properties_css(&self) -> Vec<String> {
-        let text_elements = "body, div, p, span, li, td, th, h1, h2, h3, h4, h5, h6";
+        let text_elements = TEXT_ELEMENTS;
         let mut rules: Vec<String> = Vec::new();
-        let default_font_feature_css = self.default_font_feature_css();
-        if !default_font_feature_css.is_empty() {
-            rules.push(default_font_feature_css);
+        let feature_css = self.font_feature_css();
+        if !feature_css.is_empty() {
+            rules.push(feature_css);
         }
         if self.interline != 100 {
             let percent = self.interline.clamp(1, 1000);
@@ -317,6 +378,17 @@ impl Doc {
             return (global_gamma as f32).clamp(0.1, 15.0);
         }
         1.0
+    }
+
+    /// The reader's glyph hinting mode (`font.hinting.mode`): 0 off, 1 native
+    /// bytecode, 2 automatic. An unset property keeps the engine default.
+    pub(crate) fn render_font_hinting(&self) -> cre_lib::GlyphHinting {
+        match self.int_property("font.hinting.mode") {
+            Some(0) => cre_lib::GlyphHinting::Disabled,
+            Some(1) => cre_lib::GlyphHinting::Bytecode,
+            Some(2) => cre_lib::GlyphHinting::AutoHint,
+            _ => cre_lib::GlyphHinting::AutoFallback,
+        }
     }
 
     fn render_state_snapshot(&self, path: PathBuf) -> String {
@@ -403,6 +475,7 @@ impl Doc {
     /// `doc_set_int_property` only stores the value and schedules the relayout.
     /// Properties that become CSS live in [`Doc::properties_css`] instead.
     fn apply_int_property(&mut self, name: &str, value: i64) -> bool {
+        let previous = self.int_property(name);
         self.properties.insert(name.to_string(), value.to_string());
         match name {
             "font.size" => {
@@ -492,6 +565,12 @@ impl Doc {
             | "crengine.style.cjk.width.scale.percent" => true,
             // Weight changes the font the chunks are laid out with.
             "font.face.base.weight" | "font.face.weight.embolden" => true,
+            // Kerning changes glyph advances and therefore line breaks; the
+            // mode reaches the page as a `font-feature-settings` rule.
+            "font.kerning.mode" => (0..=3).contains(&value) && previous != Some(value),
+            // Hinting changes glyph masks only: paint it on the next draw and
+            // clear the cached page image there (see `render_font_hinting`).
+            "font.hinting.mode" => false,
             // font.gamma / font.gamma.index are paint-only (see
             // `render_state_snapshot`): they repaint without a relayout.
             _ => false,
@@ -556,6 +635,7 @@ impl Doc {
             },
         };
         opened.set_font_gamma(self.render_font_gamma());
+        opened.set_font_hinting(self.render_font_hinting());
         opened.set_background_color(self.background_color_value);
         opened.set_page_margins(self.page_margins());
         // The setting survives a reopen (a page-size change reopens the book):
@@ -1220,6 +1300,74 @@ mod tests {
         // Same value twice is not a change.
         assert!(doc.apply_int_property("font.size", 20));
         assert!(!doc.apply_int_property("font.size", 20));
+    }
+
+    #[test]
+    fn kerning_mode_becomes_font_features() {
+        let mut doc = reader_doc();
+        let css = doc.properties_css().join("\n");
+        assert!(css.contains(r#"font-feature-settings: "chws" 1;"#), "{css}");
+        assert!(!css.contains("kern"), "{css}");
+
+        // off: no kerning, no ligatures, forced over the book's own features.
+        assert!(doc.apply_int_property("font.kerning.mode", 0));
+        let css = doc.properties_css().join("\n");
+        assert_eq!(css.matches("font-feature-settings").count(), 1, "{css}");
+        assert!(css.contains(r#""chws" 1"#), "{css}");
+        assert!(css.contains(r#""kern" 0"#), "{css}");
+        assert!(css.contains(r#""liga" 0"#), "{css}");
+        assert!(css.contains("!important"), "{css}");
+
+        // fast: kerning on, still no ligatures.
+        assert!(doc.apply_int_property("font.kerning.mode", 1));
+        let css = doc.properties_css().join("\n");
+        assert!(css.contains(r#""kern" 1"#), "{css}");
+        assert!(css.contains(r#""liga" 0"#), "{css}");
+
+        // good: HarfBuzz light keeps mark positioning and keeps ligatures off.
+        assert!(doc.apply_int_property("font.kerning.mode", 2));
+        let css = doc.properties_css().join("\n");
+        assert!(css.contains(r#""kern" 1"#), "{css}");
+        assert!(css.contains(r#""mark" 1"#), "{css}");
+        assert!(css.contains(r#""liga" 0"#), "{css}");
+
+        // best returns to the shaper defaults; the same value is not a change
+        // and an out-of-range mode never reaches the stylesheet.
+        assert!(doc.apply_int_property("font.kerning.mode", 3));
+        let css = doc.properties_css().join("\n");
+        assert!(css.contains(r#"font-feature-settings: "chws" 1;"#), "{css}");
+        assert!(!css.contains("kern"), "{css}");
+        assert!(!doc.apply_int_property("font.kerning.mode", 3));
+        assert!(!doc.apply_int_property("font.kerning.mode", 9));
+        let css = doc.properties_css().join("\n");
+        assert!(!css.contains("kern"), "{css}");
+    }
+
+    #[test]
+    fn kerning_mode_invalidates_the_layout() {
+        let mut doc = reader_doc();
+        let book = std::path::PathBuf::from("book.epub");
+        let before = doc.render_state_snapshot(book.clone());
+        assert!(doc.apply_int_property("font.kerning.mode", 0));
+        assert_ne!(before, doc.render_state_snapshot(book));
+    }
+
+    #[test]
+    fn hinting_mode_is_paint_only() {
+        use cre_lib::GlyphHinting;
+        let mut doc = reader_doc();
+        assert_eq!(doc.render_font_hinting(), GlyphHinting::AutoFallback);
+        assert!(!doc.apply_int_property("font.hinting.mode", 0));
+        assert_eq!(doc.render_font_hinting(), GlyphHinting::Disabled);
+        assert!(!doc.apply_int_property("font.hinting.mode", 1));
+        assert_eq!(doc.render_font_hinting(), GlyphHinting::Bytecode);
+        assert!(!doc.apply_int_property("font.hinting.mode", 2));
+        assert_eq!(doc.render_font_hinting(), GlyphHinting::AutoHint);
+        // Not a layout setting: the render state (and the chunk layout) stays.
+        let book = std::path::PathBuf::from("book.epub");
+        let before = doc.render_state_snapshot(book.clone());
+        assert!(!doc.apply_int_property("font.hinting.mode", 0));
+        assert_eq!(before, doc.render_state_snapshot(book));
     }
 
     #[test]

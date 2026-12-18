@@ -37,6 +37,8 @@ mod cjk_font_render;
 mod color_gamma;
 #[path = "render/font_ink_selection.rs"]
 mod font_ink_selection;
+#[path = "render/font_kerning.rs"]
+mod font_kerning;
 #[path = "render/glyph_hinting.rs"]
 mod glyph_hinting;
 #[path = "render/highlight.rs"]
