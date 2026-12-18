@@ -27,12 +27,52 @@ pub(crate) type GlyphBitmap = Arc<Option<GlyphRaster>>;
 pub(crate) type HintKey = (usize, u32, u64);
 pub(crate) type HintCache = HashMap<HintKey, HintingInstance>;
 
+/// How glyph outlines are hinted, matching crengine's `font.hinting.mode`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlyphHinting {
+    /// No hinting: the outline is drawn as-is at the device size (`mode 0`).
+    Disabled,
+    /// The font's own TrueType/PostScript instructions (`mode 1`, "native").
+    Bytecode,
+    /// Automatic hinter, ignoring the font's instructions (`mode 2`, "auto").
+    AutoHint,
+    /// skrifa's FreeType-compatible automatic choice, used when the reader has
+    /// not selected a mode. It draws bytecode-hinted fonts natively and
+    /// auto-hints fonts without instructions.
+    #[default]
+    AutoFallback,
+}
+
+impl GlyphHinting {
+    /// The skrifa hinter settings, or `None` when no hinting is applied.
+    fn options(self) -> Option<HintingOptions> {
+        match self {
+            Self::Disabled => None,
+            Self::Bytecode => Some(HintingOptions::from(skrifa::outline::Engine::Interpreter)),
+            Self::AutoHint => Some(HintingOptions::from(skrifa::outline::Engine::Auto(None))),
+            Self::AutoFallback => Some(HintingOptions::default()),
+        }
+    }
+
+    /// Distinguishes the hinted masks each mode produces; unhinted masks all
+    /// share tag 0.
+    fn mask_tag(self) -> u64 {
+        match self {
+            Self::Disabled => 0,
+            Self::Bytecode => 1,
+            Self::AutoHint => 2,
+            Self::AutoFallback => 3,
+        }
+    }
+}
+
 /// Per-run paint and text-rendering options from a `GlyphRunCommand`.
 #[derive(Clone, Copy)]
 pub(crate) struct GlyphOptions<'a> {
     pub style: &'a Style,
     pub embolden: Vec2,
     pub pixel_snap: GlyphPixelSnap,
+    pub hinting: GlyphHinting,
     pub anti_alias: bool,
 }
 /// One rasterized glyph as an 8-bit coverage bitmap, placed relative to the
@@ -60,6 +100,10 @@ pub struct PaintCache {
     /// Monotonic clock for the LRU: a hit bumps the entry's stamp instead of
     /// moving it in an order list.
     tick: u64,
+    /// Hinting instances keyed by font, size, variation and hinting mode.
+    /// Shared across page renders: an automatic hinter builds a font's glyph
+    /// style table once per instance, which is expensive for a large CJK face.
+    hints: HintCache,
 
     /// Page bitmap kept between renders: `Pixmap::new` zeroes several
     /// megabytes and the rasteriser fills it with the background anyway.
@@ -85,6 +129,7 @@ impl PaintCache {
 
     pub fn clear(&mut self) {
         self.glyphs.clear();
+        self.hints.clear();
         self.bytes = 0;
     }
 
@@ -427,7 +472,6 @@ pub(crate) fn draw_glyphs<'a>(
     faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
     options: &GlyphOptions<'_>,
-    hints: &mut HintCache,
 ) {
     let rgba = color.to_rgba8();
     let alpha = (rgba.a as f32 / 255.0) * brush_alpha;
@@ -447,7 +491,6 @@ pub(crate) fn draw_glyphs<'a>(
         faces,
         glyph_cache,
         options,
-        hints,
         |x, y, coverage| {
             let coverage = glyph_antialiasing(coverage, options.anti_alias);
             let mask_a = clip_mask.map_or(1.0, |mask| {
@@ -491,7 +534,6 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
     faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
     options: &GlyphOptions<'_>,
-    hints: &mut HintCache,
 ) {
     let (width, height) = (pixmap.width(), pixmap.height());
     let Some(mut mask) = Mask::new(width, height) else {
@@ -512,7 +554,6 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
         faces,
         glyph_cache,
         options,
-        hints,
         |x, y, coverage| {
             let coverage = glyph_antialiasing(coverage, options.anti_alias);
             let alpha = (coverage * brush_alpha * 255.0).clamp(0.0, 255.0) as u8;
@@ -605,8 +646,9 @@ fn hash_f64(mut hash: u64, value: f64) -> u64 {
 }
 
 /// Cache-key hash for the parts of a glyph draw that change its raster:
-/// fill rule or stroke geometry, emboldening, and whether outlines are hinted.
-fn glyph_variant_key(style: &Style, embolden: Vec2, hinted: bool) -> u64 {
+/// fill rule or stroke geometry, emboldening, and which hinting mode (if any)
+/// shaped the outlines.
+fn glyph_variant_key(style: &Style, embolden: Vec2, hint_variant: u64) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     match style {
         Style::Fill(fill) => {
@@ -641,7 +683,7 @@ fn glyph_variant_key(style: &Style, embolden: Vec2, hinted: bool) -> u64 {
     }
     hash = hash_f64(hash, embolden.x);
     hash = hash_f64(hash, embolden.y);
-    (hash ^ u64::from(hinted)).wrapping_mul(0x0000_0100_0000_01b3)
+    (hash ^ hint_variant).wrapping_mul(0x0000_0100_0000_01b3)
 }
 
 /// Walks every covered pixel of a glyph run, reporting the gamma-mapped
@@ -663,7 +705,6 @@ fn for_each_glyph_pixel<'a>(
     faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
     options: &GlyphOptions<'_>,
-    hints: &mut HintCache,
     mut emit: impl FnMut(u32, u32, f32),
 ) {
     use skrifa::MetadataProvider as _;
@@ -693,10 +734,18 @@ fn for_each_glyph_pixel<'a>(
         options.embolden.x * f64::from(scale_x),
         options.embolden.y * f64::from(scale_y),
     );
-    let hinted = options.pixel_snap.hints();
+    // The scene's pixel-snap mode says whether the run may be hinted at all
+    // (Blitz turns hinting off under a visual zoom). The reader's hinting mode
+    // then chooses the hinter, or disables hinting while keeping the snap.
+    let hinted = options.pixel_snap.hints() && options.hinting != GlyphHinting::Disabled;
+    let hint_variant = if hinted {
+        options.hinting.mask_tag()
+    } else {
+        0
+    };
     let coords_key = mix_hash(
         glyph_coord_key(normalized_coords),
-        glyph_variant_key(options.style, embolden, hinted),
+        glyph_variant_key(options.style, embolden, hint_variant),
     );
 
     for glyph in glyphs {
@@ -724,22 +773,25 @@ fn for_each_glyph_pixel<'a>(
             None => {
                 let hint = if hinted {
                     let hint_key = (key, glyph_size.to_bits(), coords_key);
-                    if let std::collections::hash_map::Entry::Vacant(entry) = hints.entry(hint_key)
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        glyph_cache.hints.entry(hint_key)
                     {
                         let coords: Vec<NormalizedCoord> = normalized_coords
                             .iter()
                             .map(|coord| NormalizedCoord::from_bits(*coord))
                             .collect();
-                        if let Ok(instance) = HintingInstance::new(
-                            &face.outline_glyphs(),
-                            Size::new(glyph_size),
-                            LocationRef::new(&coords),
-                            HintingOptions::default(),
-                        ) {
+                        if let Some(hinting_options) = options.hinting.options()
+                            && let Ok(instance) = HintingInstance::new(
+                                &face.outline_glyphs(),
+                                Size::new(glyph_size),
+                                LocationRef::new(&coords),
+                                hinting_options,
+                            )
+                        {
                             entry.insert(instance);
                         }
                     }
-                    hints.get(&hint_key)
+                    glyph_cache.hints.get(&hint_key)
                 } else {
                     None
                 };
@@ -1027,11 +1079,11 @@ mod tests {
             pixmap.fill(tiny_skia::Color::WHITE);
             let mut cache = PaintCache::new();
             let mut faces = HashMap::new();
-            let mut hints = HintCache::new();
             let options = GlyphOptions {
                 style: &style,
                 embolden: Vec2::ZERO,
                 pixel_snap,
+                hinting: GlyphHinting::AutoFallback,
                 anti_alias: true,
             };
             draw_glyphs(
@@ -1055,7 +1107,6 @@ mod tests {
                 &mut faces,
                 &mut cache,
                 &options,
-                &mut hints,
             );
             pixmap.data().to_vec()
         };
@@ -1064,6 +1115,65 @@ mod tests {
         assert_ne!(
             snapped, smooth,
             "GlyphPixelSnap::None must not snap the glyph to whole pixels"
+        );
+    }
+
+    /// The reader's `font.hinting.mode` must reach the rasterizer: disabling
+    /// hinting and choosing automatic instead of bytecode hinting each produce
+    /// a different glyph mask.
+    #[test]
+    fn hinting_modes_change_the_glyph_raster() {
+        let Some((data, glyph)) = test_font_and_glyph() else {
+            return;
+        };
+        let font = peniko::FontData::new(data.into(), 0);
+        let style = Style::Fill(Fill::NonZero);
+        let render = |hinting| {
+            let mut pixmap = Pixmap::new(48, 48).expect("pixmap");
+            pixmap.fill(tiny_skia::Color::WHITE);
+            let mut cache = PaintCache::new();
+            let mut faces = HashMap::new();
+            let options = GlyphOptions {
+                style: &style,
+                embolden: Vec2::ZERO,
+                pixel_snap: GlyphPixelSnap::Hinted,
+                hinting,
+                anti_alias: true,
+            };
+            draw_glyphs(
+                &mut pixmap,
+                &font,
+                13.0,
+                &[anyrender::Glyph {
+                    id: u32::from(glyph),
+                    x: 8.0,
+                    y: 30.0,
+                }],
+                &[],
+                Affine::IDENTITY,
+                None,
+                Color::from_rgba8(0, 0, 0, 255),
+                1.0,
+                0.0,
+                48.0,
+                None,
+                &glyph_coverage_lut(1.0),
+                &mut faces,
+                &mut cache,
+                &options,
+            );
+            pixmap.data().to_vec()
+        };
+        let disabled = render(GlyphHinting::Disabled);
+        let bytecode = render(GlyphHinting::Bytecode);
+        let auto = render(GlyphHinting::AutoHint);
+        assert_ne!(
+            disabled, bytecode,
+            "native hinting must change the glyph mask"
+        );
+        assert_ne!(
+            bytecode, auto,
+            "automatic hinting must differ from the bytecode interpreter"
         );
     }
 

@@ -1085,6 +1085,7 @@ impl Document {
             font_blobs: font_datas.to_vec(),
             viewport_scale: options.viewport_scale,
             font_gamma: 1.0,
+            font_hinting: GlyphHinting::default(),
             sources: Arc::from(sources),
             fixed_layouts,
             base_url: base_url.to_string(),

@@ -34,8 +34,7 @@ use cre_paint::render_page_cached as paint_page_cached;
 use cre_paint::render_page_rgba as paint_page_rgba;
 use net::{EmptyNet, EpubNet, FileNet, MapNet};
 
-pub use cre_paint::ColorPageBitmap;
-pub use cre_paint::PageBitmap;
+pub use cre_paint::{ColorPageBitmap, GlyphHinting, PageBitmap};
 use cre_text::{TextBook, TextHtmlOptions};
 type ClippedLine = (usize, usize, TextBox, usize, usize);
 
@@ -523,6 +522,9 @@ pub struct Document {
     font_css_size: f32,
     viewport_scale: f32,
     font_gamma: f32,
+    /// How glyph outlines are hinted (`font.hinting.mode`). Paint-only: a
+    /// change clears the page image cache but never relayouts.
+    font_hinting: GlyphHinting,
     stylesheet: Option<String>,
     /// Family the reader picked inside the font file (a collection can hold
     /// several); `None` means "first family in the file".

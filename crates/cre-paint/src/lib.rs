@@ -27,11 +27,11 @@ use peniko::{Extend as PenikoExtend, ImageFormat};
 #[cfg(test)]
 use std::collections::HashMap;
 
-pub use glyphs::PaintCache;
 pub(crate) use glyphs::glyph_coverage_lut;
 #[cfg(test)]
 pub(crate) use glyphs::{GlyphBitmap, GlyphRaster};
-pub(crate) use glyphs::{GlyphOptions, HintCache, draw_glyphs, draw_glyphs_with_brush};
+pub use glyphs::{GlyphHinting, PaintCache};
+pub(crate) use glyphs::{GlyphOptions, draw_glyphs, draw_glyphs_with_brush};
 pub(crate) use images::{
     ImageCache, draw_fill_shader, draw_image_fill, filter_quality, gradient_shader, kurbo_to_skia,
     premultiplied_rgba, skia_paint, spread_mode,
@@ -79,6 +79,7 @@ pub fn render_page(
     clip_bottom: f32,
     background: u32,
     font_gamma: f32,
+    hinting: GlyphHinting,
     images: &[PlacedImage],
 ) -> (Arc<PageBitmap>, usize, usize) {
     let mut cache = PaintCache::new();
@@ -93,6 +94,7 @@ pub fn render_page(
         clip_bottom,
         background,
         font_gamma,
+        hinting,
         images,
         &mut cache,
     )
@@ -112,6 +114,7 @@ pub fn render_page_cached(
     clip_bottom: f32,
     background: u32,
     font_gamma: f32,
+    hinting: GlyphHinting,
     images: &[PlacedImage],
     cache: &mut PaintCache,
 ) -> (Arc<PageBitmap>, usize, usize) {
@@ -150,6 +153,7 @@ pub fn render_page_cached(
         local_top,
         local_bottom,
         font_gamma,
+        hinting,
         background,
         clip_mask.clone(),
         cache,
@@ -614,6 +618,7 @@ pub fn render_page_rgba(
     clip_bottom: f32,
     background: u32,
     font_gamma: f32,
+    hinting: GlyphHinting,
     images: &[PlacedImage],
 ) -> (Arc<ColorPageBitmap>, usize, usize) {
     #[cfg(feature = "vello-cpu")]
@@ -650,6 +655,7 @@ pub fn render_page_rgba(
         local_top,
         local_bottom,
         font_gamma,
+        hinting,
         background,
         clip_mask.clone(),
         &mut cache,
@@ -948,9 +954,9 @@ mod tests {
             style: &style,
             embolden: kurbo::Vec2::ZERO,
             pixel_snap: anyrender::GlyphPixelSnap::Hinted,
+            hinting: GlyphHinting::AutoFallback,
             anti_alias: true,
         };
-        let mut hints = HintCache::new();
         draw_glyphs(
             &mut pixmap,
             &font,
@@ -972,7 +978,6 @@ mod tests {
             &mut faces,
             &mut cache,
             &options,
-            &mut hints,
         );
         let data = pixmap.data();
         let (top_x, top_n, bottom_x, bottom_n) =
@@ -1050,8 +1055,20 @@ mod tests {
             &kurbo::Rect::new(0.0, 0.0, 16.0, 8.0),
             AntiAliasing::Enabled,
         );
-        let (bitmap, _, _) =
-            render_page(&scene, 16, 8, 0.0, 0.0, 16.0, 0.0, 8.0, 0xffffff, 1.0, &[]);
+        let (bitmap, _, _) = render_page(
+            &scene,
+            16,
+            8,
+            0.0,
+            0.0,
+            16.0,
+            0.0,
+            8.0,
+            0xffffff,
+            1.0,
+            GlyphHinting::default(),
+            &[],
+        );
         assert!(
             bitmap.data[0] < 32,
             "left pixel should be dark, got {}",
@@ -1106,6 +1123,7 @@ mod tests {
             0.0,
             height as f32,
             1.0,
+            GlyphHinting::default(),
             0xffffff,
             None,
             &mut cache,

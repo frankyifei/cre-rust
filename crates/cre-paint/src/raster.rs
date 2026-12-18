@@ -25,7 +25,7 @@ use tiny_skia::{
 };
 
 use super::{
-    AnyFill, GlyphOptions, HintCache, ImageCache, Scene, covers_page, crop_mask, draw_fill,
+    AnyFill, GlyphHinting, GlyphOptions, ImageCache, Scene, covers_page, crop_mask, draw_fill,
     draw_fill_shader, draw_glyphs, draw_glyphs_with_brush, draw_image_fill, draw_stroke,
     full_page_path, gradient_shader, image_draw_stats, intersect_optional, shape_mask, skia_paint,
     solid_color,
@@ -87,8 +87,8 @@ pub(crate) struct Rasterizer<'a> {
     image_cache: ImageCache,
     /// Rasterized pattern tiles, by pattern id and pixel size.
     pattern_cache: std::collections::HashMap<(u64, u32, u32), Arc<Vec<u8>>>,
-    /// Per-font/size hinting instances reused across glyphs of a page.
-    hints: HintCache,
+    /// The reader's glyph hinting mode for this render.
+    hinting: GlyphHinting,
 }
 
 impl<'a> Rasterizer<'a> {
@@ -101,6 +101,7 @@ impl<'a> Rasterizer<'a> {
         local_top: f32,
         local_bottom: f32,
         font_gamma: f32,
+        hinting: GlyphHinting,
         background: u32,
         initial_clip: Option<Mask>,
         glyph_cache: &'a mut super::PaintCache,
@@ -126,6 +127,7 @@ impl<'a> Rasterizer<'a> {
             local_top,
             local_bottom,
             font_gamma,
+            hinting,
             base,
             base_color,
             initial_clip,
@@ -144,6 +146,7 @@ impl<'a> Rasterizer<'a> {
         local_top: f32,
         local_bottom: f32,
         font_gamma: f32,
+        hinting: GlyphHinting,
         initial_clip: Option<Mask>,
         glyph_cache: &'a mut super::PaintCache,
     ) -> (Self, usize, usize) {
@@ -156,6 +159,7 @@ impl<'a> Rasterizer<'a> {
             local_top,
             local_bottom,
             font_gamma,
+            hinting,
             base,
             [0, 0, 0, 0],
             initial_clip,
@@ -172,6 +176,7 @@ impl<'a> Rasterizer<'a> {
         local_top: f32,
         local_bottom: f32,
         font_gamma: f32,
+        hinting: GlyphHinting,
         base: Pixmap,
         base_color: [u8; 4],
         initial_clip: Option<Mask>,
@@ -201,7 +206,7 @@ impl<'a> Rasterizer<'a> {
                 glyph_cache,
                 image_cache: ImageCache::default(),
                 pattern_cache: std::collections::HashMap::new(),
-                hints: HintCache::new(),
+                hinting,
             },
             image_count,
             image_surface,
@@ -240,6 +245,7 @@ impl<'a> Rasterizer<'a> {
                     0.0,
                     height as f32,
                     1.0,
+                    self.hinting,
                     None,
                     &mut cache,
                 );
@@ -408,6 +414,7 @@ impl<'a> Rasterizer<'a> {
                     style: &cmd.style,
                     embolden: cmd.embolden,
                     pixel_snap: cmd.pixel_snap,
+                    hinting: self.hinting,
                     anti_alias: cmd.anti_aliasing.is_enabled(),
                 };
                 draw_glyphs_with_brush(
@@ -428,7 +435,6 @@ impl<'a> Rasterizer<'a> {
                     &mut self.faces,
                     self.glyph_cache,
                     &options,
-                    &mut self.hints,
                 );
             }
             return;
@@ -437,6 +443,7 @@ impl<'a> Rasterizer<'a> {
             style: &cmd.style,
             embolden: cmd.embolden,
             pixel_snap: cmd.pixel_snap,
+            hinting: self.hinting,
             anti_alias: cmd.anti_aliasing.is_enabled(),
         };
         let coverage_lut = &self.coverage_lut;
@@ -460,7 +467,6 @@ impl<'a> Rasterizer<'a> {
                 &mut self.faces,
                 self.glyph_cache,
                 &options,
-                &mut self.hints,
             );
             return;
         }
@@ -482,7 +488,6 @@ impl<'a> Rasterizer<'a> {
             &mut self.faces,
             self.glyph_cache,
             &options,
-            &mut self.hints,
         );
     }
 

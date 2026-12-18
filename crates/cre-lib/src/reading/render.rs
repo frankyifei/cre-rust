@@ -92,6 +92,7 @@ impl Document {
                     paint_bottom,
                     self.background_color,
                     self.font_gamma,
+                    self.font_hinting,
                     &placed,
                 );
                 (
@@ -140,6 +141,7 @@ impl Document {
                     local_bottom,
                     self.background_color,
                     self.font_gamma,
+                    self.font_hinting,
                     &placed,
                     &mut self.paint_cache.borrow_mut(),
                 );
@@ -257,6 +259,7 @@ impl Document {
             local_bottom,
             self.background_color,
             self.font_gamma,
+            self.font_hinting,
             &placed,
         );
         Ok((
@@ -281,6 +284,17 @@ impl Document {
         if gamma != self.font_gamma {
             self.font_gamma = gamma;
             self.clear_page_image_cache();
+        }
+    }
+
+    /// Selects how glyph outlines are hinted (`font.hinting.mode` in
+    /// crengine). Paint-only: a change drops cached page images and glyph
+    /// masks so the next draw uses the new mode; the layout is unchanged.
+    pub fn set_font_hinting(&mut self, hinting: GlyphHinting) {
+        if hinting != self.font_hinting {
+            self.font_hinting = hinting;
+            self.clear_page_image_cache();
+            self.paint_cache.borrow_mut().clear();
         }
     }
 
