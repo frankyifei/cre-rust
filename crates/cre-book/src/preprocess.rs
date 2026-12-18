@@ -51,7 +51,9 @@ pub fn strip_multi_column_declarations(css: &str) -> String {
 /// since 27f5c777, but it resolves legacy sizes against a fixed 16px medium
 /// while our base is the reader's font size (`size=7`: 54px upstream vs 48px
 /// here). Keep this rewrite until that semantic difference is resolved; the
-/// `face` half is now redundant. See docs/blitz-beta6-workaround-review.md W1.
+/// `face` half is now redundant. Rechecked on beta.8 (Stylo 0.26): the medium
+/// size is still a fixed 16px, so the `size` rewrite stays. See
+/// docs/blitz-beta6-workaround-review.md W1.
 pub fn font_size_attributes_become_styles(html: &str, base: f32) -> Cow<'_, str> {
     if !contains_ignore_ascii_case(html, "<font") {
         return Cow::Borrowed(html);

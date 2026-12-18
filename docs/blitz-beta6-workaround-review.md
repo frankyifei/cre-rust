@@ -1,4 +1,57 @@
-# Blitz beta.4 → beta.6 升级对照：workaround 清理与新功能
+# Blitz workaround 对照（beta.4 → beta.6 → beta.8）
+
+
+> **最新复核（2026-12-18，beta.6 → beta.8）** 见下方第一节；后面的 beta.6 对照保留为历史记录。
+
+## 零、2026-12-18 beta.6 → beta.8 升级复核
+
+升级基线：`483f929` 后 HEAD `44077e3` → 本次升级。依赖对齐为 blitz-dom / blitz-html / blitz-paint / blitz-traits `=0.3.0-beta.8`，anyrender `0.16`，anyrender_svg `0.17`，anyrender_vello_cpu `0.20` / vello_cpu `0.5`，parley `0.14`，stylo `0.26`，taffy `0.17`，usvg / resvg `0.51`，skrifa `0.50` / read-fonts `0.47`。
+
+上游区间：blitz 主干 `1c447cb07`（v0.3.0-beta.6 tag）..`f3e1f42`（0.3.0-beta.8 release，#2024；中间 beta.7 为 `ac35274`），共约 120 个 commit（其中含 beta.6 tag 之后到 beta.8 前的全部主干变化）。
+
+### 0.1 需要适配的 API / 行为变化（已落地）
+
+- `PaintScene::draw_glyphs` / `GlyphRunCommand`：`hint: bool` → `pixel_snap: GlyphPixelSnap`（anyrender 0.16 / Blitz #1888）。`cre-paint` 的 vello-cpu replay 改为传 `cmd.pixel_snap`；tiny-skia 后端一直既不 hint 也不 snap baseline，语义不变。
+- `BaseDocument::resolve(now)` → `resolve_frame(now)`；面向无时钟嵌入方的单帧解析改为 `resolve_at_time_origin()`（#1831）。`cre-engine-blitz` 的 settle 循环与 MathML 测量改用 `resolve_at_time_origin()`，等价于旧 `resolve(0.0)` 且不会触发时间回退断言。
+- `blitz_paint::paint_scene` 的 `scale` 参数改为 `visual_zoom`，布局缩放改从 `doc.viewport().scale_f64()` 读取（#1970）。`PaintRequest.scale` 改名 `visual_zoom`：普通分页传 `1.0`，固定版面分页传 `fit`（否则普通页会被 viewport_scale 双倍缩放）。
+- usvg 0.51 移除 `Options.fontdb`，改用 `Resolvers.font: &dyn FontResolver`（`FontdbResolver::new`）。`cre-engine-api::render_svg_scaled`（resvg 图片资源栅格化）已适配；`svg_font_database` 继续为 resvg 图片路径提供 reader fonts。
+- 依赖树同步对齐：usvg/resvg 0.50→0.51、skrifa 0.49→0.50、read-fonts 0.46→0.47、parley 0.13→0.14、stylo 0.24→0.26、taffy 0.16→0.17；`Cargo.lock` 中字体解析器与 SVG 栈保持单版本。
+- 上游新行为（无需我方改代码，但影响基线/可用性）：`@font-face unicode-range` 接入 fontique（`7c467fe`）、web font 加载后重算 font-relative units（`0de018d`）、SVG presentation attributes 扩展（`f76916a`，只映射 DOM 元素上的 hint，不把 HTML 文档 CSS 传进内联 SVG）、布局/边框/文字装饰按设备像素对齐（`0ffca45`、`b08953f`）、保留分数像素光栅图片绘制尺寸（`ecee2c7`）、multicol 基础实现（`6952488`）、legacy colors（`a1a6be3`）、image load/error events 与 request 跟踪（`898476d`、`c75b1cd`、`4e55c11`）。
+
+### 0.2 已删除的兼容层
+
+- **内联 SVG `<text>` 的 resvg 预栅格化（旧 K3 文本半边 / K10）已删除**：上游 `49ca7ba`（#1889，Resolve SVG fonts through the document's Fontique FontContext）让内联 SVG 解析（`parse_svg` / `ImageHandler`）使用文档的 Fontique 上下文选字体，并在解析时把 `<text>` 转成矢量路径。我们的 `FontContext` 已注册 reader fonts 并设置 generic serif/sans-serif fallback，因此 `prepare_inline_svgs` 不再需要把含 `<text>` 的 SVG 换成 PNG；带 `<a>` 热点的图也不再有“保链接还是保文字”的例外（`contains_svg_anchor` 删除）。
+  - 保留：`svg_font_database` 仍用于我们自己用 resvg 栅格化的图片资源（`<img src=*.svg>`、封面等）；`svg_text_falls_back_to_the_reader_font`、`svg_cover_text_is_drawn_with_the_reader_font` 继续覆盖。
+  - 验证：`inline_svg_text_is_visible_on_a_page`、`inline_svg_text_is_left_as_vectors`、`inline_svg_uses_document_css_and_pattern_fills` 均通过。
+
+### 0.3 复核后仍需保留的 workaround
+
+| 项 | beta.8 复核结论 |
+|---|---|
+| W1 / K4 `<font size>` | 保留。Stylo 0.26 的 `from_html_size` 仍映射为 keyword，medium 仍是固定 16px；`face` 半边早已不需要（未实现）。 |
+| W2 pattern 预栅格化 | 保留。anyrender_svg 0.17 已产出 `Paint::Pattern`，但 cre-paint 的 tiny-skia 后端在 fill/stroke/glyph 仍落入 `_ => {}`；实现 tile 绘制后再删。 |
+| W4 text-shadow | 保留。beta.8 仍按 line 批处理（`draw_line_text_shadows`），`raster.rs` 的 tile/off-page 优化仍必要。 |
+| W5 PushMaskLayer | 保留。tiny-skia 仍以 clip 近似；anyrender 0.16 此处无 API 变化。 |
+| W6 tiny-skia 后端能力 | 保留；这些一直是我方后端实现，不是上游 blocker。 |
+| K1 `set_embedded_fonts` 重建 font context | 保留。beta.8 仍无禁用/注销文档字体的公开接口（fontique 有 `unregister_font`，但 blitz-dom 未暴露）。 |
+| K2 U+FFFC | 保留。beta.8 仍在 inline layout text 中注入 U+FFFC；`a526f67` 只让复制文本时跳过纯 inline-box 范围，不改变 `collect_lines` / `page_text` 看到的文本。 |
+| K5 subtree CSS 作用域 | 保留。上游仍无子树作用域 stylesheet。 |
+| K6 `@font-face` 扫描 / `local()` | 保留。beta.8 仍不暴露声明字体列表；`Source::Local` 仍直接 `return None`（net.rs 的 TODO 仍在）。unicode-range 现在由上游处理，我们的 CSS 扫描无需改动。 |
+| K7 图片尺寸占位 / `PlacedImage` | 保留。`NetHandler` 仍是 bytes-only，ImageHandler 私有解码；新的 image events 不提供 size/pixels 分离 API。 |
+| K8 ruby / MathML / page-break / table width/height / inline border | 保留。区间内无对应上游实现。**multicol**：上游 `6952488` 只是 block children 的基础实现（不切分、无 column-span / column-fill，纯 inline 容器仍单列），既无法被我们的纵向分页器消费，也与 crengine 忽略 `column-*` 的语义不同，`strip_multi_column_styles` 继续保留。 |
+| K9 SVG 文档 CSS 传递 | 保留。`f76916a` 只把更多 SVG presentation attribute 映射成 DOM 上的 CSS hint，未把 HTML 文档级联 CSS 传入内联 SVG 的 usvg 解析。 |
+| K10 SVG `<text>` 热点例外 | 已删除（随内联 SVG text 预栅格化一并删除）。 |
+
+### 0.4 测试与基线
+
+- `cargo test --workspace --all-features --no-fail-fast`：全部通过（cre-lib 61 lib + 117 integration + 3 scroll；其余 crate 全过；6 ignored 为 golden）。
+- `cargo test --workspace --no-fail-fast`（默认 features）：全部通过。
+- `cargo fmt --all -- --check`、`cargo clippy --workspace --all-features --all-targets -- -D warnings`：通过。
+- Golden master 按 beta.8 重新生成并提交（`crates/cre-lib/tests/golden`）：页面数 / 目录 / xpointer / 文本基本保持；cjk-journey-west 两个设置在 Parley 0.14 / 布局对齐后有 1 页差异（1970→1969、1191→1190）及页界点移动，其余书页数不变；改动来自字形栅格、设备像素对齐与少量页界偏移。`scripts/engine_golden.sh determinism` 三次运行一致通过。
+
+---
+
+## 历史记录：beta.4 → beta.6（2026-11-28）
 
 日期：2026-11-28
 对照基线：cre-rust `7ac886d`（pin 到 beta.4 之后的主干 `ea07ee71` / anyrender `97d06af`）→ `483f929`（crates.io `blitz-*` beta.6 / anyrender 0.15.1）；注意 beta.6 的实际主干 HEAD 比我们旧 pin 又前进了约两周（直到 2026-11-28），期间新增的 commit 已按 subject 逐条筛查，没有对得上剩余 workaround 的修复。
