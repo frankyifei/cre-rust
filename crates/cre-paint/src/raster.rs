@@ -20,9 +20,10 @@ use tiny_skia::{
 };
 
 use super::{
-    AnyFill, ImageCache, Scene, covers_page, crop_mask, draw_fill, draw_fill_shader, draw_glyphs,
-    draw_glyphs_with_brush, draw_image_fill, draw_stroke, full_page_path, gradient_shader,
-    image_draw_stats, intersect_optional, shape_mask, skia_paint, solid_color,
+    AnyFill, GlyphOptions, HintCache, ImageCache, Scene, covers_page, crop_mask, draw_fill,
+    draw_fill_shader, draw_glyphs, draw_glyphs_with_brush, draw_image_fill, draw_stroke,
+    full_page_path, gradient_shader, image_draw_stats, intersect_optional, shape_mask, skia_paint,
+    solid_color,
 };
 
 struct LayerFrame {
@@ -78,6 +79,8 @@ pub(crate) struct Rasterizer<'a> {
     image_cache: ImageCache,
     /// Rasterized pattern tiles, by pattern id and pixel size.
     pattern_cache: std::collections::HashMap<(u64, u32, u32), Arc<Vec<u8>>>,
+    /// Per-font/size hinting instances reused across glyphs of a page.
+    hints: HintCache,
 }
 
 impl<'a> Rasterizer<'a> {
@@ -190,6 +193,7 @@ impl<'a> Rasterizer<'a> {
                 glyph_cache,
                 image_cache: ImageCache::default(),
                 pattern_cache: std::collections::HashMap::new(),
+                hints: HintCache::new(),
             },
             image_count,
             image_surface,
@@ -392,6 +396,12 @@ impl<'a> Rasterizer<'a> {
             let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
             if let Some((brush, adjusted)) = converted {
                 let paint = Paint::Image(brush);
+                let options = GlyphOptions {
+                    style: &cmd.style,
+                    embolden: cmd.embolden,
+                    pixel_snap: cmd.pixel_snap,
+                    anti_alias: cmd.anti_aliasing.is_enabled(),
+                };
                 draw_glyphs_with_brush(
                     pixmap,
                     &cmd.font_data,
@@ -409,11 +419,18 @@ impl<'a> Rasterizer<'a> {
                     coverage_lut,
                     &mut self.faces,
                     self.glyph_cache,
-                    cmd.anti_aliasing.is_enabled(),
+                    &options,
+                    &mut self.hints,
                 );
             }
             return;
         }
+        let options = GlyphOptions {
+            style: &cmd.style,
+            embolden: cmd.embolden,
+            pixel_snap: cmd.pixel_snap,
+            anti_alias: cmd.anti_aliasing.is_enabled(),
+        };
         let coverage_lut = &self.coverage_lut;
         let clip = self.clip.as_deref();
         let pixmap = pixmap_mut(&mut self.base, &mut self.layers);
@@ -434,7 +451,8 @@ impl<'a> Rasterizer<'a> {
                 coverage_lut,
                 &mut self.faces,
                 self.glyph_cache,
-                cmd.anti_aliasing.is_enabled(),
+                &options,
+                &mut self.hints,
             );
             return;
         }
@@ -455,7 +473,8 @@ impl<'a> Rasterizer<'a> {
             coverage_lut,
             &mut self.faces,
             self.glyph_cache,
-            cmd.anti_aliasing.is_enabled(),
+            &options,
+            &mut self.hints,
         );
     }
 

@@ -31,7 +31,7 @@ pub use glyphs::PaintCache;
 pub(crate) use glyphs::glyph_coverage_lut;
 #[cfg(test)]
 pub(crate) use glyphs::{GlyphBitmap, GlyphRaster};
-pub(crate) use glyphs::{draw_glyphs, draw_glyphs_with_brush};
+pub(crate) use glyphs::{GlyphOptions, HintCache, draw_glyphs, draw_glyphs_with_brush};
 pub(crate) use images::{
     ImageCache, draw_fill_shader, draw_image_fill, filter_quality, gradient_shader, kurbo_to_skia,
     premultiplied_rgba, skia_paint, spread_mode,
@@ -943,6 +943,14 @@ mod tests {
         let mut cache = PaintCache::new();
         let lut = glyph_coverage_lut(1.0);
         let shear = Affine::skew(-14f64.to_radians().tan(), 0.0);
+        let style = peniko::Style::Fill(peniko::Fill::NonZero);
+        let options = GlyphOptions {
+            style: &style,
+            embolden: kurbo::Vec2::ZERO,
+            pixel_snap: anyrender::GlyphPixelSnap::Hinted,
+            anti_alias: true,
+        };
+        let mut hints = HintCache::new();
         draw_glyphs(
             &mut pixmap,
             &font,
@@ -963,7 +971,8 @@ mod tests {
             &lut,
             &mut faces,
             &mut cache,
-            true,
+            &options,
+            &mut hints,
         );
         let data = pixmap.data();
         let (top_x, top_n, bottom_x, bottom_n) =

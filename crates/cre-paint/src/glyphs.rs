@@ -3,11 +3,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use kurbo::{Affine, Point};
-use peniko::Color;
+use anyrender::GlyphPixelSnap;
+use kurbo::{Affine, Point, Vec2};
+use peniko::{Color, Fill, Style};
 use skrifa::instance::{LocationRef, NormalizedCoord, Size};
-use skrifa::outline::DrawSettings;
-use tiny_skia::{FillRule, Mask, PathBuilder, Pixmap, PixmapRef, Transform};
+use skrifa::outline::{DrawSettings, HintingInstance, HintingOptions};
+use tiny_skia::{
+    FillRule, LineCap, LineJoin, Mask, PathBuilder, PathStroker, Pixmap, PixmapRef,
+    Stroke as SkStroke, Transform,
+};
 
 use super::{
     Paint, SkPaint, filter_quality, full_page_path, gradient_shader, intersect_optional,
@@ -20,6 +24,17 @@ use super::{
 /// of the run's variation coordinates.
 pub(crate) type GlyphKey = (usize, u16, u32, u64);
 pub(crate) type GlyphBitmap = Arc<Option<GlyphRaster>>;
+pub(crate) type HintKey = (usize, u32, u64);
+pub(crate) type HintCache = HashMap<HintKey, HintingInstance>;
+
+/// Per-run paint and text-rendering options from a `GlyphRunCommand`.
+#[derive(Clone, Copy)]
+pub(crate) struct GlyphOptions<'a> {
+    pub style: &'a Style,
+    pub embolden: Vec2,
+    pub pixel_snap: GlyphPixelSnap,
+    pub anti_alias: bool,
+}
 /// One rasterized glyph as an 8-bit coverage bitmap, placed relative to the
 /// pen position on the baseline. `top` is negative for pixels above it, so
 /// both offsets can simply be added to the text origin.
@@ -200,11 +215,54 @@ impl skrifa::outline::OutlinePen for OutlinePath {
 /// outlines *every* glyph in the file up front, which measured 307 MB of RSS
 /// and 0.63 s for NotoSansCJKsc-Regular.otf (16 MB, ~65k glyphs) and kills
 /// KOReader on a 256 MB Kindle.
+#[cfg(test)]
 pub(crate) fn rasterize_glyph(
     face: &skrifa::FontRef<'_>,
     glyph_id: u16,
     size: f32,
     normalized_coords: &[anyrender::NormalizedCoord],
+) -> Option<GlyphRaster> {
+    rasterize_glyph_styled(
+        face,
+        glyph_id,
+        size,
+        normalized_coords,
+        &Style::Fill(Fill::NonZero),
+        Vec2::ZERO,
+        None,
+    )
+}
+
+fn stroke_from_kurbo(stroke: &kurbo::Stroke) -> SkStroke {
+    SkStroke {
+        width: stroke.width as f32,
+        line_cap: match stroke.start_cap {
+            kurbo::Cap::Butt => LineCap::Butt,
+            kurbo::Cap::Round => LineCap::Round,
+            kurbo::Cap::Square => LineCap::Square,
+        },
+        line_join: match stroke.join {
+            kurbo::Join::Bevel => LineJoin::Bevel,
+            kurbo::Join::Miter => LineJoin::Miter,
+            kurbo::Join::Round => LineJoin::Round,
+        },
+        miter_limit: stroke.miter_limit as f32,
+        dash: None,
+    }
+}
+
+/// Rasterizes one glyph outline into a coverage bitmap, applying the draw
+/// style (fill rule or stroke), optional synthetic emboldening (in raster
+/// pixels) and optional TrueType/PostScript hinting.
+#[allow(clippy::too_many_arguments)]
+fn rasterize_glyph_styled(
+    face: &skrifa::FontRef<'_>,
+    glyph_id: u16,
+    size: f32,
+    normalized_coords: &[anyrender::NormalizedCoord],
+    style: &Style,
+    embolden: Vec2,
+    hint: Option<&HintingInstance>,
 ) -> Option<GlyphRaster> {
     use skrifa::MetadataProvider as _;
 
@@ -225,36 +283,89 @@ pub(crate) fn rasterize_glyph(
     }
     let mut outline = OutlinePath {
         builder: PathBuilder::new(),
-        scale: size / units_per_em,
+        // Hinted outlines are already in pixels at the hinting size; unhinted
+        // outlines are in font units.
+        scale: if hint.is_some() {
+            1.0
+        } else {
+            size / units_per_em
+        },
     };
     let glyph = face
         .outline_glyphs()
         .get(skrifa::GlyphId::new(u32::from(glyph_id)))?;
-    glyph
-        .draw(
-            DrawSettings::unhinted(Size::unscaled(), location),
-            &mut outline,
-        )
-        .ok()?;
+    let draw_settings = match hint {
+        Some(instance) => DrawSettings::hinted(instance, false),
+        None => DrawSettings::unhinted(Size::unscaled(), location),
+    };
+    glyph.draw(draw_settings, &mut outline).ok()?;
     let path = outline.builder.finish()?;
-    let bounds = path.bounds();
-    if !bounds.width().is_finite() || !bounds.height().is_finite() {
+
+    let embolden_radius = ((embolden.x.max(0.0) + embolden.y.max(0.0)) * 0.5) as f32;
+    let mut expansion: Option<tiny_skia::Path> = None;
+    let paths: Vec<(tiny_skia::Path, FillRule)> = match style {
+        Style::Fill(fill_rule) => {
+            let rule = match fill_rule {
+                Fill::NonZero => FillRule::Winding,
+                Fill::EvenOdd => FillRule::EvenOdd,
+            };
+            if embolden_radius > 0.0 {
+                let mut stroker = PathStroker::new();
+                let stroke = SkStroke {
+                    width: embolden_radius * 2.0,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    miter_limit: 4.0,
+                    dash: None,
+                };
+                expansion = stroker.stroke(&path, &stroke, 1.0);
+            }
+            vec![(path, rule)]
+        }
+        Style::Stroke(stroke) => {
+            let mut sk_stroke = stroke_from_kurbo(stroke);
+            sk_stroke.width += embolden_radius * 2.0;
+            let mut stroker = PathStroker::new();
+            vec![(stroker.stroke(&path, &sk_stroke, 1.0)?, FillRule::Winding)]
+        }
+    };
+
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for bounds in paths
+        .iter()
+        .map(|(path, _)| path.bounds())
+        .chain(expansion.iter().map(|path| path.bounds()))
+    {
+        min_x = min_x.min(bounds.left());
+        min_y = min_y.min(bounds.top());
+        max_x = max_x.max(bounds.right());
+        max_y = max_y.max(bounds.bottom());
+    }
+    if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
         return None;
     }
-    let left = bounds.left().floor();
-    let top = bounds.top().floor();
-    let width = (bounds.right().ceil() - left) as i32;
-    let height = (bounds.bottom().ceil() - top) as i32;
+    let left = min_x.floor();
+    let top = min_y.floor();
+    let width = (max_x.ceil() - left) as i32;
+    let height = (max_y.ceil() - top) as i32;
     if width <= 0 || height <= 0 || width > 4096 || height > 4096 {
         return None;
     }
     let mut mask = Mask::new(width as u32, height as u32)?;
-    mask.fill_path(
-        &path,
-        FillRule::Winding,
-        true,
-        Transform::from_translate(-left, -top),
-    );
+    let transform = Transform::from_translate(-left, -top);
+    for (path, rule) in &paths {
+        mask.fill_path(path, *rule, true, transform);
+    }
+    if let Some(extra) = &expansion {
+        let mut extra_mask = Mask::new(width as u32, height as u32)?;
+        extra_mask.fill_path(extra, FillRule::Winding, true, transform);
+        for (dst, src) in mask.data_mut().iter_mut().zip(extra_mask.data()) {
+            *dst = (*dst).max(*src);
+        }
+    }
     Some(GlyphRaster {
         width: width as u32,
         height: height as u32,
@@ -315,7 +426,8 @@ pub(crate) fn draw_glyphs<'a>(
     coverage_lut: &[u8; 256],
     faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
-    anti_alias: bool,
+    options: &GlyphOptions<'_>,
+    hints: &mut HintCache,
 ) {
     let rgba = color.to_rgba8();
     let alpha = (rgba.a as f32 / 255.0) * brush_alpha;
@@ -334,8 +446,10 @@ pub(crate) fn draw_glyphs<'a>(
         coverage_lut,
         faces,
         glyph_cache,
+        options,
+        hints,
         |x, y, coverage| {
-            let coverage = glyph_antialiasing(coverage, anti_alias);
+            let coverage = glyph_antialiasing(coverage, options.anti_alias);
             let mask_a = clip_mask.map_or(1.0, |mask| {
                 mask.data()[(y * width + x) as usize] as f32 / 255.0
             });
@@ -376,7 +490,8 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
     coverage_lut: &[u8; 256],
     faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
-    anti_alias: bool,
+    options: &GlyphOptions<'_>,
+    hints: &mut HintCache,
 ) {
     let (width, height) = (pixmap.width(), pixmap.height());
     let Some(mut mask) = Mask::new(width, height) else {
@@ -396,8 +511,10 @@ pub(crate) fn draw_glyphs_with_brush<'a>(
         coverage_lut,
         faces,
         glyph_cache,
+        options,
+        hints,
         |x, y, coverage| {
-            let coverage = glyph_antialiasing(coverage, anti_alias);
+            let coverage = glyph_antialiasing(coverage, options.anti_alias);
             let alpha = (coverage * brush_alpha * 255.0).clamp(0.0, 255.0) as u8;
             let slot = &mut mask.data_mut()[(y * width + x) as usize];
             *slot = (*slot).max(alpha);
@@ -476,6 +593,57 @@ fn glyph_coord_key(normalized_coords: &[anyrender::NormalizedCoord]) -> u64 {
         })
 }
 
+fn mix_hash(a: u64, b: u64) -> u64 {
+    (a ^ b.wrapping_mul(0x9e37_79b9_7f4a_7c15)).wrapping_mul(0x0000_0100_0000_01b3)
+}
+
+fn hash_f64(mut hash: u64, value: f64) -> u64 {
+    for byte in value.to_bits().to_le_bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Cache-key hash for the parts of a glyph draw that change its raster:
+/// fill rule or stroke geometry, emboldening, and whether outlines are hinted.
+fn glyph_variant_key(style: &Style, embolden: Vec2, hinted: bool) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    match style {
+        Style::Fill(fill) => {
+            let rule = match fill {
+                Fill::NonZero => 0u64,
+                Fill::EvenOdd => 1,
+            };
+            hash = (hash ^ rule).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Style::Stroke(stroke) => {
+            hash = (hash ^ 1).wrapping_mul(0x0000_0100_0000_01b3);
+            hash = hash_f64(hash, stroke.width);
+            hash = hash_f64(hash, stroke.miter_limit);
+            hash = hash_f64(hash, stroke.dash_offset);
+            let cap = |cap: kurbo::Cap| match cap {
+                kurbo::Cap::Butt => 0u64,
+                kurbo::Cap::Round => 1,
+                kurbo::Cap::Square => 2,
+            };
+            let join = |join: kurbo::Join| match join {
+                kurbo::Join::Bevel => 0u64,
+                kurbo::Join::Miter => 1,
+                kurbo::Join::Round => 2,
+            };
+            hash = (hash ^ cap(stroke.start_cap)).wrapping_mul(0x0000_0100_0000_01b3);
+            hash = (hash ^ cap(stroke.end_cap)).wrapping_mul(0x0000_0100_0000_01b3);
+            hash = (hash ^ join(stroke.join)).wrapping_mul(0x0000_0100_0000_01b3);
+            for dash in &stroke.dash_pattern {
+                hash = hash_f64(hash, *dash);
+            }
+        }
+    }
+    hash = hash_f64(hash, embolden.x);
+    hash = hash_f64(hash, embolden.y);
+    (hash ^ u64::from(hinted)).wrapping_mul(0x0000_0100_0000_01b3)
+}
+
 /// Walks every covered pixel of a glyph run, reporting the gamma-mapped
 /// coverage in `0..=1`. Shared by the solid and shader glyph paths so glyph
 /// placement and caching stay in one place.
@@ -494,8 +662,12 @@ fn for_each_glyph_pixel<'a>(
     coverage_lut: &[u8; 256],
     faces: &mut HashMap<usize, skrifa::FontRef<'a>>,
     glyph_cache: &mut PaintCache,
+    options: &GlyphOptions<'_>,
+    hints: &mut HintCache,
     mut emit: impl FnMut(u32, u32, f32),
 ) {
+    use skrifa::MetadataProvider as _;
+
     let data = font_data.data.data();
     let key = data.as_ptr() as usize ^ font_data.index as usize;
     let face = faces.entry(key).or_insert_with(|| {
@@ -517,7 +689,15 @@ fn for_each_glyph_pixel<'a>(
     if glyph_size <= 0.0 {
         return;
     }
-    let coords_key = glyph_coord_key(normalized_coords);
+    let embolden = Vec2::new(
+        options.embolden.x * f64::from(scale_x),
+        options.embolden.y * f64::from(scale_y),
+    );
+    let hinted = options.pixel_snap.hints();
+    let coords_key = mix_hash(
+        glyph_coord_key(normalized_coords),
+        glyph_variant_key(options.style, embolden, hinted),
+    );
 
     for glyph in glyphs {
         if glyph.id == 0 {
@@ -533,15 +713,44 @@ fn for_each_glyph_pixel<'a>(
             continue;
         }
 
-        let cache_key: GlyphKey = (key, glyph.id as u16, (glyph_size * 4.0) as u32, coords_key);
+        let size_key = if hinted {
+            glyph_size.to_bits()
+        } else {
+            (glyph_size * 4.0) as u32
+        };
+        let cache_key: GlyphKey = (key, glyph.id as u16, size_key, coords_key);
         let raster = match glyph_cache.get(&cache_key) {
             Some(raster) => raster,
             None => {
-                let raster = Arc::new(rasterize_glyph(
+                let hint = if hinted {
+                    let hint_key = (key, glyph_size.to_bits(), coords_key);
+                    if let std::collections::hash_map::Entry::Vacant(entry) = hints.entry(hint_key)
+                    {
+                        let coords: Vec<NormalizedCoord> = normalized_coords
+                            .iter()
+                            .map(|coord| NormalizedCoord::from_bits(*coord))
+                            .collect();
+                        if let Ok(instance) = HintingInstance::new(
+                            &face.outline_glyphs(),
+                            Size::new(glyph_size),
+                            LocationRef::new(&coords),
+                            HintingOptions::default(),
+                        ) {
+                            entry.insert(instance);
+                        }
+                    }
+                    hints.get(&hint_key)
+                } else {
+                    None
+                };
+                let raster = Arc::new(rasterize_glyph_styled(
                     face,
                     glyph.id as u16,
                     glyph_size,
                     normalized_coords,
+                    options.style,
+                    embolden,
+                    hint,
                 ));
                 glyph_cache.insert(cache_key, raster.clone());
                 raster
@@ -560,7 +769,8 @@ fn for_each_glyph_pixel<'a>(
         // the larger size and painted unscaled, which both oversizes it and
         // multiplies its stroke weight along the other axis.
         let linear = glyph_transform.as_coeffs();
-        let uniform = linear[1].abs() < 1e-6
+        let uniform = options.pixel_snap.snaps_baseline()
+            && linear[1].abs() < 1e-6
             && linear[2].abs() < 1e-6
             && (linear[0] - linear[3]).abs() < 1e-6;
 
@@ -699,6 +909,162 @@ mod tests {
         assert_eq!(glyph_antialiasing(0.4, false), 0.0);
         assert_eq!(glyph_antialiasing(0.6, false), 1.0);
         assert_eq!(glyph_antialiasing(0.4, true), 0.4);
+    }
+
+    fn test_font_and_glyph() -> Option<(Vec<u8>, u16)> {
+        let path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+        if !std::path::Path::new(path).exists() {
+            return None;
+        }
+        let data = std::fs::read(path).expect("read test font");
+        let glyph = {
+            let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
+            face.charmap().map('H').expect("H glyph").to_u32() as u16
+        };
+        Some((data, glyph))
+    }
+
+    fn raster_ink(raster: &GlyphRaster) -> u32 {
+        raster.data.iter().map(|byte| u32::from(*byte)).sum()
+    }
+
+    #[test]
+    fn hinted_glyph_outline_stays_in_pixel_units() {
+        let Some((data, glyph)) = test_font_and_glyph() else {
+            return;
+        };
+        let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
+        let coords = [];
+        let hint = HintingInstance::new(
+            &face.outline_glyphs(),
+            Size::new(32.0),
+            LocationRef::new(&coords),
+            HintingOptions::default(),
+        )
+        .expect("hinting instance");
+        let unhinted = rasterize_glyph(&face, glyph, 32.0, &[]).expect("unhinted raster");
+        let hinted = rasterize_glyph_styled(
+            &face,
+            glyph,
+            32.0,
+            &[],
+            &Style::Fill(Fill::NonZero),
+            Vec2::ZERO,
+            Some(&hint),
+        )
+        .expect("hinted raster");
+        for raster in [&unhinted, &hinted] {
+            assert!(
+                (5..=64).contains(&raster.width) && (5..=64).contains(&raster.height),
+                "glyph at 32px has implausible size {}x{}",
+                raster.width,
+                raster.height
+            );
+            assert!(raster_ink(raster) > 100, "glyph must have ink");
+        }
+    }
+
+    #[test]
+    fn glyph_stroke_style_is_rasterized_as_a_stroke() {
+        let Some((data, glyph)) = test_font_and_glyph() else {
+            return;
+        };
+        let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
+        let fill = rasterize_glyph(&face, glyph, 32.0, &[]).expect("fill raster");
+        let stroke = rasterize_glyph_styled(
+            &face,
+            glyph,
+            32.0,
+            &[],
+            &Style::Stroke(kurbo::Stroke::new(0.5)),
+            Vec2::ZERO,
+            None,
+        )
+        .expect("stroke raster");
+        let fill_ink = raster_ink(&fill);
+        let stroke_ink = raster_ink(&stroke);
+        assert!(stroke_ink > 0, "stroked glyph must paint ink");
+        assert!(
+            stroke_ink < fill_ink,
+            "a 0.5px outline stroke should be lighter than the filled glyph: {stroke_ink} vs {fill_ink}"
+        );
+    }
+
+    #[test]
+    fn glyph_embolden_adds_ink() {
+        let Some((data, glyph)) = test_font_and_glyph() else {
+            return;
+        };
+        let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
+        let base = rasterize_glyph(&face, glyph, 32.0, &[]).expect("base raster");
+        let bold = rasterize_glyph_styled(
+            &face,
+            glyph,
+            32.0,
+            &[],
+            &Style::Fill(Fill::NonZero),
+            Vec2::new(1.0, 1.0),
+            None,
+        )
+        .expect("emboldened raster");
+        assert!(
+            raster_ink(&bold) > raster_ink(&base),
+            "embolden should add ink: {} vs {}",
+            raster_ink(&bold),
+            raster_ink(&base)
+        );
+    }
+
+    #[test]
+    fn pixel_snap_none_keeps_subpixel_position() {
+        let Some((data, glyph)) = test_font_and_glyph() else {
+            return;
+        };
+        let font = peniko::FontData::new(data.into(), 0);
+        let style = Style::Fill(Fill::NonZero);
+        let render = |pixel_snap| {
+            let mut pixmap = Pixmap::new(48, 48).expect("pixmap");
+            pixmap.fill(tiny_skia::Color::WHITE);
+            let mut cache = PaintCache::new();
+            let mut faces = HashMap::new();
+            let mut hints = HintCache::new();
+            let options = GlyphOptions {
+                style: &style,
+                embolden: Vec2::ZERO,
+                pixel_snap,
+                anti_alias: true,
+            };
+            draw_glyphs(
+                &mut pixmap,
+                &font,
+                32.0,
+                &[anyrender::Glyph {
+                    id: u32::from(glyph),
+                    x: 10.4,
+                    y: 40.0,
+                }],
+                &[],
+                Affine::IDENTITY,
+                None,
+                Color::from_rgba8(0, 0, 0, 255),
+                1.0,
+                0.0,
+                48.0,
+                None,
+                &glyph_coverage_lut(1.0),
+                &mut faces,
+                &mut cache,
+                &options,
+                &mut hints,
+            );
+            pixmap.data().to_vec()
+        };
+        let snapped = render(GlyphPixelSnap::Baseline);
+        let smooth = render(GlyphPixelSnap::None);
+        assert_ne!(
+            snapped, smooth,
+            "GlyphPixelSnap::None must not snap the glyph to whole pixels"
+        );
     }
 
     /// A variable font's `wght` axis must reach the outline; before the
