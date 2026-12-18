@@ -64,11 +64,20 @@ pub fn render_svg_scaled(
         font_family: fonts
             .family_name(&resvg::usvg::fontdb::Family::Serif)
             .to_string(),
-        fontdb: Arc::clone(fonts),
+        ..Default::default()
+    };
+    // usvg 0.51 moved the font database out of `Options` into a
+    // `FontResolver` on `Resolvers`; `FontdbResolver` adapts our database.
+    let fontdb = resvg::usvg::FontdbResolver::new({
+        let fonts = Arc::clone(fonts);
+        move || fonts
+    });
+    let resolvers = resvg::usvg::Resolvers {
+        font: &fontdb,
         ..Default::default()
     };
 
-    let tree = resvg::usvg::Tree::from_data(data, &options).ok()?;
+    let tree = resvg::usvg::Tree::from_data(data, &options, &resolvers).ok()?;
     let size = tree.size();
     let (src_width, src_height) = (size.width(), size.height());
     if !(src_width > 0.0 && src_height > 0.0) {

@@ -92,7 +92,7 @@ pub(crate) fn fit_stretched_fences(
         }
     }
     doc.handle_messages();
-    doc.resolve(0.0);
+    doc.resolve_at_time_origin();
     true
 }
 

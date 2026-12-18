@@ -33,8 +33,8 @@ percent-encoding.workspace = true
 regex.workspace = true
 # Font metadata (names, weight, style) for the reader's font list; kept on
 # the same version parley/skrifa resolve, so there is only one copy.
-read-fonts = "0.46.0"
-# SVG rasteriser. `usvg` 0.50 (the parser) is already in the graph because
+read-fonts = "0.47.0"
+# SVG rasteriser. `usvg` 0.51 (the parser) is already in the graph because
 # blitz's `anyrender_svg` uses the same release, so this adds only resvg's own
 # renderer plus the decoders `raster-images` turns on (gif/webp/jpeg). Dropping
 # `raster-images` is not an option: EPUB covers are commonly an SVG wrapper
@@ -42,7 +42,7 @@ read-fonts = "0.46.0"
 # armv7 library before the 0.50 bump: 424 KiB in total, 252 KiB of it the
 # decoders; the duplicate `usvg 0.48` that pinning 0.48 cost was 1.33 MiB.
 # Removing resvg entirely is tracked in docs/REVIEW.md R42; see docs/blitz-beta6-workaround-review.md for the upstream blocker inventory.
-resvg = { version = "0.50.0", default-features = false, features = [
+resvg = { version = "0.51.0", default-features = false, features = [
     "text",
     "system-fonts",
     "raster-images",

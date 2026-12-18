@@ -10,9 +10,9 @@ rust-version.workspace = true
 vello-cpu = ["dep:anyrender_vello_cpu", "dep:vello_cpu"]
 
 [dependencies]
-anyrender = "0.15"
-anyrender_vello_cpu = { version = "0.19", features = ["filters"], optional = true }
-vello_cpu = { version = "0.4", optional = true }
+anyrender = "0.16"
+anyrender_vello_cpu = { version = "0.20", features = ["filters"], optional = true }
+vello_cpu = { version = "0.5", optional = true }
 skrifa.workspace = true
 kurbo = "0.13"
 peniko = "0.6"

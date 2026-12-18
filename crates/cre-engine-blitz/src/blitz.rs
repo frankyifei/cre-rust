@@ -100,10 +100,11 @@ impl LayoutEngine for BlitzEngine {
         };
         // crengine does not implement CSS multi-column layout: column-count
         // and column-width are ignored and text stays in one column. Blitz
-        // parses them but lays the container out badly (the following image
-        // was pulled above the overflowing text in Juliet's home page).
-        // Remove the declarations before layout so both engines behave the
-        // same.
+        // beta.8 implements only a basic multi-column layout (block children
+        // only, never fragmented, no column-span/column-fill; pure inline
+        // containers still lay out as one column), which our vertical page
+        // slicer cannot paginate. Remove the declarations before layout so
+        // both engines behave the same.
         let html_source = strip_multi_column_styles(base_html);
         let html_source = widen_table_cell_widths(&html_source);
         let html_source = inline_borders_become_blocks(&html_source);
@@ -266,11 +267,11 @@ impl LayoutEngine for BlitzEngine {
     fn settle(doc: &mut BlitzDocument) {
         let profile = std::env::var_os("CRE_LAYOUT_PROFILE").is_some();
         let started = Instant::now();
-        doc.resolve(0.0);
+        doc.resolve_at_time_origin();
         let first_resolve = started.elapsed().as_secs_f64() * 1000.0;
         for _ in 0..4 {
             doc.handle_messages();
-            doc.resolve(0.0);
+            doc.resolve_at_time_origin();
         }
         if profile {
             eprintln!(
@@ -302,7 +303,7 @@ impl LayoutEngine for BlitzEngine {
         super::paint_scene(
             scene,
             doc,
-            request.scale,
+            request.visual_zoom,
             request.width,
             request.height,
             request.offset_x,

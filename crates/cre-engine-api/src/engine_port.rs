@@ -32,10 +32,11 @@ pub trait NetProvider: Send + Sync + 'static {
 }
 
 /// One page's paint geometry: everything `paint` needs that is not the
-/// document itself. Offsets are device pixels; `scale` is applied by the
-/// engine's scene recorder.
+/// document itself. Offsets are device pixels; `visual_zoom` is an extra zoom
+/// applied on top of the layout scale the engine reads from the document
+/// viewport.
 pub struct PaintRequest<'a> {
-    pub scale: f64,
+    pub visual_zoom: f64,
     pub width: u32,
     pub height: u32,
     pub offset_x: u32,

@@ -734,7 +734,7 @@ fn replay_scene(
             RenderCommand::GlyphRun(cmd) => painter.draw_glyphs(
                 &cmd.font_data,
                 cmd.font_size,
-                cmd.hint,
+                cmd.pixel_snap,
                 &cmd.normalized_coords,
                 cmd.embolden,
                 &cmd.style,

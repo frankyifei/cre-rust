@@ -489,9 +489,9 @@ fn for_each_glyph_pixel<'a>(
     // `glyph_transform` is a synthesis transform (faux oblique, stretched
     // fences) already expressed in y-down page space, as guaranteed by
     // `PaintScene::draw_glyphs`. Mirroring it through the x axis here was
-    // correct for Blitz beta.4, which passed a font-space shear, but beta.6
-    // flipped the sign upstream. Mirroring again makes a synthesized italic
-    // lean left (and run into the preceding word).
+    // correct for Blitz beta.4, which passed a font-space shear; beta.6 flipped
+    // the sign upstream and beta.8 keeps it that way. Mirroring again makes a
+    // synthesized italic lean left (and run into the preceding word).
     let glyph_transform = transform * glyph_transform.unwrap_or(Affine::IDENTITY);
 
     let scale = glyph_transform.as_coeffs();

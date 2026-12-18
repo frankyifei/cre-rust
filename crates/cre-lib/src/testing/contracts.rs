@@ -307,7 +307,7 @@ where
     let paint = |doc: &mut E::Doc, scene: &mut Scene| {
         let mut placed = Vec::new();
         let mut request = PaintRequest {
-            scale: 1.0,
+            visual_zoom: 1.0,
             width: 600,
             height: 800,
             offset_x: 0,

@@ -43,9 +43,9 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # Font reading for glyph outlines and bounds. Kept on the version parley and
-# fontique resolve (skrifa 0.49 -> read-fonts 0.46) so the graph holds one
+# fontique resolve (skrifa 0.50 -> read-fonts 0.47) so the graph holds one
 # font parser; cre-lib's font list reads the same read-fonts release.
-skrifa = { version = "0.49", default-features = false, features = ["std"] }
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 
 [workspace.package]
 edition = "2024"

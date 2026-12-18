@@ -60,9 +60,10 @@ impl Document {
             if let Some(fixed) = fixed_layout {
                 ActiveEngine::scroll(&mut active.doc, 0.0);
                 let (fit, offset_x, offset_y) = geometry.fixed_page_transform(fixed);
-                let scale = viewport_scale * fit;
                 let mut request = PaintRequest {
-                    scale: scale as f64,
+                    // Blitz reads the layout scale from the document viewport;
+                    // the fixed page adds only its fit-to-viewport zoom.
+                    visual_zoom: fit as f64,
                     width: self.width,
                     height: self.height,
                     offset_x: (offset_x * viewport_scale).round().max(0.0) as u32,
@@ -102,7 +103,7 @@ impl Document {
                 let record_started = std::time::Instant::now();
                 ActiveEngine::scroll(&mut active.doc, f64::from(snapshot.window().origin));
                 let mut request = PaintRequest {
-                    scale: viewport_scale as f64,
+                    visual_zoom: 1.0,
                     width: self.width,
                     height: self.height,
                     offset_x: 0,
@@ -198,9 +199,10 @@ impl Document {
         let (paint_left, paint_right, local_top, local_bottom) = if let Some(fixed) = fixed_layout {
             ActiveEngine::scroll(&mut active.doc, 0.0);
             let (fit, offset_x, offset_y) = geometry.fixed_page_transform(fixed);
-            let scale = viewport_scale * fit;
             let mut request = PaintRequest {
-                scale: scale as f64,
+                // Blitz reads the layout scale from the document viewport;
+                // the fixed page adds only its fit-to-viewport zoom.
+                visual_zoom: fit as f64,
                 width: self.width,
                 height: self.height,
                 offset_x: (offset_x * viewport_scale).round().max(0.0) as u32,
@@ -221,7 +223,7 @@ impl Document {
         } else {
             ActiveEngine::scroll(&mut active.doc, f64::from(snapshot.window().origin));
             let mut request = PaintRequest {
-                scale: viewport_scale as f64,
+                visual_zoom: 1.0,
                 width: self.width,
                 height: self.height,
                 offset_x: 0,

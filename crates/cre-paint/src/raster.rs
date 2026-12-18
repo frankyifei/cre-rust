@@ -199,9 +199,9 @@ impl<'a> Rasterizer<'a> {
             // tiny-skia can use it as a shader. Nothing reaches this arm today
             // because cre-lib rasterises pattern SVGs to a PNG with resvg
             // before Blitz sees them.
-            // Upstream renders patterns as of anyrender aa5be85; the missing
-            // piece is our backend. Paint the tile scene here, then drop that
-            // conversion (see docs/blitz-beta6-workaround-review.md, W2).
+            // anyrender_svg 0.17 emits `Paint::Pattern`; the missing piece is
+            // our backend. Paint the tile scene here, then drop that conversion
+            // (see docs/blitz-beta6-workaround-review.md, W2).
             _ => {}
         }
     }
