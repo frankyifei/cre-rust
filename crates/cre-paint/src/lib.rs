@@ -487,9 +487,14 @@ fn draw_stroke(
     style: &Stroke,
     clip_mask: Option<&Mask>,
 ) {
-    let Some(path) = to_skia_path(shape, transform) else {
+    // Stroke in the shape's own space, then let tiny-skia transform the
+    // outlined stroke (and its dashes) into device space. Transforming the
+    // path first while keeping the width in user units paints every stroke at
+    // the wrong thickness under SVG/CSS scaling.
+    let Some(path) = to_skia_path(shape, Affine::IDENTITY) else {
         return;
     };
+    let sk_transform = kurbo_to_skia(transform);
     let dash = if style.dash_pattern.len() >= 2 {
         let array: Vec<f32> = style
             .dash_pattern
@@ -518,17 +523,19 @@ fn draw_stroke(
     match brush {
         Paint::Solid(color) => {
             let paint = skia_paint(*color);
-            pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), clip_mask);
+            pixmap.stroke_path(&path, &paint, &stroke, sk_transform, clip_mask);
         }
         Paint::Gradient(gradient) => {
             let brush_transform = brush_transform.unwrap_or(Affine::IDENTITY);
-            if let Some(shader) = gradient_shader(gradient, transform * brush_transform) {
+            // `stroke_path` applies `sk_transform` to the shader as well, so
+            // only the brush transform is set up here.
+            if let Some(shader) = gradient_shader(gradient, brush_transform) {
                 let paint = SkPaint {
                     shader,
                     anti_alias: true,
                     ..Default::default()
                 };
-                pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), clip_mask);
+                pixmap.stroke_path(&path, &paint, &stroke, sk_transform, clip_mask);
             }
         }
         Paint::Image(image) => {
@@ -549,14 +556,14 @@ fn draw_stroke(
                 spread_mode(sampler.x_extend),
                 filter_quality(sampler.quality),
                 sampler.alpha,
-                kurbo_to_skia(transform * brush_transform),
+                kurbo_to_skia(brush_transform),
             );
             let paint = SkPaint {
                 shader,
                 anti_alias: true,
                 ..Default::default()
             };
-            pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), clip_mask);
+            pixmap.stroke_path(&path, &paint, &stroke, sk_transform, clip_mask);
         }
         _ => {}
     }
@@ -1212,6 +1219,53 @@ mod tests {
         assert!(
             far > 250,
             "outside the shadow region the page is untouched: {far}"
+        );
+    }
+
+    #[test]
+    fn stroke_width_scales_with_the_transform() {
+        let mut scene = Scene::default();
+        scene.stroke(
+            &kurbo::Stroke::new(2.0),
+            Affine::scale(4.0),
+            Color::from_rgba8(0, 0, 0, 255),
+            None,
+            &kurbo::Line::new((0.0, 2.5), (10.0, 2.5)),
+            AntiAliasing::Enabled,
+        );
+        let pixmap = render_tiny(&scene, 48, 24);
+        let dark_rows = (0..24).filter(|y| pixel(&pixmap, 20, *y).0 < 128).count();
+        assert!(
+            (6..=10).contains(&dark_rows),
+            "a 2px stroke scaled 4x should paint ~8 rows, got {dark_rows}"
+        );
+    }
+
+    #[test]
+    fn gradient_stroke_follows_the_transform() {
+        let gradient = Gradient::new_linear((0.0, 0.0), (10.0, 0.0)).with_stops([
+            (0.0, Color::from_rgba8(0, 0, 0, 255)),
+            (1.0, Color::from_rgba8(255, 255, 255, 255)),
+        ]);
+        let mut scene = Scene::default();
+        scene.stroke(
+            &kurbo::Stroke::new(2.0),
+            Affine::scale(4.0),
+            Paint::Gradient(&gradient),
+            None,
+            &kurbo::Line::new((0.0, 2.5), (10.0, 2.5)),
+            AntiAliasing::Enabled,
+        );
+        let pixmap = render_tiny(&scene, 48, 24);
+        let left = pixel(&pixmap, 2, 10).0;
+        let right = pixel(&pixmap, 38, 10).0;
+        assert!(
+            left < 80,
+            "left end of scaled gradient stroke should be dark: {left}"
+        );
+        assert!(
+            right > 200,
+            "right end of scaled gradient stroke should be light: {right}"
         );
     }
 
