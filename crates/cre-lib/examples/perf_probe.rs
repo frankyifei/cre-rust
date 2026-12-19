@@ -63,13 +63,13 @@ fn main() {
         height,
         font_size,
         page_margin: 10.0,
-        font_path: Some(PathBuf::from(
-            "/home/frank/koreader/resources/fonts/noto/NotoSans-Regular.ttf",
-        )),
-        font_family: Some("Noto Sans".to_string()),
-        fallback_font_paths: vec![PathBuf::from(
-            "/home/frank/koreader/resources/fonts/freefont/FreeSerif.ttf",
-        )],
+        font_path: Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fonts/DejaVuSans.ttf"),
+        ),
+        font_family: Some("DejaVu Sans".to_string()),
+        fallback_font_paths: vec![
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fonts/DejaVuSerif.ttf"),
+        ],
         ..Default::default()
     };
 

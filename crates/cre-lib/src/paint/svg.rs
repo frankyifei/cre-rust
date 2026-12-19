@@ -438,7 +438,6 @@ mod map_page_image_tests {
 #[cfg(test)]
 mod inline_svg_tests {
     use super::*;
-    use std::path::Path;
 
     use crate::{load_font_blob, svg_font_database};
 
@@ -486,10 +485,8 @@ body { font-size: 12px; }
     /// when the drawing asks for a family nobody has.
     #[test]
     fn svg_text_falls_back_to_the_reader_font() {
-        let font = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
-        let Some(blob) = load_font_blob(Path::new(font)) else {
-            return;
-        };
+        let blob =
+            load_font_blob(&crate::testing::fixture_font("DejaVuSerif.ttf")).expect("test font");
         let fonts = svg_font_database(std::slice::from_ref(&blob));
         assert_eq!(fonts.len(), 1, "only the reader font may be registered");
         assert_eq!(

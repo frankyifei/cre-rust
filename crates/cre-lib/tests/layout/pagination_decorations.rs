@@ -10,36 +10,21 @@
 // picture on it (an image-only page), which the block branch of the paginator
 // exists for.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use cre_lib::{Document, DocumentOptions};
 
+use crate::common;
+
 fn options() -> DocumentOptions {
     DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
         page_margin: 20.0,
-        font_size: 18.0,
-        font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
-        ),
-        fallback_font_paths: Vec::new(),
-        font_family: None,
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::serif_options()
     }
 }
 
-fn require_font() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(font.exists(), "missing required test font");
-}
-
 fn write_page(name: &str, body: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("cre-pagination-decorations");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::temp_dir("pagination-decorations");
     let path = dir.join(name);
     std::fs::write(&path, format!("<html><body>{body}</body></html>")).unwrap();
     path
@@ -58,7 +43,6 @@ fn line_y(doc: &Document, page: usize, needle: &str) -> f32 {
 /// A filler that fills page 1, then a decorated block with a forced break.
 #[test]
 fn a_forced_break_keeps_the_blocks_top_padding_and_border() {
-    require_font();
     let filler = "filler line<br>".repeat(40);
     let body = format!(
         r##"<p>{filler}</p>
@@ -85,7 +69,6 @@ fn a_forced_break_keeps_the_blocks_top_padding_and_border() {
 /// an explicit one.
 #[test]
 fn a_natural_break_keeps_the_blocks_top_padding() {
-    require_font();
     let filler = "filler line<br>".repeat(40);
     let body = format!(
         r##"<p>{filler}</p>
@@ -108,7 +91,6 @@ fn a_natural_break_keeps_the_blocks_top_padding() {
 /// at the top: no leading blank page, no clipping.
 #[test]
 fn an_image_only_chunk_is_one_page_with_the_picture() {
-    require_font();
     let body = r##"<div><svg width="400" height="500" viewBox="0 0 400 500">
   <rect width="400" height="500" fill="#000000"/>
 </svg></div>"##;

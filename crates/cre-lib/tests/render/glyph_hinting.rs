@@ -2,13 +2,7 @@ use std::path::{Path, PathBuf};
 
 use cre_lib::{Document, DocumentOptions, GlyphHinting, PageBitmap};
 
-fn require_font(font: &Path) {
-    assert!(
-        font.exists(),
-        "missing required test font: {}",
-        font.display()
-    );
-}
+use crate::common;
 
 fn options(font: &Path) -> DocumentOptions {
     DocumentOptions {
@@ -17,18 +11,12 @@ fn options(font: &Path) -> DocumentOptions {
         layout_height: 10_000,
         page_margin: 0.0,
         font_size: 20.0,
-        font_path: Some(font.to_path_buf()),
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::text_options(font)
     }
 }
 
 fn write_page(name: &str, body: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("cre-glyph-hinting");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::temp_dir("glyph-hinting");
     let path = dir.join(name);
     std::fs::write(
         &path,
@@ -44,11 +32,10 @@ fn page(bitmap: &PageBitmap) -> &[u8] {
 
 #[test]
 fn hinting_mode_changes_the_page_and_drops_cached_pixels() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
-    require_font(font);
+    let font = common::font(common::SANS);
     let page_path = write_page("hinting.html", "Hamburgefonstiv 123");
 
-    let mut doc = Document::with_options(&page_path, &options(font)).unwrap();
+    let mut doc = Document::with_options(&page_path, &options(&font)).unwrap();
     let default = page(&doc.render_page(1).unwrap()).to_vec();
 
     doc.set_font_hinting(GlyphHinting::Disabled);

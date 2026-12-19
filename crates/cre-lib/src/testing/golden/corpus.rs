@@ -163,7 +163,7 @@ pub(crate) fn options(setting: Setting) -> DocumentOptions {
 fn font_path() -> PathBuf {
     std::env::var_os("CRE_GOLDEN_FONT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"))
+        .unwrap_or_else(|| crate::testing::fixture_font("DejaVuSerif.ttf"))
 }
 
 fn fallback_fonts() -> Vec<PathBuf> {
@@ -175,15 +175,7 @@ fn fallback_fonts() -> Vec<PathBuf> {
             .map(PathBuf::from)
             .collect();
     }
-    [
-        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        "/usr/share/fonts/truetype/cjk/NotoSansSC-VF.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    ]
-    .iter()
-    .map(PathBuf::from)
-    .filter(|path| path.exists())
-    .collect()
+    vec![crate::testing::fixture_font("DroidSansFallbackFull.ttf")]
 }
 
 pub(crate) fn corpus_root() -> PathBuf {

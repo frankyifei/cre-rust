@@ -10,19 +10,26 @@
 // Rasterization now goes through `skrifa` (table directory only, glyphs
 // outlined on demand), so a page of Chinese text must stay far below that.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use cre_lib::{Document, DocumentOptions};
 
-fn cjk_font() -> Option<PathBuf> {
-    [
-        "/tmp/ko/koreader/fonts/noto/NotoSansCJKsc-Regular.otf",
-        "/usr/share/fonts/truetype/cjk/NotoSansSC-VF.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    ]
-    .iter()
-    .map(PathBuf::from)
-    .find(|path| path.exists())
+use crate::common;
+
+fn cjk_font() -> PathBuf {
+    common::font(common::CJK)
+}
+
+fn page_options(font: PathBuf, font_size: f32) -> DocumentOptions {
+    DocumentOptions {
+        width: 400,
+        height: 300,
+        layout_height: 10_000,
+        page_margin: 16.0,
+        font_size,
+        font_path: Some(font),
+        ..Default::default()
+    }
 }
 
 fn peak_kb() -> u64 {
@@ -40,12 +47,8 @@ fn peak_kb() -> u64 {
 
 #[test]
 fn cjk_page_rasters_without_whole_font_parse() {
-    let Some(font) = cjk_font() else {
-        eprintln!("skipping: no CJK test font available");
-        return;
-    };
-    let dir = std::env::temp_dir().join("cre-cjk-render");
-    std::fs::create_dir_all(&dir).unwrap();
+    let font = cjk_font();
+    let dir = common::temp_dir("cjk-render");
     let html = dir.join("cjk.html");
     std::fs::write(
         &html,
@@ -57,15 +60,8 @@ fn cjk_page_rasters_without_whole_font_parse() {
     let options = DocumentOptions {
         width: 600,
         height: 800,
-        layout_height: 10_000,
         page_margin: 32.0,
-        font_size: 20.0,
-        font_path: Some(font),
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..page_options(font, 20.0)
     };
     let before = peak_kb();
     let mut doc = Document::with_options(&html, &options).unwrap();
@@ -84,65 +80,29 @@ fn cjk_page_rasters_without_whole_font_parse() {
 }
 
 #[test]
-fn unicode_outlines_still_render_for_the_cff_path() {
-    // NotoSansCJKsc is an OpenType/CFF font; make sure outlines from the CFF
-    // table end up on the page (fontdue used to only handle TrueType tables
-    // well).
-    let Some(font) = cjk_font() else {
-        eprintln!("skipping: no CJK test font available");
-        return;
-    };
-    let dir = std::env::temp_dir().join("cre-cjk-render");
-    std::fs::create_dir_all(&dir).unwrap();
-    let html = dir.join("cff.html");
+fn unicode_outlines_still_render_in_a_cjk_font() {
+    let font = cjk_font();
+    let dir = common::temp_dir("cjk-render");
+    let html = dir.join("cjk-outlines.html");
     std::fs::write(&html, "<html><body><p>漢字かなカナ</p></body></html>").unwrap();
-    let options = DocumentOptions {
-        font_family: None,
-        width: 400,
-        height: 300,
-        layout_height: 10_000,
-        page_margin: 16.0,
-        font_size: 40.0,
-        font_path: Some(font),
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
-    };
+    let options = page_options(font, 40.0);
     let mut doc = Document::with_options(&html, &options).unwrap();
     let bitmap = doc.render_page(1).unwrap();
     let ink = bitmap.data.iter().filter(|value| **value < 128).count();
-    assert!(ink > 200, "expected CFF glyphs on the page, got {ink}");
+    assert!(ink > 200, "expected CJK glyphs on the page, got {ink}");
 }
 
 #[test]
 fn latin_text_renders_with_the_same_pipeline() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    if !font.exists() {
-        eprintln!("skipping: no DejaVu test font");
-        return;
-    }
-    let dir = std::env::temp_dir().join("cre-cjk-render");
-    std::fs::create_dir_all(&dir).unwrap();
+    let font = common::font(common::SERIF);
+    let dir = common::temp_dir("cjk-render");
     let html = dir.join("latin.html");
     std::fs::write(
         &html,
         "<html><body><p>Handgloves WOAH 1234</p></body></html>",
     )
     .unwrap();
-    let options = DocumentOptions {
-        font_family: None,
-        width: 400,
-        height: 300,
-        layout_height: 10_000,
-        page_margin: 16.0,
-        font_size: 28.0,
-        font_path: Some(font.to_path_buf()),
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
-    };
+    let options = page_options(font, 28.0);
     let mut doc = Document::with_options(&html, &options).unwrap();
     let bitmap = doc.render_page(1).unwrap();
     let ink = bitmap.data.iter().filter(|value| **value < 128).count();

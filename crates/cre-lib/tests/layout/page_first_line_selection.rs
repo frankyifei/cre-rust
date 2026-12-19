@@ -17,31 +17,24 @@
 // first text line and hides the bug, exactly like it does in a real book
 // between chapters but not inside a chapter.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use cre_lib::{Document, DocumentOptions, PagePosition};
 
-const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
+use crate::common;
 
 fn options() -> DocumentOptions {
     DocumentOptions {
         width: 360,
         height: 240,
-        layout_height: 100_000,
         page_margin: 12.0,
         font_size: 16.0,
-        font_path: Some(Path::new(FONT).to_path_buf()),
-        fallback_font_paths: Vec::new(),
-        font_family: None,
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::serif_options()
     }
 }
 
 fn write_book(lines: usize) -> PathBuf {
-    let dir = std::env::temp_dir().join("cre-first-line-selection");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::temp_dir("first-line-selection");
     let path = dir.join("markers.html");
     let mut body = String::from("<p>");
     for index in 0..lines {
@@ -55,10 +48,6 @@ fn write_book(lines: usize) -> PathBuf {
 
 #[test]
 fn every_pages_first_line_is_in_the_page_and_hit_tests() {
-    if !Path::new(FONT).exists() {
-        eprintln!("skipping: missing test font {FONT}");
-        return;
-    }
     let path = write_book(40);
     let mut doc = Document::with_options(&path, &options()).unwrap();
     let pages = doc.page_count();

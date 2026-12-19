@@ -712,8 +712,7 @@ mod tests {
 
     #[test]
     fn registering_a_file_twice_adds_it_once() {
-        let dir = std::env::temp_dir().join("cre-font-registry");
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testing::temp_dir("font-registry");
         let path = dir.join("Tiny.ttf");
         std::fs::write(
             &path,

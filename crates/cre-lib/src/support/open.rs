@@ -223,9 +223,16 @@ pub(crate) fn resolve_font_path(options: &DocumentOptions) -> Result<PathBuf> {
     if let Some(path) = options.font_path.as_ref() {
         return Ok(path.clone());
     }
+    if let Some(path) = std::env::var_os("CRE_FONT_PATH") {
+        return Ok(PathBuf::from(path));
+    }
+    let bundled =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fonts/DejaVuSerif.ttf");
+    if bundled.exists() {
+        return Ok(bundled);
+    }
     Ok(PathBuf::from(
-        std::env::var("CRE_FONT_PATH")
-            .unwrap_or_else(|_| "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf".to_string()),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
     ))
 }
 

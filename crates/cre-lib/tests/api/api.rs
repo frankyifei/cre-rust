@@ -1,29 +1,6 @@
-use std::path::{Path, PathBuf};
-
 use cre_lib::{Document, DocumentFormat, DocumentOptions, PagePosition};
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/koreader-test-data")
-        .join(name)
-}
-
-fn require_resources() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(
-        font.exists(),
-        "missing required test font: {}",
-        font.display()
-    );
-    for name in ["juliet.epub", "links.epub", "sample.fb2", "sample.txt"] {
-        let path = fixture(name);
-        assert!(
-            path.exists(),
-            "missing required fixture: {}",
-            path.display()
-        );
-    }
-}
+use crate::common;
 
 fn has_ink(bitmap: &cre_lib::PageBitmap) -> bool {
     bitmap.data.iter().any(|value| *value < 128)
@@ -31,9 +8,8 @@ fn has_ink(bitmap: &cre_lib::PageBitmap) -> bool {
 
 #[test]
 fn document_exposes_juliet_metadata_pages_and_toc() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("juliet.epub")).unwrap();
+    let mut doc = Document::open(common::book("juliet.epub")).unwrap();
     let metadata = doc.metadata();
     assert_eq!(metadata.format, DocumentFormat::Epub);
     assert_eq!(metadata.title.as_deref(), Some("Romeo and Juliet"));
@@ -86,9 +62,8 @@ fn document_exposes_juliet_metadata_pages_and_toc() {
 
 #[test]
 fn document_exposes_sample_text_pages() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("sample.txt")).unwrap();
+    let mut doc = Document::open(common::book("sample.txt")).unwrap();
     assert_eq!(doc.metadata().format, DocumentFormat::Txt);
     assert!(doc.page_count() >= 1);
 
@@ -101,9 +76,8 @@ fn document_exposes_sample_text_pages() {
 
 #[test]
 fn document_exposes_fb2_metadata_text_and_images() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("sample.fb2")).unwrap();
+    let mut doc = Document::open(common::book("sample.fb2")).unwrap();
     let metadata = doc.metadata();
     assert_eq!(metadata.format, DocumentFormat::Fb2);
     assert_eq!(metadata.title.as_deref(), Some("FB2 Fixture"));
@@ -125,9 +99,8 @@ fn document_exposes_fb2_metadata_text_and_images() {
 
 #[test]
 fn document_resolves_fb2_fragment_links() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.fb2")).unwrap();
+    let doc = Document::open(common::book("sample.fb2")).unwrap();
     let hits = doc.find_text("Jump").unwrap();
     assert!(!hits.is_empty());
 
@@ -158,9 +131,8 @@ fn document_resolves_fb2_fragment_links() {
 
 #[test]
 fn document_exposes_fb2_section_toc() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("sample.fb2")).unwrap();
+    let mut doc = Document::open(common::book("sample.fb2")).unwrap();
     assert!(!doc.toc().is_empty());
 
     let (href, entry_page, xpointer) = {
@@ -188,9 +160,8 @@ fn document_exposes_fb2_section_toc() {
 
 #[test]
 fn document_extracts_page_text_and_text_boxes() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
     let text = doc.page_text(1).unwrap();
     assert!(text.contains("Lorem ipsum"));
     assert!(text.contains("foo@bar.com"));
@@ -239,9 +210,8 @@ fn document_extracts_page_text_and_text_boxes() {
 
 #[test]
 fn document_hit_tests_text_positions_and_links() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
     let boxes = doc.page_text_boxes(1).unwrap();
     let first = &boxes[0];
 
@@ -284,9 +254,8 @@ fn document_hit_tests_text_positions_and_links() {
 
 #[test]
 fn document_extracts_word_at_position_and_range_boxes() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
     let boxes = doc.page_text_boxes(1).unwrap();
 
     let mut found = None;
@@ -345,9 +314,8 @@ fn document_extracts_word_at_position_and_range_boxes() {
 
 #[test]
 fn document_finds_nearest_word_in_requested_directions() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
     let boxes = doc.page_text_boxes(1).unwrap();
 
     let mut target = None;
@@ -426,9 +394,8 @@ fn document_finds_nearest_word_in_requested_directions() {
 
 #[test]
 fn document_maps_xpointer_to_page_coordinates() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
     let xpointer = doc.xpointer_from_page(1).unwrap();
     let (x, y) = doc
         .point_from_xpointer(&xpointer)
@@ -446,9 +413,8 @@ fn document_maps_xpointer_to_page_coordinates() {
 /// query reports the same top and bottom that the point is derived from.
 #[test]
 fn line_box_from_xpointer_reports_the_line_rect() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
     let xpointer = doc.xpointer_from_page(1).unwrap();
     let (page, x, top, height) = doc
         .line_box_from_xpointer(&xpointer)
@@ -479,8 +445,7 @@ fn line_box_from_xpointer_reports_the_line_rect() {
 /// the end backwards.
 #[test]
 fn expanding_a_line_end_keeps_the_whole_line() {
-    require_resources();
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
     let boxes: Vec<_> = doc
         .page_text_boxes(1)
         .unwrap()
@@ -534,9 +499,8 @@ fn expanding_a_line_end_keeps_the_whole_line() {
 
 #[test]
 fn document_hit_tests_internal_epub_links() {
-    require_resources();
 
-    let doc = Document::open(fixture("links.epub")).unwrap();
+    let doc = Document::open(common::book("links.epub")).unwrap();
     assert_eq!(doc.metadata().title.as_deref(), Some("Links Test"));
 
     // Every spine item starts a new page, so the link is not necessarily on
@@ -605,8 +569,7 @@ fn document_hit_tests_internal_epub_links() {
 
 #[test]
 fn document_handles_large_epub() {
-    require_resources();
-    let path = fixture("leaves.epub");
+    let path = common::book("leaves.epub");
     assert!(
         path.exists(),
         "missing required fixture: {}",
@@ -653,9 +616,8 @@ fn document_handles_large_epub() {
 
 #[test]
 fn document_extracts_epub_page_text() {
-    require_resources();
 
-    let doc = Document::open(fixture("juliet.epub")).unwrap();
+    let doc = Document::open(common::book("juliet.epub")).unwrap();
     let page = doc.page_count() / 2;
     let text = doc.page_text(page).unwrap();
     assert!(!text.trim().is_empty());
@@ -673,9 +635,8 @@ fn document_extracts_epub_page_text() {
 
 #[test]
 fn document_finds_text_with_xpointer_ranges_and_rects() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
     let hits = doc.find_text("foo@bar.com").unwrap();
     assert!(!hits.is_empty());
 
@@ -713,9 +674,8 @@ fn document_finds_text_with_xpointer_ranges_and_rects() {
 
 #[test]
 fn document_finds_text_with_regex_and_case_insensitive_options() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
     let literal_hits = doc.find_text("foo@bar.com").unwrap();
     assert!(!literal_hits.is_empty());
 
@@ -744,9 +704,8 @@ fn document_finds_text_with_regex_and_case_insensitive_options() {
 
 #[test]
 fn document_finds_text_with_search_flags() {
-    require_resources();
 
-    let doc = Document::open(fixture("sample.txt")).unwrap();
+    let doc = Document::open(common::book("sample.txt")).unwrap();
 
     assert!(
         doc.find_text_with("99..September", false, true, None)
@@ -810,7 +769,6 @@ fn document_finds_text_with_search_flags() {
 
 #[test]
 fn document_find_text_direction_filters_by_current_page() {
-    require_resources();
 
     let options = DocumentOptions {
         font_family: None,
@@ -825,7 +783,7 @@ fn document_find_text_direction_filters_by_current_page() {
         embedded_styles_enabled: true,
         viewport_scale: 1.0,
     };
-    let mut doc = Document::with_options(fixture("sample.txt"), &options).unwrap();
+    let mut doc = Document::with_options(common::book("sample.txt"), &options).unwrap();
     assert!(doc.page_count() > 3);
 
     let mut selected = None;
@@ -914,7 +872,6 @@ fn document_find_text_direction_filters_by_current_page() {
 
 #[test]
 fn document_selection_spans_pages() {
-    require_resources();
 
     let options = DocumentOptions {
         font_family: None,
@@ -929,7 +886,7 @@ fn document_selection_spans_pages() {
         embedded_styles_enabled: true,
         viewport_scale: 1.0,
     };
-    let doc = Document::with_options(fixture("sample.txt"), &options).unwrap();
+    let doc = Document::with_options(common::book("sample.txt"), &options).unwrap();
     assert!(doc.page_count() > 3);
 
     let first_page = doc.page_text_boxes(1).unwrap();
@@ -977,7 +934,7 @@ fn document_selection_spans_pages() {
 
 #[test]
 fn document_rejects_invalid_layout_options() {
-    let input = fixture("sample.txt");
+    let input = common::book("sample.txt");
 
     let width_zero = DocumentOptions {
         width: 0,
@@ -1000,15 +957,14 @@ fn document_rejects_invalid_layout_options() {
 
 #[test]
 fn document_rejects_missing_files() {
-    let missing = fixture("does-not-exist.txt");
+    let missing = common::book("does-not-exist.txt");
     assert!(Document::open(&missing).is_err());
 }
 
 #[test]
 fn document_rejects_invalid_page_numbers() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("sample.txt")).unwrap();
+    let mut doc = Document::open(common::book("sample.txt")).unwrap();
     let page_count = doc.page_count();
     assert!(page_count >= 1);
 
@@ -1025,9 +981,8 @@ fn document_rejects_invalid_page_numbers() {
 
 #[test]
 fn document_rejects_invalid_xpointers() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("sample.txt")).unwrap();
+    let mut doc = Document::open(common::book("sample.txt")).unwrap();
     let invalid_cases = [
         "",
         "not-an-xpointer",
@@ -1048,9 +1003,8 @@ fn document_rejects_invalid_xpointers() {
 
 #[test]
 fn document_rejects_missing_navigation_target() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("sample.txt")).unwrap();
+    let mut doc = Document::open(common::book("sample.txt")).unwrap();
     assert!(
         doc.page_from_href("missing-chapter.html#missing-anchor")
             .is_err()
@@ -1063,9 +1017,8 @@ fn document_rejects_missing_navigation_target() {
 
 #[test]
 fn document_page_xpointers_are_valid_and_round_trip() {
-    require_resources();
 
-    let doc = Document::open(fixture("juliet.epub")).unwrap();
+    let doc = Document::open(common::book("juliet.epub")).unwrap();
     for page in 1..=doc.page_count() {
         let xpointer = doc.xpointer_from_page(page).unwrap();
         assert!(
@@ -1081,9 +1034,8 @@ fn document_page_xpointers_are_valid_and_round_trip() {
 
 #[test]
 fn document_exposes_resources_cover_and_html() {
-    require_resources();
 
-    let doc = Document::open(fixture("juliet.epub")).unwrap();
+    let doc = Document::open(common::book("juliet.epub")).unwrap();
     assert!(!doc.has_non_linear_flows());
     let cover = doc.cover_image().expect("juliet.epub exposes a cover");
     assert!(!cover.is_empty());
@@ -1152,7 +1104,6 @@ fn renders_svg_image_to_rgba() {
 
 #[test]
 fn layout_can_be_deferred_to_the_first_read() {
-    require_resources();
     let options = DocumentOptions {
         font_family: None,
         width: 320,
@@ -1167,7 +1118,7 @@ fn layout_can_be_deferred_to_the_first_read() {
         viewport_scale: 1.0,
     };
     let font_datas = cre_lib::load_font_datas(&cre_lib::resolve_font_paths(&options).unwrap());
-    let path = fixture("juliet.epub");
+    let path = common::book("juliet.epub");
 
     // Parsing only: metadata is usable, pages are not laid out yet.
     let mut doc =
@@ -1194,7 +1145,6 @@ fn layout_can_be_deferred_to_the_first_read() {
 /// stay on the page.
 #[test]
 fn goto_pos_returns_to_the_page_it_came_from() {
-    require_resources();
 
     let options = DocumentOptions {
         width: 400,
@@ -1202,11 +1152,11 @@ fn goto_pos_returns_to_the_page_it_came_from() {
         font_size: 16.0,
         page_margin: 10.0,
         font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
+            common::font(common::SERIF),
         ),
         ..Default::default()
     };
-    let mut doc = Document::with_options(fixture("juliet.epub"), &options).unwrap();
+    let mut doc = Document::with_options(common::book("juliet.epub"), &options).unwrap();
     assert!(doc.page_count() > 20, "fixture should have many pages");
 
     for page in [2usize, 5, 13] {
@@ -1238,7 +1188,6 @@ fn goto_pos_returns_to_the_page_it_came_from() {
 /// is still running.
 #[test]
 fn lazy_open_converges_to_the_full_layout() {
-    require_resources();
 
     let options = DocumentOptions {
         width: 600,
@@ -1247,7 +1196,7 @@ fn lazy_open_converges_to_the_full_layout() {
         page_margin: 32.0,
         ..Default::default()
     };
-    let mut lazy = Document::with_options_lazy(fixture("juliet.epub"), &options).unwrap();
+    let mut lazy = Document::with_options_lazy(common::book("juliet.epub"), &options).unwrap();
     assert!(
         lazy.has_background_layout(),
         "the lazy path must leave the rest to the background worker"
@@ -1281,7 +1230,7 @@ fn lazy_open_converges_to_the_full_layout() {
         rounds += 1;
     }
 
-    let full = Document::with_options_exact(fixture("juliet.epub"), &options).unwrap();
+    let full = Document::with_options_exact(common::book("juliet.epub"), &options).unwrap();
     assert_eq!(
         lazy.page_count(),
         full.page_count(),
@@ -1301,7 +1250,6 @@ fn lazy_open_converges_to_the_full_layout() {
 /// every real reader takes: the lazy/full decision has to happen there too.
 #[test]
 fn deferred_open_takes_the_lazy_path_too() {
-    require_resources();
 
     let options = DocumentOptions {
         width: 600,
@@ -1312,7 +1260,7 @@ fn deferred_open_takes_the_lazy_path_too() {
     };
     let font_datas = cre_lib::load_font_datas(&cre_lib::resolve_font_paths(&options).unwrap());
     let mut doc =
-        Document::with_options_with_font_data_parsed(fixture("juliet.epub"), &options, &font_datas)
+        Document::with_options_with_font_data_parsed(common::book("juliet.epub"), &options, &font_datas)
             .unwrap();
     assert!(
         !doc.has_background_layout(),
@@ -1335,7 +1283,7 @@ fn deferred_open_takes_the_lazy_path_too() {
         }
         rounds += 1;
     }
-    let full = Document::with_options(fixture("juliet.epub"), &options).unwrap();
+    let full = Document::with_options(common::book("juliet.epub"), &options).unwrap();
     assert_eq!(doc.page_count(), full.page_count());
 }
 
@@ -1344,7 +1292,6 @@ fn deferred_open_takes_the_lazy_path_too() {
 /// laid out again instead of the book being reopened.
 #[test]
 fn font_change_relayouts_every_format() {
-    require_resources();
     let options = DocumentOptions {
         width: 600,
         height: 800,
@@ -1357,7 +1304,7 @@ fn font_change_relayouts_every_format() {
         ..options.clone()
     };
     for book in ["sample.fb2", "sample.txt"] {
-        let mut doc = Document::with_options(fixture(book), &options).unwrap();
+        let mut doc = Document::with_options(common::book(book), &options).unwrap();
         let before = doc.page_count();
         assert!(
             doc.relayout(&bigger).unwrap(),
@@ -1381,7 +1328,7 @@ fn font_change_relayouts_every_format() {
             "{book}: a bigger font must need more pages (was {before}, now {})",
             doc.page_count()
         );
-        let fresh = Document::with_options_exact(fixture(book), &bigger).unwrap();
+        let fresh = Document::with_options_exact(common::book(book), &bigger).unwrap();
         assert_eq!(
             doc.page_count(),
             fresh.page_count(),
@@ -1392,8 +1339,7 @@ fn font_change_relayouts_every_format() {
 
 #[test]
 fn document_opens_markdown_with_toc_and_gfm() {
-    require_resources();
-    let path = fixture("sample.md");
+    let path = common::book("sample.md");
     assert!(path.exists(), "missing markdown fixture");
     let mut doc = Document::open(&path).expect("open markdown");
     assert_eq!(doc.metadata().format, DocumentFormat::Markdown);

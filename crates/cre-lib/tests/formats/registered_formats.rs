@@ -9,35 +9,14 @@ use std::path::{Path, PathBuf};
 
 use cre_lib::{Document, DocumentFormat, DocumentOptions};
 
-fn options() -> DocumentOptions {
-    DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
-        page_margin: 32.0,
-        font_size: 18.0,
-        font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
-        ),
-        fallback_font_paths: Vec::new(),
-        font_family: None,
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
-    }
-}
+use crate::common;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/koreader-test-data")
-        .join(name)
+fn options() -> DocumentOptions {
+    common::serif_options()
 }
 
 fn test_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join("cre-registered-formats")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = common::temp_dir("registered-formats").join(name);
     std::fs::create_dir_all(&dir).expect("create test dir");
     dir
 }
@@ -62,14 +41,8 @@ fn page_text(path: &Path) -> String {
         .join("\n")
 }
 
-fn assert_missing_font() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(font.exists(), "missing test font {}", font.display());
-}
-
 #[test]
 fn log_file_opens_as_plain_text() {
-    assert_missing_font();
     let dir = test_dir("log");
     let path = dir.join("run.log");
     std::fs::write(&path, "LOG-MARK line one\n\nsecond paragraph").unwrap();
@@ -81,10 +54,9 @@ fn log_file_opens_as_plain_text() {
 
 #[test]
 fn epub3_extension_opens_as_epub() {
-    assert_missing_font();
     let dir = test_dir("epub3");
     let path = dir.join("juliet.epub3");
-    std::fs::copy(fixture("juliet.epub"), &path).unwrap();
+    std::fs::copy(common::book("juliet.epub"), &path).unwrap();
     let doc = Document::with_options(&path, &options()).unwrap();
     assert_eq!(doc.metadata().format, DocumentFormat::Epub);
     assert!(doc.page_count() > 1);
@@ -105,7 +77,6 @@ fn tcr_bytes(text: &str) -> Vec<u8> {
 
 #[test]
 fn tcr_file_decodes_to_text() {
-    assert_missing_font();
     let dir = test_dir("tcr");
     let path = dir.join("compressed.tcr");
     std::fs::write(&path, tcr_bytes("TCR-MARK first line\n\nsecond paragraph")).unwrap();
@@ -122,7 +93,6 @@ fn tcr_file_decodes_to_text() {
 
 #[test]
 fn zip_wrapped_text_formats_open() {
-    assert_missing_font();
     let dir = test_dir("zip-text");
 
     let txt = dir.join("book.txt.zip");
@@ -153,9 +123,8 @@ fn zip_wrapped_text_formats_open() {
 
 #[test]
 fn zip_wrapped_fb2_opens() {
-    assert_missing_font();
     let dir = test_dir("zip-fb2");
-    let fb2_bytes = std::fs::read(fixture("sample.fb2")).unwrap();
+    let fb2_bytes = std::fs::read(common::book("sample.fb2")).unwrap();
     let path = dir.join("sample.fb2.zip");
     write_zip(&path, &[("sample.fb2", &fb2_bytes)]);
     let doc = Document::with_options(&path, &options()).unwrap();
@@ -166,7 +135,6 @@ fn zip_wrapped_fb2_opens() {
 
 #[test]
 fn htmlz_serves_html_and_its_images_from_the_zip() {
-    assert_missing_font();
     let dir = test_dir("htmlz");
     let image = image::RgbImage::from_pixel(600, 400, image::Rgb([0, 0, 0]));
     let mut jpeg = Vec::new();
@@ -207,7 +175,6 @@ fn htmlz_serves_html_and_its_images_from_the_zip() {
 
 #[test]
 fn standalone_svg_renders_as_a_page() {
-    assert_missing_font();
     let dir = test_dir("svg");
     let path = dir.join("drawing.svg");
     std::fs::write(
@@ -238,7 +205,6 @@ fn standalone_svg_renders_as_a_page() {
 
 #[test]
 fn unimplemented_registered_formats_return_stub_errors() {
-    assert_missing_font();
     let dir = test_dir("stubs");
     for extension in ["doc", "docx", "docm", "odt", "rtf", "rtf.zip", "chm"] {
         let path = dir.join(format!("book.{extension}"));
@@ -256,7 +222,6 @@ fn unimplemented_registered_formats_return_stub_errors() {
 
 #[test]
 fn fb3_package_opens_and_renders() {
-    assert_missing_font();
     let dir = test_dir("fb3");
     let path = dir.join("sample.fb3");
 

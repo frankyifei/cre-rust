@@ -9,25 +9,17 @@ use std::path::{Path, PathBuf};
 
 use cre_lib::{Document, DocumentOptions};
 
+use crate::common;
+
 fn options() -> DocumentOptions {
     DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
         page_margin: 20.0,
-        font_size: 18.0,
-        font_path: None,
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..Default::default()
     }
 }
 
 fn write_page(name: &str, body: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("cre-image-pages");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::temp_dir("image-pages");
     let path = dir.join(name);
     std::fs::write(&path, format!("<html><body>{body}</body></html>")).unwrap();
     path
@@ -134,7 +126,7 @@ fn inline_image_keeps_its_paragraph_text() {
 /// point by the scale, tapping the visible image finds nothing.
 #[test]
 fn image_hit_test_uses_device_coordinates() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/svg-image.epub");
+    let path = common::fixture("svg-image.epub");
     let mut options = options();
     options.width = 600;
     options.height = 800;
@@ -236,7 +228,7 @@ fn image_only_sections_honor_forced_page_breaks() {
 /// and an image on page N can answer for page N-1.
 #[test]
 fn image_hit_test_uses_the_queried_page_origin() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/image-page-break.epub");
+    let path = common::fixture("image-page-break.epub");
     let mut options = options();
     options.width = 600;
     options.height = 800;

@@ -1,38 +1,9 @@
-use std::path::{Path, PathBuf};
-
 use cre_lib::{Document, DocumentFormat, DocumentOptions};
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn require_font() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(
-        font.exists(),
-        "missing required test font: {}",
-        font.display()
-    );
-}
+use crate::common;
 
 fn options() -> DocumentOptions {
-    DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
-        page_margin: 32.0,
-        font_size: 18.0,
-        font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
-        ),
-        fallback_font_paths: Vec::new(),
-        font_family: None,
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
-    }
+    common::serif_options()
 }
 
 /// MOBI/KF8 mark their parts with `<section class="cre-spine">`; a part whose
@@ -41,8 +12,7 @@ fn options() -> DocumentOptions {
 /// one pixel.
 #[test]
 fn picture_only_sections_fill_the_page() {
-    require_font();
-    let mut doc = Document::with_options(fixture("picture-section.html"), &options()).unwrap();
+    let mut doc = Document::with_options(common::fixture("picture-section.html"), &options()).unwrap();
     let (bitmap, _, _) = doc.render_page_color_with_stats(1).unwrap();
     let pixels = bitmap.data.as_chunks::<4>().0.len() as f32;
     let red = bitmap
@@ -65,9 +35,8 @@ fn picture_only_sections_fill_the_page() {
 /// the next paragraph down. Before the conversion the note rendered inline.
 #[test]
 fn ruby_notes_are_stacked_on_every_format() {
-    require_font();
-    let plain = Document::with_options(fixture("no-ruby.html"), &options()).unwrap();
-    let ruby = Document::with_options(fixture("ruby.html"), &options()).unwrap();
+    let plain = Document::with_options(common::fixture("no-ruby.html"), &options()).unwrap();
+    let ruby = Document::with_options(common::fixture("ruby.html"), &options()).unwrap();
 
     let second_top = |doc: &Document| -> f32 {
         doc.page_text_boxes(1)
@@ -93,8 +62,7 @@ fn ruby_notes_are_stacked_on_every_format() {
 
 #[test]
 fn opens_standalone_html_file() {
-    require_font();
-    let mut doc = Document::with_options(fixture("sample.html"), &options()).unwrap();
+    let mut doc = Document::with_options(common::fixture("sample.html"), &options()).unwrap();
 
     assert_eq!(doc.metadata().format, DocumentFormat::Html);
     assert_eq!(doc.metadata().title.as_deref(), Some("sample"));
@@ -127,7 +95,6 @@ fn opens_standalone_html_file() {
 /// rules inline.
 #[test]
 fn a_linked_stylesheet_renders_like_the_same_rules_inline() {
-    require_font();
 
     let heading_height = |doc: &Document| -> f32 {
         doc.page_text_boxes(1)
@@ -144,8 +111,8 @@ fn a_linked_stylesheet_renders_like_the_same_rules_inline() {
             font_size,
             ..options()
         };
-        let linked = Document::with_options(fixture("heading-linked.html"), &options).unwrap();
-        let inline = Document::with_options(fixture("heading-inline.html"), &options).unwrap();
+        let linked = Document::with_options(common::fixture("heading-linked.html"), &options).unwrap();
+        let inline = Document::with_options(common::fixture("heading-inline.html"), &options).unwrap();
         assert_eq!(linked.page_count(), inline.page_count(), "at {font_size}px");
         assert_eq!(
             heading_height(&linked),

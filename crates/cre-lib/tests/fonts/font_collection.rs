@@ -20,18 +20,11 @@ use std::path::{Path, PathBuf};
 
 use cre_lib::{Document, DocumentOptions};
 
-const SERIF: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
-const SANS: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/koreader-test-data")
-        .join(name)
-}
+use crate::common;
 
 /// Builds a TTC from standalone fonts: `ttcf` header, then each font's sfnt
 /// directory and tables with the table offsets rebased to the new file.
-fn build_collection(paths: &[&str], out: &Path) {
+fn build_collection(paths: &[PathBuf], out: &Path) {
     let datas: Vec<Vec<u8>> = paths
         .iter()
         .map(|path| std::fs::read(path).expect("read font"))
@@ -64,24 +57,18 @@ fn build_collection(paths: &[&str], out: &Path) {
     std::fs::write(out, blob).expect("write collection");
 }
 
-/// The two-face collection shared by both tests, or `None` when the system fonts
-/// are missing (the test then skips instead of failing on a bare machine).
-fn test_collection() -> Option<PathBuf> {
-    if !Path::new(SERIF).exists() || !Path::new(SANS).exists() {
-        eprintln!("skipping: DejaVu fonts are not installed");
-        return None;
-    }
-    let directory = std::env::temp_dir().join("cre-font-collection-test");
-    std::fs::create_dir_all(&directory).unwrap();
-    // Cargo runs the tests in this file on separate threads, and each of them
-    // builds the collection. A shared path meant one test could read the file
-    // while the other was still writing it, which intermittently registered a
-    // truncated font.
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let collection = directory.join(format!("collection-{}-{index}.ttc", std::process::id()));
-    build_collection(&[SERIF, SANS], &collection);
-    Some(collection)
+/// The two-face collection built once per test from the bundled fonts.
+fn test_collection() -> PathBuf {
+    let directory = common::temp_dir("font-collection");
+    let collection = directory.join("collection.ttc");
+    build_collection(
+        &[
+            common::font(common::SERIF),
+            common::font(common::SANS),
+        ],
+        &collection,
+    );
+    collection
 }
 
 fn options_for(font_path: &Path, family: Option<&str>) -> DocumentOptions {
@@ -107,7 +94,7 @@ fn document_hash(doc: &mut Document, page: usize) -> u64 {
 }
 
 fn render_hash(font_path: &Path, family: Option<&str>) -> (usize, u64) {
-    let mut doc = Document::with_options(fixture("sample.txt"), &options_for(font_path, family))
+    let mut doc = Document::with_options(common::book("sample.txt"), &options_for(font_path, family))
         .expect("open");
     let bitmap = doc.render_page(1).expect("render");
     let ink = bitmap.data.iter().filter(|value| **value < 128).count();
@@ -119,12 +106,10 @@ fn render_hash(font_path: &Path, family: Option<&str>) -> (usize, u64) {
 
 #[test]
 fn collection_faces_are_selectable() {
-    let Some(collection) = test_collection() else {
-        return;
-    };
+    let collection = test_collection();
 
-    let (_, standalone_serif) = render_hash(Path::new(SERIF), None);
-    let (_, standalone_sans) = render_hash(Path::new(SANS), None);
+    let (_, standalone_serif) = render_hash(&common::font(common::SERIF), None);
+    let (_, standalone_sans) = render_hash(&common::font(common::SANS), None);
     assert_ne!(
         standalone_serif, standalone_sans,
         "the two fonts should not render identically"
@@ -144,12 +129,10 @@ fn collection_faces_are_selectable() {
 
 #[test]
 fn family_change_on_relayout_uses_the_new_face() {
-    let Some(collection) = test_collection() else {
-        return;
-    };
+    let collection = test_collection();
 
     let serif_options = options_for(&collection, Some("DejaVu Serif"));
-    let mut doc = Document::with_options(fixture("leaves.epub"), &serif_options).expect("open");
+    let mut doc = Document::with_options(common::book("leaves.epub"), &serif_options).expect("open");
     // Page 1 is the cover, which ignores the font; page 2 is body text.
     let serif_hash = document_hash(&mut doc, 2);
 
@@ -166,7 +149,7 @@ fn family_change_on_relayout_uses_the_new_face() {
         "relayout must rebuild the font context when the family changes"
     );
 
-    let mut fresh = Document::with_options(fixture("leaves.epub"), &sans_options).expect("open");
+    let mut fresh = Document::with_options(common::book("leaves.epub"), &sans_options).expect("open");
     assert_eq!(
         relaid_hash,
         document_hash(&mut fresh, 2),

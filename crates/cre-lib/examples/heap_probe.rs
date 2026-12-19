@@ -35,13 +35,13 @@ fn main() {
         height: 1024,
         font_size: 22.0,
         page_margin: 10.0,
-        font_path: Some(PathBuf::from(
-            "/home/frank/koreader/resources/fonts/noto/NotoSans-Regular.ttf",
-        )),
-        font_family: Some("Noto Sans".to_string()),
-        fallback_font_paths: vec![PathBuf::from(
-            "/home/frank/koreader/resources/fonts/freefont/FreeSerif.ttf",
-        )],
+        font_path: Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fonts/DejaVuSans.ttf"),
+        ),
+        font_family: Some("DejaVu Sans".to_string()),
+        fallback_font_paths: vec![
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fonts/DejaVuSerif.ttf"),
+        ],
         ..Default::default()
     };
     report("before open");

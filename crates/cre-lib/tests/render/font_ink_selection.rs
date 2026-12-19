@@ -11,7 +11,7 @@ use std::path::Path;
 
 use cre_lib::{Document, DocumentOptions};
 
-const BASE: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
+use crate::common;
 
 fn options(font: &Path) -> DocumentOptions {
     DocumentOptions {
@@ -20,12 +20,7 @@ fn options(font: &Path) -> DocumentOptions {
         layout_height: 10_000,
         page_margin: 0.0,
         font_size: 24.0,
-        font_path: Some(font.to_path_buf()),
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::text_options(font)
     }
 }
 
@@ -49,14 +44,9 @@ fn shallow_descent_font(path: &Path) -> Vec<u8> {
 
 #[test]
 fn selection_box_top_tracks_glyph_ink() {
-    if !Path::new(BASE).exists() {
-        eprintln!("skipping: missing test font {BASE}");
-        return;
-    }
-    let dir = std::env::temp_dir().join("cre-ink-selection");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::temp_dir("ink-selection");
     let font = dir.join("shallow-descent.ttf");
-    std::fs::write(&font, shallow_descent_font(Path::new(BASE))).unwrap();
+    std::fs::write(&font, shallow_descent_font(&common::font(common::MONO))).unwrap();
     let page = dir.join("ink.html");
     std::fs::write(
         &page,
@@ -87,16 +77,8 @@ fn selection_box_top_tracks_glyph_ink() {
 // come from the ideographs the face does contain.
 #[test]
 fn selection_box_top_tracks_ideograph_ink_in_a_cjk_subset_face() {
-    let font = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/fonts/cjk-subset.ttf"
-    ));
-    if !font.exists() {
-        eprintln!("skipping: missing test font {}", font.display());
-        return;
-    }
-    let dir = std::env::temp_dir().join("cre-ink-selection");
-    std::fs::create_dir_all(&dir).unwrap();
+    let font = common::font("cjk-subset.ttf");
+    let dir = common::temp_dir("ink-selection");
     let page = dir.join("cjk-subset.html");
     std::fs::write(
         &page,
@@ -104,7 +86,7 @@ fn selection_box_top_tracks_ideograph_ink_in_a_cjk_subset_face() {
     )
     .unwrap();
 
-    let mut doc = Document::with_options(&page, &options(font)).unwrap();
+    let mut doc = Document::with_options(&page, &options(&font)).unwrap();
     let box_y = doc.page_text_boxes(1).unwrap()[0].y;
     let bitmap = doc.render_page(1).unwrap();
     let width = bitmap.width as usize;

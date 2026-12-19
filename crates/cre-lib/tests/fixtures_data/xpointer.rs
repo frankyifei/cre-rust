@@ -1,29 +1,6 @@
-use std::path::{Path, PathBuf};
-
 use cre_lib::{Document, PagePosition, parse_text_position};
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/koreader-test-data")
-        .join(name)
-}
-
-fn require_resources() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(
-        font.exists(),
-        "missing required test font: {}",
-        font.display()
-    );
-    for name in ["juliet.epub", "sample.txt"] {
-        let path = fixture(name);
-        assert!(
-            path.exists(),
-            "missing required fixture: {}",
-            path.display()
-        );
-    }
-}
+use crate::common;
 
 #[test]
 fn xpointer_parse_accepts_generated_point_format() {
@@ -48,8 +25,7 @@ fn xpointer_parse_accepts_xpointer_scheme() {
 
 #[test]
 fn every_page_produces_a_round_tripping_xpointer() {
-    require_resources();
-    let doc = Document::open(fixture("juliet.epub")).expect("open fixture");
+    let doc = Document::open(common::book("juliet.epub")).expect("open fixture");
     for page in 1..=doc.page_count() {
         let xpointer = doc
             .xpointer_from_page(page)
@@ -64,8 +40,7 @@ fn every_page_produces_a_round_tripping_xpointer() {
 
 #[test]
 fn a_block_picture_page_produces_an_element_xpointer() {
-    require_resources();
-    let dir = std::env::temp_dir().join("cre-element-xpointer");
+    let dir = common::temp_dir("element-xpointer");
     std::fs::create_dir_all(&dir).expect("create dir");
     // A real picture so the element has a box.
     let image = image::RgbImage::from_pixel(300, 400, image::Rgb([8, 8, 8]));
@@ -133,9 +108,8 @@ fn xpointer_parse_rejects_invalid_paths() {
 
 #[test]
 fn txt_page_xpointers_round_trip_all_pages() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("sample.txt")).unwrap();
+    let mut doc = Document::open(common::book("sample.txt")).unwrap();
     let page_count = doc.page_count();
     assert!(page_count >= 1);
 
@@ -162,9 +136,8 @@ fn txt_page_xpointers_round_trip_all_pages() {
 
 #[test]
 fn page_xpointer_and_position_round_trip() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("sample.txt")).unwrap();
+    let mut doc = Document::open(common::book("sample.txt")).unwrap();
     doc.go_to_page(2).unwrap();
 
     let generated = doc.xpointer_from_page(2).unwrap();
@@ -177,9 +150,8 @@ fn page_xpointer_and_position_round_trip() {
 
 #[test]
 fn epub_page_xpointers_round_trip_for_selected_pages() {
-    require_resources();
 
-    let doc = Document::open(fixture("juliet.epub")).unwrap();
+    let doc = Document::open(common::book("juliet.epub")).unwrap();
     let page_count = doc.page_count();
     assert!(page_count > 10);
 
@@ -201,9 +173,8 @@ fn epub_page_xpointers_round_trip_for_selected_pages() {
 
 #[test]
 fn epub_toc_entries_expose_page_and_xpointer_round_trip() {
-    require_resources();
 
-    let mut doc = Document::open(fixture("juliet.epub")).unwrap();
+    let mut doc = Document::open(common::book("juliet.epub")).unwrap();
     let page_count = doc.page_count();
     let toc = doc.toc().to_vec();
     assert!(!toc.is_empty());
@@ -242,21 +213,7 @@ fn epub_toc_entries_expose_page_and_xpointer_round_trip() {
 }
 
 fn html_options() -> cre_lib::DocumentOptions {
-    cre_lib::DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
-        page_margin: 32.0,
-        font_size: 18.0,
-        font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
-        ),
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
-    }
+    common::serif_options()
 }
 
 /// A heading line can be made of several text nodes (`<h1><span>Chapter</span>
@@ -266,8 +223,7 @@ fn html_options() -> cre_lib::DocumentOptions {
 /// overflowed. This is the regression test for that crash.
 #[test]
 fn multi_node_line_start_maps_to_a_point() {
-    require_resources();
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/heading.html");
+    let path = common::fixture("heading.html");
     assert!(path.exists(), "missing fixture: {}", path.display());
     let doc = Document::with_options(&path, &html_options()).unwrap();
     let xpointer = doc.xpointer_from_page(1).unwrap();
@@ -293,27 +249,13 @@ fn multi_node_line_start_maps_to_a_point() {
     assert!(x >= first.x && x <= first.x + first.width);
 }
 
-fn synthetic_fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
 fn small_page_options() -> cre_lib::DocumentOptions {
     cre_lib::DocumentOptions {
         width: 320,
         height: 240,
-        layout_height: 100_000,
         page_margin: 10.0,
         font_size: 16.0,
-        font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
-        ),
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::serif_options()
     }
 }
 
@@ -324,8 +266,7 @@ fn small_page_options() -> cre_lib::DocumentOptions {
 /// starts, not an empty page before it.
 #[test]
 fn toc_file_target_uses_the_page_of_the_title() {
-    require_resources();
-    let path = synthetic_fixture("toc-title-margin.epub");
+    let path = common::fixture("toc-title-margin.epub");
     assert!(path.exists(), "missing fixture: {}", path.display());
     let options = small_page_options();
     let doc = Document::with_options(&path, &options).unwrap();
@@ -363,17 +304,9 @@ fn cover_options() -> cre_lib::DocumentOptions {
     cre_lib::DocumentOptions {
         width: 540,
         height: 720,
-        layout_height: 100_000,
         page_margin: 10.0,
         font_size: 22.0,
-        font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
-        ),
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::serif_options()
     }
 }
 
@@ -386,8 +319,7 @@ fn normalized(text: String) -> String {
 /// leave page 1 blank). The section after it must still start on a new page.
 #[test]
 fn first_page_image_is_fitted_before_the_section_break() {
-    require_resources();
-    let path = synthetic_fixture("cover-overflow.epub");
+    let path = common::fixture("cover-overflow.epub");
     assert!(path.exists(), "missing fixture: {}", path.display());
     let options = cover_options();
     let mut doc = Document::with_options(&path, &options).unwrap();
@@ -426,8 +358,7 @@ fn first_page_image_is_fitted_before_the_section_break() {
 /// skipped and the following text shared the image page.
 #[test]
 fn section_break_after_an_image_page_starts_a_new_page() {
-    require_resources();
-    let path = synthetic_fixture("image-page-break.epub");
+    let path = common::fixture("image-page-break.epub");
     assert!(path.exists(), "missing fixture: {}", path.display());
     let options = cover_options();
     let doc = Document::with_options(&path, &options).unwrap();
@@ -459,8 +390,7 @@ fn section_break_after_an_image_page_starts_a_new_page() {
 /// parley line offset: otherwise it is shifted right by the float width.
 #[test]
 fn highlight_boxes_follow_a_float_line_start() {
-    require_resources();
-    let path = synthetic_fixture("float-dropcap.html");
+    let path = common::fixture("float-dropcap.html");
     assert!(path.exists(), "missing fixture: {}", path.display());
     let doc = Document::with_options(&path, &cover_options()).unwrap();
     let boxes = doc.page_text_boxes(1).unwrap();
@@ -504,8 +434,7 @@ fn highlight_boxes_follow_a_float_line_start() {
 /// highlight disagreed.
 #[test]
 fn words_after_a_float_map_to_their_own_text_node() {
-    require_resources();
-    let path = synthetic_fixture("float-dropcap.html");
+    let path = common::fixture("float-dropcap.html");
     assert!(path.exists(), "missing fixture: {}", path.display());
     let doc = Document::with_options(&path, &cover_options()).unwrap();
     let boxes = doc.page_text_boxes(1).unwrap();
@@ -581,8 +510,7 @@ fn word_on_line(
 /// TOC entries and highlights, so it must follow document order.
 #[test]
 fn compare_xpointers_follows_document_order_across_text_nodes() {
-    require_resources();
-    let path = synthetic_fixture("float-dropcap.html");
+    let path = common::fixture("float-dropcap.html");
     let doc = Document::with_options(&path, &cover_options()).unwrap();
     let boxes = doc.page_text_boxes(1).unwrap();
     let line = boxes
@@ -615,8 +543,7 @@ fn compare_xpointers_follows_document_order_across_text_nodes() {
 /// character indices. Both used to shift the XPointer end into the next text.
 #[test]
 fn words_after_multibyte_prefixes_and_link_runs_round_trip() {
-    require_resources();
-    let path = synthetic_fixture("multibyte-link.html");
+    let path = common::fixture("multibyte-link.html");
     assert!(path.exists(), "missing fixture: {}", path.display());
     let doc = Document::with_options(&path, &cover_options()).unwrap();
     let boxes = doc.page_text_boxes(1).unwrap();
@@ -651,8 +578,7 @@ fn words_after_multibyte_prefixes_and_link_runs_round_trip() {
 /// A `display: none` span must not be visited by next/prev char or word.
 #[test]
 fn visible_navigation_skips_text_that_is_not_rendered() {
-    require_resources();
-    let path = synthetic_fixture("hidden-text.html");
+    let path = common::fixture("hidden-text.html");
     assert!(path.exists(), "missing fixture: {}", path.display());
     let doc = Document::with_options(&path, &cover_options()).unwrap();
     let boxes = doc.page_text_boxes(1).unwrap();

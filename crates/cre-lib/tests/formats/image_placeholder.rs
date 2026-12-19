@@ -11,19 +11,12 @@ use std::path::{Path, PathBuf};
 
 use cre_lib::{Document, DocumentOptions};
 
+use crate::common;
+
 fn options() -> DocumentOptions {
     DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
         page_margin: 10.0,
-        font_size: 18.0,
-        font_path: None,
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..Default::default()
     }
 }
 
@@ -126,7 +119,7 @@ fn page_one(path: &Path) -> (usize, String) {
 const IMAGE_INK: usize = 20_000;
 
 fn assert_image_visible(label: &str, src: &str, image_name: &str) {
-    let dir = std::env::temp_dir().join("cre-image-placeholder");
+    let dir = common::temp_dir("image-placeholder");
     let body = format!("<p>before</p><img src=\"{src}\" alt=\"\"/><p>after</p>");
     let jpeg = black_jpeg(1200, 1600);
     let path = write_epub(
@@ -190,7 +183,7 @@ fn query_string_source_is_painted() {
 /// those pages blank while the grayscale path looked fine.
 #[test]
 fn fixed_page_picture_is_painted_on_the_colour_path() {
-    let dir = std::env::temp_dir().join("cre-image-placeholder");
+    let dir = common::temp_dir("image-placeholder");
     let body = "<div><img src=\"../Images/plate.jpg\" alt=\"\"/></div>";
     let jpeg = black_jpeg(1200, 1600);
     let path = write_epub(&dir, "fixed-plate.epub", body, &[("plate.jpg", &jpeg)]);
@@ -220,7 +213,7 @@ fn fixed_page_picture_is_painted_on_the_colour_path() {
 
 #[test]
 fn corrupt_image_does_not_blank_the_page() {
-    let dir = std::env::temp_dir().join("cre-image-placeholder");
+    let dir = common::temp_dir("image-placeholder");
     let body = "<p>before</p><img src=\"../Images/broken.jpg\" alt=\"\"/><p>after</p>";
     let broken: Vec<u8> = vec![0xFF, 0xD8, 0xFF, 0x00];
     let path = write_epub(&dir, "corrupt.epub", body, &[("broken.jpg", &broken)]);
@@ -234,7 +227,7 @@ fn corrupt_image_does_not_blank_the_page() {
 
 #[test]
 fn background_image_is_still_painted() {
-    let dir = std::env::temp_dir().join("cre-image-placeholder");
+    let dir = common::temp_dir("image-placeholder");
     // The stylesheet lives in the chapter so the URL is absolute: a CSS
     // `url(../...)` is not rewritten by the spine rewrite pass.
     let body = "<style>body { background-image: url(cre://book/OEBPS/Images/background.jpg); \
@@ -251,7 +244,7 @@ fn background_image_is_still_painted() {
 
 #[test]
 fn color_path_paints_the_image() {
-    let dir = std::env::temp_dir().join("cre-image-placeholder");
+    let dir = common::temp_dir("image-placeholder");
     let body = "<p>before</p><img src=\"../Images/color.jpg\" alt=\"\"/><p>after</p>";
     let jpeg = black_jpeg(1200, 1600);
     let path = write_epub(&dir, "color.epub", body, &[("color.jpg", &jpeg)]);

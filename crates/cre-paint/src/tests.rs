@@ -18,7 +18,8 @@ fn glyph_mask(len: usize) -> GlyphBitmap {
 /// shear direction independently of hinting and anti-aliasing.
 #[test]
 fn synthesized_italic_shears_right_in_page_space() {
-    let font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
+    let font_path = crate::test_support::font("DejaVuSansMono.ttf");
+    let font_path = font_path.to_str().expect("utf-8 font path");
     if !Path::new(font_path).exists() {
         eprintln!("skipping: missing test font {font_path}");
         return;

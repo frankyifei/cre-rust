@@ -1,21 +1,6 @@
-use std::path::{Path, PathBuf};
-
 use cre_lib::{Document, PageBitmap};
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn require_font() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(
-        font.exists(),
-        "missing required test font: {}",
-        font.display()
-    );
-}
+use crate::common;
 
 fn min_in(bitmap: &PageBitmap, x: u32, y: u32, radius: u32) -> u8 {
     let mut min = u8::MAX;
@@ -39,9 +24,7 @@ fn max_in(bitmap: &PageBitmap, x: u32, y: u32, radius: u32) -> u8 {
 
 #[test]
 fn cdata_wrapped_inline_styles_are_applied() {
-    require_font();
-
-    let mut doc = Document::open(fixture("cdata-image.epub")).unwrap();
+    let mut doc = Document::open(common::fixture("cdata-image.epub")).unwrap();
     let bitmap = doc.render_page(1).unwrap();
 
     assert!(
@@ -56,9 +39,7 @@ fn cdata_wrapped_inline_styles_are_applied() {
 
 #[test]
 fn png_images_are_decoded_and_painted() {
-    require_font();
-
-    let mut doc = Document::open(fixture("cdata-image.epub")).unwrap();
+    let mut doc = Document::open(common::fixture("cdata-image.epub")).unwrap();
     let bitmap = doc.render_page(1).unwrap();
 
     assert!(
@@ -73,9 +54,7 @@ fn png_images_are_decoded_and_painted() {
 
 #[test]
 fn svg_images_are_decoded_and_painted() {
-    require_font();
-
-    let mut doc = Document::open(fixture("svg-image.epub")).unwrap();
+    let mut doc = Document::open(common::fixture("svg-image.epub")).unwrap();
     let bitmap = doc.render_page(1).unwrap();
 
     assert!(
@@ -95,9 +74,7 @@ fn svg_images_are_decoded_and_painted() {
 /// star pattern, so neither a black nor a red result passes.
 #[test]
 fn inline_svg_uses_document_css_and_pattern_fills() {
-    require_font();
-
-    let mut doc = Document::open(fixture("svg-pattern.epub")).unwrap();
+    let mut doc = Document::open(common::fixture("svg-pattern.epub")).unwrap();
     let (bitmap, _, _) = doc.render_page_color_with_stats(1).unwrap();
 
     let mut green = 0usize;
@@ -123,9 +100,7 @@ fn inline_svg_uses_document_css_and_pattern_fills() {
 /// The mask content must multiply the drawn shape, not paint over it.
 #[test]
 fn inline_svg_clip_with_optimized_shape_rendering_keeps_colour() {
-    require_font();
-
-    let mut doc = Document::open(fixture("svg-clip-optimize-speed.html")).unwrap();
+    let mut doc = Document::open(common::fixture("svg-clip-optimize-speed.html")).unwrap();
     let bitmap = doc.render_page(1).unwrap();
 
     assert!(
@@ -140,9 +115,7 @@ fn inline_svg_clip_with_optimized_shape_rendering_keeps_colour() {
 
 #[test]
 fn forced_page_breaks_create_new_pages() {
-    require_font();
-
-    let doc = Document::open(fixture("pagebreak.epub")).unwrap();
+    let doc = Document::open(common::fixture("pagebreak.epub")).unwrap();
     assert!(
         doc.page_count() >= 3,
         "page-break-before declarations should create extra pages"

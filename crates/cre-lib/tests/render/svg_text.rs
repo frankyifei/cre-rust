@@ -10,24 +10,12 @@ use std::path::{Path, PathBuf};
 
 use cre_lib::{Document, DocumentOptions};
 
-fn reader_font() -> Option<PathBuf> {
-    let path = PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    path.exists().then_some(path)
-}
+use crate::common;
 
 fn options(font: &Path) -> DocumentOptions {
     DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
         page_margin: 20.0,
-        font_size: 18.0,
-        font_path: Some(font.to_path_buf()),
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::text_options(font)
     }
 }
 
@@ -44,10 +32,8 @@ fn dark_pixels(bitmap: &cre_lib::PageBitmap) -> usize {
 
 #[test]
 fn svg_cover_text_is_drawn_with_the_reader_font() {
-    let Some(font) = reader_font() else {
-        return;
-    };
-    let dir = std::env::temp_dir().join("cre-svg-text");
+    let font = common::font(common::SERIF);
+    let dir = common::temp_dir("svg-text");
     // The marker rectangle is 10x10; anything above 100 dark pixels is text.
     // The family is deliberately one nobody ships, so the only way to draw it
     // is usvg's `serif` fallback reaching the reader font.
@@ -75,10 +61,8 @@ fn svg_cover_text_is_drawn_with_the_reader_font() {
 
 #[test]
 fn inline_svg_text_is_visible_on_a_page() {
-    let Some(font) = reader_font() else {
-        return;
-    };
-    let dir = std::env::temp_dir().join("cre-svg-text");
+    let font = common::font(common::SERIF);
+    let dir = common::temp_dir("svg-text");
     // Blitz resolves SVG fonts through the document Fontique context (beta.7),
     // so inline text uses the reader font without our resvg pre-pass.
     let page = write(

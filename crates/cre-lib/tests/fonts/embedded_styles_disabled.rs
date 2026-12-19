@@ -1,37 +1,11 @@
-use std::path::{Path, PathBuf};
-
 use cre_lib::DocumentOptions;
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn require_font() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(
-        font.exists(),
-        "missing required test font: {}",
-        font.display()
-    );
-}
+use crate::common;
 
 fn classic_options(stylesheet: Option<String>) -> DocumentOptions {
     DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
-        page_margin: 32.0,
-        font_size: 18.0,
-        font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
-        ),
-        fallback_font_paths: Vec::new(),
-        font_family: None,
         stylesheet,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::serif_options()
     }
 }
 
@@ -39,7 +13,7 @@ fn classic_options(stylesheet: Option<String>) -> DocumentOptions {
 /// base typography (font size, line height, page padding), otherwise the
 /// font-size and other attribute adjustments would silently stop working.
 fn max_text_box_height(options: &DocumentOptions) -> f32 {
-    let doc = cre_lib::Document::with_options(fixture("pagebreak.epub"), options).unwrap();
+    let doc = cre_lib::Document::with_options(common::fixture("pagebreak.epub"), options).unwrap();
     let mut tallest: f32 = 0.0;
     for page in 1..=doc.page_count() {
         for text_box in doc.page_text_boxes(page).unwrap() {
@@ -51,8 +25,6 @@ fn max_text_box_height(options: &DocumentOptions) -> f32 {
 
 #[test]
 fn base_typography_survives_disabled_embedded_styles() {
-    require_font();
-
     let small = classic_options(None);
     let small_doc_options = DocumentOptions {
         font_size: 18.0,
@@ -88,7 +60,7 @@ fn base_typography_survives_disabled_embedded_styles() {
 
     // author CSS from the book is still stripped
     let text_without = {
-        let doc = cre_lib::Document::with_options(fixture("pagebreak.epub"), &{
+        let doc = cre_lib::Document::with_options(common::fixture("pagebreak.epub"), &{
             let mut opts = classic_options(None);
             opts.embedded_styles_enabled = false;
             opts

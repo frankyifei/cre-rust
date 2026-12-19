@@ -6,15 +6,9 @@
 // large book. These tests pin down that the book still ends up with exactly the
 // pages a full layout would produce.
 
-use std::path::{Path, PathBuf};
-
 use cre_lib::{Document, DocumentOptions};
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/koreader-test-data")
-        .join(name)
-}
+use crate::common;
 
 fn options(font_size: f32) -> DocumentOptions {
     DocumentOptions {
@@ -26,7 +20,7 @@ fn options(font_size: f32) -> DocumentOptions {
 #[test]
 fn font_change_relayouts_only_the_chunk_being_read() {
     // juliet is split into several chunks, which is what this test needs.
-    let path = fixture("juliet.epub");
+    let path = common::book("juliet.epub");
 
     let mut doc = Document::with_options(&path, &options(18.0)).unwrap();
     let pages_at_18 = doc.page_count();
@@ -78,7 +72,7 @@ fn relayout_is_allowed_for_every_format() {
     // Every format leaves the layout settings out of its chunk HTML (they are
     // `cre-css` tokens), so a font change is a relayout, not a reopen.
     for book in ["sample.fb2", "sample.txt", "juliet.epub"] {
-        let doc = Document::with_options(fixture(book), &options(18.0)).unwrap();
+        let doc = Document::with_options(common::book(book), &options(18.0)).unwrap();
         assert!(
             doc.can_relayout_with(&options(24.0)),
             "{book}: a font change must be applied without reopening"
@@ -87,7 +81,7 @@ fn relayout_is_allowed_for_every_format() {
 
     // The page *size* still changes the chunk HTML (image normalisation, the
     // page-size CSS), so it needs a reopen.
-    let epub = Document::with_options(fixture("juliet.epub"), &options(18.0)).unwrap();
+    let epub = Document::with_options(common::book("juliet.epub"), &options(18.0)).unwrap();
     let wider = DocumentOptions {
         width: 700,
         ..options(18.0)

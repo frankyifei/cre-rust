@@ -14,7 +14,6 @@
 //! tests that cannot compile without `Document`. Recorded in
 //! `docs/ENGINE_PORT_NOTES.md`.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use crate::engine::{
@@ -28,8 +27,6 @@ use crate::reading::xpointer::{
 use crate::*;
 use cre_book::ResourceSource;
 
-const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
-
 pub(crate) const CONTRACT_HTML: &str = "<html><body>\
     <p>Contract line one carries several words for the round trip.</p>\
     <p>Line two continues the text and also has enough words to wrap onto a \
@@ -39,7 +36,7 @@ pub(crate) const CONTRACT_HTML: &str = "<html><body>\
     </body></html>";
 
 pub(crate) fn fonts() -> (Vec<FontBlob>, crate::engine::EngineFonts) {
-    let blob = load_font_blob(Path::new(FONT)).expect("test font");
+    let blob = load_font_blob(&crate::testing::fixture_font("DejaVuSerif.ttf")).expect("test font");
     let blobs = vec![blob];
     let fonts = <ActiveEngine as LayoutEngine>::create_fonts(&blobs, None);
     (blobs, fonts)

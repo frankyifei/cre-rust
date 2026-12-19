@@ -19,7 +19,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 section="${1:-all}"
 runs="${CRE_BASELINE_RUNS:-7}"
-font="${CRE_GOLDEN_FONT:-/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf}"
+font="${CRE_GOLDEN_FONT:-$PWD/fixtures/fonts/DejaVuSerif.ttf}"
 export CRE_GOLDEN_FONT="$font"
 so="${CRE_ARMV7_SO:-target-arm-kindlepw2-linux-gnueabi/armv7-unknown-linux-gnueabi/release/libkoreader-cre.so}"
 

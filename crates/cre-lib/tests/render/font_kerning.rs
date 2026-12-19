@@ -2,13 +2,7 @@ use std::path::{Path, PathBuf};
 
 use cre_lib::{Document, DocumentOptions, PageBitmap};
 
-fn require_font(font: &Path) {
-    assert!(
-        font.exists(),
-        "missing required test font: {}",
-        font.display()
-    );
-}
+use crate::common;
 
 fn options(font: &Path, stylesheet: Option<String>) -> DocumentOptions {
     DocumentOptions {
@@ -17,18 +11,13 @@ fn options(font: &Path, stylesheet: Option<String>) -> DocumentOptions {
         layout_height: 10_000,
         page_margin: 0.0,
         font_size: 20.0,
-        font_path: Some(font.to_path_buf()),
-        font_family: None,
-        fallback_font_paths: Vec::new(),
         stylesheet,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::text_options(font)
     }
 }
 
 fn write_page(name: &str, body: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("cre-font-kerning");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::temp_dir("font-kerning");
     let path = dir.join(name);
     std::fs::write(
         &path,
@@ -54,11 +43,10 @@ fn ink_right(bitmap: &PageBitmap) -> u32 {
 
 #[test]
 fn disabling_kerning_in_font_features_widens_the_text() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
-    require_font(font);
+    let font = common::font(common::SANS);
     let page_path = write_page("kerning.html", "AVAVAVAVAV");
 
-    let mut kerned = Document::with_options(&page_path, &options(font, None)).unwrap();
+    let mut kerned = Document::with_options(&page_path, &options(&font, None)).unwrap();
     let kerned_right = ink_right(&kerned.render_page(1).unwrap());
 
     // The same rule cre-lua emits for font.kerning.mode = 0.
@@ -66,7 +54,7 @@ fn disabling_kerning_in_font_features_widens_the_text() {
         r#"body, div, p, span, li, td, th, h1, h2, h3, h4, h5, h6 { font-feature-settings: "chws" 1, "kern" 0 !important; }"#
             .to_string(),
     );
-    let mut unkerned = Document::with_options(&page_path, &options(font, stylesheet)).unwrap();
+    let mut unkerned = Document::with_options(&page_path, &options(&font, stylesheet)).unwrap();
     let unkerned_right = ink_right(&unkerned.render_page(1).unwrap());
 
     assert!(kerned_right > 0, "the text must paint some ink");

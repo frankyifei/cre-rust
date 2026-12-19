@@ -11,37 +11,14 @@
 // upstream treats the declaration as exact and the rewrite is missing, and it
 // still passes (without the rewrite) once upstream treats it as a floor - that
 // is the signal to delete the rewrite.
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use cre_lib::{Document, DocumentOptions};
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
+use crate::common;
 
 fn options() -> DocumentOptions {
-    DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
-        page_margin: 32.0,
-        font_size: 18.0,
-        font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
-        ),
-        fallback_font_paths: Vec::new(),
-        font_family: None,
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
-    }
-}
-
-fn require_font() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(font.exists(), "missing required test font");
+    common::serif_options()
 }
 
 fn page_one(path: &Path) -> cre_lib::PageBitmap {
@@ -51,9 +28,7 @@ fn page_one(path: &Path) -> cre_lib::PageBitmap {
 
 #[test]
 fn a_declared_cell_size_lays_out_like_a_floor() {
-    require_font();
-    let dir = std::env::temp_dir().join("cre-table-floor");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::temp_dir("table-floor");
     let body = r##"<table>
 <caption>CAPTION-TEXT</caption>
 <tr><td>ROW1-TEXT one two three four five six seven eight nine ten eleven twelve</td><td>ROW1-SIDE</td></tr>
@@ -83,8 +58,7 @@ fn a_declared_cell_size_lays_out_like_a_floor() {
 
 #[test]
 fn table_rows_grow_and_the_caption_survives() {
-    require_font();
-    let doc = Document::with_options(fixture("table-compat.html"), &options()).unwrap();
+    let doc = Document::with_options(common::fixture("table-compat.html"), &options()).unwrap();
     let boxes = doc.page_text_boxes(1).unwrap();
     let find = |needle: &str| {
         boxes

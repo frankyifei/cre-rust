@@ -43,7 +43,9 @@ fn main() {
     let font_path = std::env::var("FONT_PATH")
         .ok()
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"));
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fonts/DejaVuSerif.ttf")
+        });
     let font_family = std::env::var("FONT_FAMILY").ok();
     let mut fallback_font_paths = std::env::var("FALLBACK_FONTS")
         .map(|value| {

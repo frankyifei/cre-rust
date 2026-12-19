@@ -18,32 +18,14 @@ use std::path::{Path, PathBuf};
 
 use cre_lib::{Document, DocumentOptions};
 
-const READER_FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
-const EMBEDDED_FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";
+use crate::common;
+
 const FAMILY: &str = "Book Mono";
 
 fn options() -> DocumentOptions {
     DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
         page_margin: 10.0,
-        font_size: 18.0,
-        font_path: Some(Path::new(READER_FONT).to_path_buf()),
-        font_family: None,
-        fallback_font_paths: Vec::new(),
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
-    }
-}
-
-fn require_fonts() {
-    for font in [READER_FONT, EMBEDDED_FONT] {
-        assert!(
-            Path::new(font).exists(),
-            "missing required test font: {font}"
-        );
+        ..common::serif_options()
     }
 }
 
@@ -134,7 +116,7 @@ fn write_epub(dir: &Path, name: &str, inline_css: bool) -> PathBuf {
     zip.write_all(book_css("../Fonts/mono.ttf").as_bytes())
         .unwrap();
     zip.start_file("OEBPS/Fonts/mono.ttf", stored).unwrap();
-    zip.write_all(&std::fs::read(EMBEDDED_FONT).expect("read font"))
+    zip.write_all(&std::fs::read(common::font(common::MONO)).expect("read font"))
         .unwrap();
     zip.finish().unwrap();
     path
@@ -153,12 +135,8 @@ fn characters_on_page(document: &mut Document, page: usize) -> usize {
 /// and back on with a relayout in between — the path KOReader takes from the
 /// typeset menu.
 fn assert_toggle_relayouts(name: &str, inline_css: bool) {
-    require_fonts();
-    let path = write_epub(
-        &std::env::temp_dir().join("cre-embedded-fonts"),
-        name,
-        inline_css,
-    );
+    let dir = common::temp_dir("embedded-fonts");
+    let path = write_epub(&dir, name, inline_css);
     let mut document = Document::with_options(&path, &options()).expect("open book");
 
     assert_eq!(
@@ -218,7 +196,7 @@ fn fonts_in_an_inline_style_are_listed_and_can_be_switched_off() {
 fn a_book_without_font_face_reports_no_fonts() {
     // The reader's "embedded fonts" option must stay disabled when the table
     // is empty (KOReader tests it with `next() ~= nil`).
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sample.html");
+    let path = common::fixture("sample.html");
     let document = Document::with_options(&path, &options()).expect("open document");
     assert!(document.embedded_font_list().is_empty());
 }
@@ -233,10 +211,8 @@ fn a_book_without_font_face_reports_no_fonts() {
 /// document that never declared the font — that is the observable promise.
 #[test]
 fn a_standalone_html_document_is_handled_the_same_way() {
-    require_fonts();
-    let dir = std::env::temp_dir().join("cre-embedded-fonts-html");
-    std::fs::create_dir_all(&dir).expect("create dir");
-    std::fs::copy(EMBEDDED_FONT, dir.join("mono.ttf")).expect("copy font");
+    let dir = common::temp_dir("embedded-fonts-html");
+    std::fs::copy(common::font(common::MONO), dir.join("mono.ttf")).expect("copy font");
     // Served from the document's own directory, so the font URL is a plain
     // relative path.
     std::fs::write(dir.join("book.css"), book_css("mono.ttf")).expect("write css");

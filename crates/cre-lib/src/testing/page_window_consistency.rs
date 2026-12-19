@@ -17,53 +17,27 @@
 //! runs against real books.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use crate::testing::{fixture_book, fixture_font, temp_dir};
 use crate::*;
-
-const FONT: &str = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf";
-
-/// A glyph fallback for CJK books, so their pages actually paint (a Latin-only
-/// font leaves the text blank and the render check meaningless).
-const CJK_FALLBACKS: &[&str] = &[
-    "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-    "/usr/share/fonts/truetype/cjk/NotoSansSC-VF.ttf",
-];
 
 fn options(font_size: f32) -> DocumentOptions {
     DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
         page_margin: 24.0,
         font_size,
-        font_path: Some(Path::new(FONT).to_path_buf()),
-        fallback_font_paths: CJK_FALLBACKS
-            .iter()
-            .map(PathBuf::from)
-            .filter(|path| path.exists())
-            .collect(),
-        font_family: None,
-        stylesheet: None,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
-    }
-}
-
-fn font_available() -> bool {
-    if Path::new(FONT).exists() {
-        true
-    } else {
-        eprintln!("skipping: missing test font {FONT}");
-        false
+        font_path: Some(fixture_font("DejaVuSerif.ttf")),
+        // A CJK fallback so Chinese books actually paint (a Latin-only font
+        // leaves the text blank and the render check meaningless).
+        fallback_font_paths: vec![fixture_font("DroidSansFallbackFull.ttf")],
+        ..Default::default()
     }
 }
 
 /// A book of one long paragraph: consecutive pages start inside a block (not
 /// at a block boundary), which is the shape that broke the XPointer fallback.
-fn marker_book(dir_name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(dir_name);
-    std::fs::create_dir_all(&dir).unwrap();
+fn marker_book() -> PathBuf {
+    let dir = temp_dir("page-window-markers");
     let path = dir.join("markers.html");
     let mut body = String::from("<p>");
     for index in 0..1200 {
@@ -74,12 +48,6 @@ fn marker_book(dir_name: &str) -> PathBuf {
     body.push_str("</p>");
     std::fs::write(&path, format!("<html><body>{body}</body></html>")).unwrap();
     path
-}
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/koreader-test-data")
-        .join(name)
 }
 
 /// Every page's consumers must name the same lines, on the same page.
@@ -311,11 +279,8 @@ fn check_hit_tests(doc: &mut Document, page: usize) {
 
 #[test]
 fn marker_book_consumers_agree_at_14_and_22() {
-    if !font_available() {
-        return;
-    }
     for font_size in [14.0f32, 22.0] {
-        let path = marker_book("cre-page-window-markers");
+        let path = marker_book();
         let mut doc = Document::with_options_exact(&path, &options(font_size)).unwrap();
         assert!(doc.page_count() > 5, "font {font_size}: book too short");
         check_document(&doc);
@@ -327,11 +292,12 @@ fn marker_book_consumers_agree_at_14_and_22() {
 
 #[test]
 fn juliet_consumers_agree() {
-    if !font_available() || !fixture("juliet.epub").exists() {
-        eprintln!("skipping: need DejaVuSerif and juliet.epub");
+    let path = fixture_book("juliet.epub");
+    if !path.exists() {
+        eprintln!("skipping: need juliet.epub");
         return;
     }
-    let mut doc = Document::with_options_exact(fixture("juliet.epub"), &options(22.0)).unwrap();
+    let mut doc = Document::with_options_exact(path, &options(22.0)).unwrap();
     check_document(&doc);
     for page in 1..=doc.page_count() {
         check_hit_tests(&mut doc, page);
@@ -345,9 +311,6 @@ fn configured_epubs_consumers_agree() {
     let Some(paths) = std::env::var_os("CRE_CONSISTENCY_EPUB") else {
         return;
     };
-    if !font_available() {
-        return;
-    }
     for path in std::env::split_paths(&paths) {
         if !path.exists() {
             eprintln!("skipping missing book {}", path.display());
@@ -379,9 +342,6 @@ fn golden_page_counts() {
     let Some(path) = path.filter(|path| path.exists()) else {
         return;
     };
-    if !font_available() {
-        return;
-    }
     // (font size, page count at 600x800)
     for (font_size, expected) in [(14.0f32, 234usize), (22.0, 519)] {
         let doc = Document::with_options_exact(&path, &options(font_size)).unwrap();
@@ -404,9 +364,6 @@ fn t4_first_line_local_y_spread() {
     let Some(paths) = std::env::var_os("CRE_T4_EPUB") else {
         return;
     };
-    if !font_available() {
-        return;
-    }
     for path in std::env::split_paths(&paths) {
         if !path.exists() {
             continue;
@@ -476,11 +433,7 @@ fn t4_first_line_local_y_spread() {
 /// (and a tap between two lines still belongs to exactly one of them).
 #[test]
 fn selection_boxes_follow_the_line_ink() {
-    if !font_available() {
-        return;
-    }
-    let dir = std::env::temp_dir().join("cre-selection-line-ink");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = temp_dir("selection-line-ink");
     let open = |name: &str, body: &str| {
         let path = dir.join(name);
         std::fs::write(&path, format!("<html><body><p>{body}</p></body></html>")).unwrap();

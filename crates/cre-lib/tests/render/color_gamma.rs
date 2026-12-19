@@ -1,37 +1,11 @@
-use std::path::{Path, PathBuf};
-
 use cre_lib::{ColorPageBitmap, Document, DocumentOptions};
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name)
-}
-
-fn require_font() {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(
-        font.exists(),
-        "missing required test font: {}",
-        font.display()
-    );
-}
+use crate::common;
 
 fn options_with_stylesheet(stylesheet: Option<String>) -> DocumentOptions {
     DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
-        page_margin: 32.0,
-        font_size: 18.0,
-        font_path: Some(
-            Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf").to_path_buf(),
-        ),
-        fallback_font_paths: Vec::new(),
-        font_family: None,
         stylesheet,
-        embedded_styles_enabled: true,
-        viewport_scale: 1.0,
+        ..common::serif_options()
     }
 }
 
@@ -50,7 +24,6 @@ fn colored_pixel_count(bitmap: &ColorPageBitmap) -> usize {
 
 #[test]
 fn color_glyph_gamma_preserves_colored_text_and_borders() {
-    require_font();
     let stylesheet = Some(
         "body { background-color: #ffffff; }\n\
          p { color: #ff0000; }\n\
@@ -58,7 +31,7 @@ fn color_glyph_gamma_preserves_colored_text_and_borders() {
             .to_string(),
     );
     let mut doc = Document::with_options(
-        fixture("pagebreak.epub"),
+        common::fixture("pagebreak.epub"),
         &options_with_stylesheet(stylesheet),
     )
     .unwrap();

@@ -912,4 +912,22 @@ fn render_page_rgba_vello(
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::{Path, PathBuf};
+
+    /// A font bundled under the workspace `fixtures/fonts` directory.
+    pub(crate) fn font(name: &str) -> PathBuf {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/fonts")
+            .join(name);
+        assert!(
+            path.exists(),
+            "missing required test font: {} (run tests from a full checkout)",
+            path.display()
+        );
+        path
+    }
+}
+
+#[cfg(test)]
 mod tests;

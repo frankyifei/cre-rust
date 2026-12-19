@@ -39,11 +39,10 @@ fn page_hash(doc: &mut Document, page: usize) -> u64 {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let book = Path::new(
-        args.get(1)
-            .map(String::as_str)
-            .unwrap_or("/home/frank/ebooks/21.epub"),
-    );
+    let book = Path::new(args.get(1).map(String::as_str).unwrap_or(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/koreader-test-data/juliet.epub"
+    )));
     let font_size: f32 = args
         .get(2)
         .map(|value| value.parse().unwrap())

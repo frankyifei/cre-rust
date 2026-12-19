@@ -14,6 +14,8 @@ use std::path::PathBuf;
 
 use cre_lib::{Document, DocumentOptions, PagePosition};
 
+use crate::common;
+
 const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60">
   <rect width="80" height="60" fill="#ccc"/>
 </svg>"##;
@@ -26,8 +28,7 @@ const GIF: &[u8] = &[
 ];
 
 fn repeated_paragraphs_book() -> PathBuf {
-    let directory = std::env::temp_dir().join("cre-highlight-test");
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = common::temp_dir("highlight-test");
     let image = directory.join("pixel.gif");
     std::fs::write(&image, GIF).unwrap();
     let svg = directory.join("figure.svg");
@@ -117,8 +118,7 @@ fn every_page_produces_highlight_boxes_for_its_words() {
 /// every line.
 #[test]
 fn a_multi_line_selection_covers_every_middle_line() {
-    let directory = std::env::temp_dir().join("cre-highlight-justify");
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = common::temp_dir("highlight-justify");
     let paragraph = "The quick brown fox jumps over the lazy dog while the \
         industrious beaver builds a sturdy dam across the quietly flowing \
         river, and the patient heron stands motionless in the shallow water \

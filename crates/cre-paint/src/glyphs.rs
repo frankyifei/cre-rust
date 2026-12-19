@@ -979,17 +979,14 @@ mod tests {
         assert_eq!(glyph_antialiasing(0.4, true), 0.4);
     }
 
-    fn test_font_and_glyph() -> Option<(Vec<u8>, u16)> {
-        let path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
-        if !std::path::Path::new(path).exists() {
-            return None;
-        }
-        let data = std::fs::read(path).expect("read test font");
+    fn test_font_and_glyph() -> (Vec<u8>, u16) {
+        let data =
+            std::fs::read(crate::test_support::font("DejaVuSans.ttf")).expect("read test font");
         let glyph = {
             let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
             face.charmap().map('H').expect("H glyph").to_u32() as u16
         };
-        Some((data, glyph))
+        (data, glyph)
     }
 
     fn raster_ink(raster: &GlyphRaster) -> u32 {
@@ -998,9 +995,7 @@ mod tests {
 
     #[test]
     fn hinted_glyph_outline_stays_in_pixel_units() {
-        let Some((data, glyph)) = test_font_and_glyph() else {
-            return;
-        };
+        let (data, glyph) = test_font_and_glyph();
         let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
         let coords = [];
         let hint = HintingInstance::new(
@@ -1034,9 +1029,7 @@ mod tests {
 
     #[test]
     fn glyph_stroke_style_is_rasterized_as_a_stroke() {
-        let Some((data, glyph)) = test_font_and_glyph() else {
-            return;
-        };
+        let (data, glyph) = test_font_and_glyph();
         let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
         let fill = rasterize_glyph(&face, glyph, 32.0, &[]).expect("fill raster");
         let stroke = rasterize_glyph_styled(
@@ -1060,9 +1053,7 @@ mod tests {
 
     #[test]
     fn glyph_embolden_adds_ink() {
-        let Some((data, glyph)) = test_font_and_glyph() else {
-            return;
-        };
+        let (data, glyph) = test_font_and_glyph();
         let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
         let base = rasterize_glyph(&face, glyph, 32.0, &[]).expect("base raster");
         let bold = rasterize_glyph_styled(
@@ -1085,9 +1076,7 @@ mod tests {
 
     #[test]
     fn pixel_snap_none_keeps_subpixel_position() {
-        let Some((data, glyph)) = test_font_and_glyph() else {
-            return;
-        };
+        let (data, glyph) = test_font_and_glyph();
         let font = peniko::FontData::new(data.into(), 0);
         let style = Style::Fill(Fill::NonZero);
         let render = |pixel_snap| {
@@ -1139,9 +1128,7 @@ mod tests {
     /// a different glyph mask.
     #[test]
     fn hinting_modes_change_the_glyph_raster() {
-        let Some((data, glyph)) = test_font_and_glyph() else {
-            return;
-        };
+        let (data, glyph) = test_font_and_glyph();
         let font = peniko::FontData::new(data.into(), 0);
         let style = Style::Fill(Fill::NonZero);
         let render = |hinting| {
@@ -1198,12 +1185,8 @@ mod tests {
     /// the same mask (only the advances changed).
     #[test]
     fn variable_weight_axis_changes_the_glyph_raster() {
-        let path = "/usr/share/fonts/truetype/cjk/NotoSansSC-VF.ttf";
-        if !std::path::Path::new(path).exists() {
-            eprintln!("skipping: missing test font {path}");
-            return;
-        }
-        let data = std::fs::read(path).expect("read test font");
+        let data = std::fs::read(crate::test_support::font("UbuntuSansMono-VF.ttf"))
+            .expect("read test font");
         let face = skrifa::FontRef::from_index(&data, 0).expect("parse test font");
         let axis = face
             .axes()

@@ -20,8 +20,9 @@ Tested with the current KOReader release on:
 - the QEMU harness in this repository;
 - an x86_64 desktop KOReader build.
 
-The module exports **127 document methods** and **25 module functions**. The
-workspace has **335 tests** (6 ignored). Device builds are presets of one
+The module exports **127 document methods** and **25 module functions**.
+Six tests are ignored (the benchmarks and the golden master, run by their own
+scripts). Device builds are presets of one
 koxtoolchain script: `kindle`, `kindlepw2`, `kindlehf`, `kobo` and `kobov5`.
 
 ## Design
@@ -203,9 +204,9 @@ one chunk, not with the book.
 ## Build and test
 
 Requirements: Linux or WSL, Rust 1.99.1 (pinned by `rust-toolchain.toml`),
-`git` and `bash`. Desktop tests want DejaVu fonts in
-`/usr/share/fonts/truetype/dejavu/`; some tests use the books in
-`fixtures/koreader-test-data/`. Device builds need the KOReader
+`git` and `bash`. Tests use the fonts bundled in `fixtures/fonts/` and the
+books in `fixtures/koreader-test-data/`; no system fonts are needed. Device
+builds need the KOReader
 [koxtoolchain](https://github.com/koreader/koxtoolchain).
 
 Desktop module:
