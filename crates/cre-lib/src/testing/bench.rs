@@ -12,12 +12,12 @@
 //! takes the median. Run in release: a debug layout is roughly 20x slower.
 //!
 //! Book: `CRE_BENCH_BOOK`, default `fixtures/koreader-test-data/leaves.epub`.
+//! Font: `CRE_BENCH_FONT`, default the bundled `fixtures/fonts/DejaVuSerif.ttf`.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::testing::golden::corpus::{self, Setting};
-use crate::{Document, PagePosition};
+use crate::{Document, DocumentOptions, PagePosition};
 
 fn book_path() -> PathBuf {
     std::env::var_os("CRE_BENCH_BOOK")
@@ -28,8 +28,19 @@ fn book_path() -> PathBuf {
         })
 }
 
+fn options() -> DocumentOptions {
+    let font = std::env::var_os("CRE_BENCH_FONT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::testing::fixture_font("DejaVuSerif.ttf"));
+    DocumentOptions {
+        font_path: Some(font),
+        fallback_font_paths: vec![crate::testing::fixture_font("DroidSansFallbackFull.ttf")],
+        ..Default::default()
+    }
+}
+
 fn open() -> Document {
-    let options = corpus::options(Setting::Default);
+    let options = options();
     let mut document = Document::with_options_exact(book_path(), &options)
         .unwrap_or_else(|error| panic!("open bench book {:?}: {error:#}", book_path()));
     document

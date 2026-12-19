@@ -129,7 +129,7 @@ In short:
 4. Run the contracts against the new engine. A contract that cannot be
    expressed without changing a trait is a port leak: record it in
    `docs/ENGINE_PORT_NOTES.md` and revise the trait in its own commit, with
-   the golden master re-run.
+   the engine contract tests re-run.
 5. Run G5/G6 (performance, memory, `.so` size and exported symbols) before
    and after; an engine swap changes the backend's cost profile.
 

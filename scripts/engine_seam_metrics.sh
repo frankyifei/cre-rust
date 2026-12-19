@@ -37,7 +37,7 @@ count_symbol() {
     { grep -oE "\\b${symbol}\\b" "$file" 2>/dev/null || true; } | wc -l | tr -d ' '
 }
 
-# `testing/` is the test-only harness (golden master and benchmarks); it is
+# `testing/` is the test-only harness (benchmarks, contracts, consistency); it is
 # not product coupling, so it is not part of the ratchet.
 files=$(find "$src" -name '*.rs' -not -path "$src/engine/*" -not -path "$src/testing/*" | sort)
 

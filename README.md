@@ -21,9 +21,9 @@ Tested with the current KOReader release on:
 - an x86_64 desktop KOReader build.
 
 The module exports **127 document methods** and **25 module functions**.
-Six tests are ignored (the benchmarks and the golden master, run by their own
-scripts). Device builds are presets of one
-koxtoolchain script: `kindle`, `kindlepw2`, `kindlehf`, `kobo` and `kobov5`.
+Four benchmark tests are ignored and run through `scripts/engine_baseline.sh`.
+Device builds are presets of one koxtoolchain script: `kindle`, `kindlepw2`,
+`kindlehf`, `kobo` and `kobov5`.
 
 ## Design
 
@@ -282,7 +282,7 @@ is ready, for page turns, TOC jumps and timing. See
   replace a layout engine.
 - [`docs/ENGINE_PORT_PROGRESS.md`](docs/ENGINE_PORT_PROGRESS.md) and
   [`docs/ENGINE_BASELINE.md`](docs/ENGINE_BASELINE.md): the port phases, gates
-  and golden master.
+  and baseline measurements.
 - [`docs/MEMORY.md`](docs/MEMORY.md): the memory model and why books are
   chunked.
 - [`docs/IMAGES.md`](docs/IMAGES.md): size placeholders, DCT scaling and

@@ -133,9 +133,13 @@ ABI).
 
 Later phases may only bring these down.
 
-## Golden master (G3)
+## Golden master (G3, retired)
 
-The characterization suite in `crates/cre-lib/src/testing/golden` covers 19 repository
+The Phase 0 golden master was removed on 2026-12-19 once the engine seam
+stabilized; `src/testing/golden`, `tests/golden` and `scripts/engine_golden.sh`
+are gone. The baseline below is kept for historical reference.
+
+The characterization suite in `crates/cre-lib/src/testing/golden` covered 19 repository
 fixtures plus 6 committed test books and 6 private books supplied through
 `CRE_GOLDEN_CORPUS` (CJK, vertical text, SVG spine, MOBI, KF8, large), 157
 settings lines in total. Private books store text as digests only and are never

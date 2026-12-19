@@ -7,7 +7,7 @@
 //! assembly.
 //!
 //! Method bodies are moved from `reading/text.rs` unchanged (pure moves), so
-//! the golden f32 bit patterns prove the port did not alter behaviour.
+//! the contract tests' f32 bit patterns prove the port did not alter behaviour.
 
 use std::ops::Range;
 

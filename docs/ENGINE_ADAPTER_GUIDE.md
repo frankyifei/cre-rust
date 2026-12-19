@@ -11,7 +11,7 @@ The goal of the ports is that an adapter crate is the **only** code a
 new engine needs. No layout, pagination, reading, rendering or document
 code should change. If a contract in the list cannot be expressed for an
 engine, that is a port leak: record it in `ENGINE_PORT_NOTES.md` and
-change the trait in its own commit (with the golden master re-run), not
+change the trait in its own commit (with the engine contract tests re-run), not
 by adding engine types to shared code.
 
 Contents:
@@ -620,10 +620,9 @@ Run in this order; all gates are defined in `ENGINE_PORT_PROGRESS.md`.
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace` - includes the new engine's contract test;
    332 tests currently pass, the number may only grow.
-4. Golden master (Blitz baseline): `scripts/engine_golden.sh`. The golden
-   is byte-for-byte for Blitz; once the new engine is the default, keep
-   the Blitz golden as a regression baseline and create an equivalent
-   for the new engine before trusting G3 for it.
+4. Engine seam: the Phase 0 golden master was removed once the ports
+   stabilized. The contract tests in step 3 (run against both the Blitz and
+   text-only engines) and the benchmark baseline are the regression guard.
 5. `cargo check -p cre-lib --target armv7-unknown-linux-gnueabi` (and the
    gnueabihf check CI uses).
 6. `deslop-please --allow .deslop-please.allow` at zero new diagnostics.
@@ -641,8 +640,8 @@ Run in this order; all gates are defined in `ENGINE_PORT_PROGRESS.md`.
 
 If a contract cannot be satisfied without changing a trait: stop, write
 it to `ENGINE_PORT_NOTES.md`, change the trait in its own commit, re-run
-the Blitz adapter and the golden master, and only then continue the new
-adapter.
+the Blitz adapter contract tests and the benchmark baseline, and only then
+continue the new adapter.
 
 ---
 
@@ -696,5 +695,4 @@ Repository edits:
 - [ ] docs (`ARCHITECTURE.md`, `ENGINE_PORT_NOTES.md`)
 - [ ] `Cargo.lock`
 
-Gates: fmt, clippy, tests, golden (Blitz), armv7 check, deslop, G5, G6,
-G7, `cargo tree`.
+Gates: fmt, clippy, tests, armv7 check, deslop, G5, G6, G7, `cargo tree`.

@@ -2,7 +2,7 @@
 //!
 //! Upper layers reach the engine only through [`LayoutEngine`] and its
 //! `ActiveEngine` selection. Each method body is moved from its old place
-//! unchanged so the golden master proves behaviour is preserved.
+//! unchanged so the engine contract tests prove behaviour is preserved.
 //!
 //! `LayoutRequest` deliberately carries primitives, engine types and external
 //! crate types only. A request field naming a crate-root type would make

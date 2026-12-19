@@ -12,15 +12,15 @@
 #
 # Each item runs CRE_BASELINE_RUNS times (default 7) and reports median/min/max.
 # Overrides: CRE_BENCH_BOOK (default fixtures/koreader-test-data/leaves.epub),
-# CRE_GOLDEN_FONT / CRE_GOLDEN_FALLBACK_FONTS (must match the golden master),
+# CRE_BENCH_FONT (default the bundled fixtures/fonts/DejaVuSerif.ttf),
 # CRE_ARMV7_SO (default the kindlepw2 target directory).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 section="${1:-all}"
 runs="${CRE_BASELINE_RUNS:-7}"
-font="${CRE_GOLDEN_FONT:-$PWD/fixtures/fonts/DejaVuSerif.ttf}"
-export CRE_GOLDEN_FONT="$font"
+font="${CRE_BENCH_FONT:-$PWD/fixtures/fonts/DejaVuSerif.ttf}"
+export CRE_BENCH_FONT="$font"
 so="${CRE_ARMV7_SO:-target-arm-kindlepw2-linux-gnueabi/armv7-unknown-linux-gnueabi/release/libkoreader-cre.so}"
 
 if [ -z "${CRE_BENCH_BOOK:-}" ]; then
