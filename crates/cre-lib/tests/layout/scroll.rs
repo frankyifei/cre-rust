@@ -1,34 +1,19 @@
 //! Scroll viewport geometry: page bands must tile the document y axis across
 //! chunk boundaries, and a viewport must render/select through both sides.
 
-use std::path::{Path, PathBuf};
-
 use cre_lib::{Document, DocumentOptions, PagePosition};
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/koreader-test-data")
-        .join(name)
-}
+use crate::common;
 
 fn options() -> DocumentOptions {
     DocumentOptions {
-        width: 600,
-        height: 800,
-        layout_height: 100_000,
         page_margin: 24.0,
-        font_size: 18.0,
-        font_path: Some(PathBuf::from(
-            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-        )),
-        ..Default::default()
+        ..common::serif_options()
     }
 }
 
 fn open_book() -> Document {
-    let font = Path::new("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf");
-    assert!(font.exists(), "missing required test font");
-    Document::with_options_exact(fixture("juliet.epub"), &options()).expect("open juliet")
+    Document::with_options_exact(common::book("juliet.epub"), &options()).expect("open juliet")
 }
 
 fn fragment(xpointer: &str) -> String {
