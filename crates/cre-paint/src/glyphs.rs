@@ -210,6 +210,35 @@ impl PaintCache {
             }
         }
     }
+
+    /// The cached hinting instance for `key`, created on first use. Returns
+    /// `None` when the hinter rejects the font or location.
+    fn hinted_instance(
+        &mut self,
+        key: HintKey,
+        face: &skrifa::FontRef<'_>,
+        size: f32,
+        normalized_coords: &[anyrender::NormalizedCoord],
+        options: HintingOptions,
+    ) -> Option<&HintingInstance> {
+        use skrifa::MetadataProvider as _;
+
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.hints.entry(key) {
+            let coords: Vec<NormalizedCoord> = normalized_coords
+                .iter()
+                .map(|coord| NormalizedCoord::from_bits(*coord))
+                .collect();
+            if let Ok(instance) = HintingInstance::new(
+                &face.outline_glyphs(),
+                Size::new(size),
+                LocationRef::new(&coords),
+                options,
+            ) {
+                entry.insert(instance);
+            }
+        }
+        self.hints.get(&key)
+    }
 }
 
 /// Collects a glyph outline into a `tiny-skia` path, flipping y (fonts grow
@@ -707,8 +736,6 @@ fn for_each_glyph_pixel<'a>(
     options: &GlyphOptions<'_>,
     mut emit: impl FnMut(u32, u32, f32),
 ) {
-    use skrifa::MetadataProvider as _;
-
     let data = font_data.data.data();
     let key = data.as_ptr() as usize ^ font_data.index as usize;
     let face = faces.entry(key).or_insert_with(|| {
@@ -772,26 +799,15 @@ fn for_each_glyph_pixel<'a>(
             Some(raster) => raster,
             None => {
                 let hint = if hinted {
-                    let hint_key = (key, glyph_size.to_bits(), coords_key);
-                    if let std::collections::hash_map::Entry::Vacant(entry) =
-                        glyph_cache.hints.entry(hint_key)
-                    {
-                        let coords: Vec<NormalizedCoord> = normalized_coords
-                            .iter()
-                            .map(|coord| NormalizedCoord::from_bits(*coord))
-                            .collect();
-                        if let Some(hinting_options) = options.hinting.options()
-                            && let Ok(instance) = HintingInstance::new(
-                                &face.outline_glyphs(),
-                                Size::new(glyph_size),
-                                LocationRef::new(&coords),
-                                hinting_options,
-                            )
-                        {
-                            entry.insert(instance);
-                        }
-                    }
-                    glyph_cache.hints.get(&hint_key)
+                    options.hinting.options().and_then(|hinting_options| {
+                        glyph_cache.hinted_instance(
+                            (key, glyph_size.to_bits(), coords_key),
+                            face,
+                            glyph_size,
+                            normalized_coords,
+                            hinting_options,
+                        )
+                    })
                 } else {
                     None
                 };
