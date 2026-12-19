@@ -35,4 +35,4 @@ Check the license of a test book before you publish it again.
 | `fonts/DejaVuSansMono.ttf` | DejaVu Fonts | Embedded font and selection-ink tests |
 | `fonts/DroidSansFallbackFull.ttf` | Droid Sans Fallback (Apache-2.0) | CJK glyph rasterization and page-consistency fallback |
 | `fonts/UbuntuSansMono-VF.ttf` | Ubuntu Sans Mono variable font (Ubuntu Font Licence 1.0) | Variable `wght` axis raster test |
-| `fonts/cjk-subset.ttf` | Subset of Droid Sans Fallback (Apache-2.0), glyphs for `第一回灵根育孕源流出心性修持大道生西遊記` only | Selection boxes of a CJK-only subset face: no Latin glyphs, no `漢` |
+| `fonts/cjk-subset.ttf` | Subset of Droid Sans Fallback (Apache-2.0), only the 20 Han glyphs of the fixture's sample line | Selection boxes of a CJK-only subset face: no Latin glyphs, no U+6F22 sample glyph |

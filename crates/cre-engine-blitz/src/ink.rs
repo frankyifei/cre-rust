@@ -5,10 +5,10 @@
 //! box down to the next line's ink. Measuring the line's own glyphs works for
 //! every script and cannot be fooled by what a font happens to contain - a
 //! font-level sample of "normal text" cannot know which glyphs a subset font
-//! kept. The chapter and poem faces embedded in `西游记.epub` contain no Latin
-//! glyphs, and one of them not even the sampled `漢`; the sample's lone `一`
-//! (a low horizontal stroke, ~0.45em) put every box a third of an em below the
-//! text.
+//! kept. The chapter and poem faces embedded in the CJK corpus book contain no
+//! Latin glyphs, and one of them not even the sampled Han glyph (U+6F22); the
+//! sample's lone U+4E00 (a low horizontal stroke, ~0.45em) put every box a
+//! third of an em below the text.
 //!
 //! [`glyph_bounds`] answers a glyph's outline extent in em units above the
 //! baseline (multiply by the run's font size to get pixels). The answer is

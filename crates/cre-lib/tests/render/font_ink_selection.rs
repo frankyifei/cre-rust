@@ -70,11 +70,12 @@ fn selection_box_top_tracks_glyph_ink() {
 }
 
 // A book's embedded subset fonts keep only the ideographs their text uses:
-// no Latin glyphs, and often not the `漢` the font sample was built around. If
-// the only sample hit is `一` (a low horizontal stroke at ~0.45em) the box
-// starts a third of an em below the text - `西游记.epub`'s chapter titles and
-// poems, set in embedded subset faces, showed exactly that. The reference must
-// come from the ideographs the face does contain.
+// no Latin glyphs, and often not the U+6F22 Han glyph the font sample was
+// built around. If the only sample hit is U+4E00 (a low horizontal stroke at
+// ~0.45em) the box starts a third of an em below the text - the CJK corpus
+// book's chapter titles and poems, set in embedded subset faces, showed
+// exactly that. The reference must come from the ideographs the face does
+// contain.
 #[test]
 fn selection_box_top_tracks_ideograph_ink_in_a_cjk_subset_face() {
     let font = common::font("cjk-subset.ttf");

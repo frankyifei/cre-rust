@@ -1,51 +1,60 @@
-# cre-rust 单态化审计（2026-12-14）
+# cre-rust Monomorphization Audit (2026-12-14)
 
-对象：`target/release/libcre_lua.so`（host x86-64 release，HEAD `ae83be5` 之后的构建）。
-方法：`nm --defined-only --size-sort -S` 取全部 text 符号，按 Rust v0 mangling 解析出
-“定义 crate”和“实例化 crate”，按符号尺寸汇总；再用去掉尾部实例化 crate 的符号“形状”
-统计同一份泛型代码在多少个 crate 里各生成了一份。脚本在会话 outputs（`mono_v2.py`、
-`mono_shapes.py`），命令见文末。
+Target: `target/release/libcre_lua.so` (host x86-64 release, built after HEAD
+`ae83be5`).
+Method: collect every symbol in the text sections with `nm --defined-only
+--size-sort -S`, parse the defining crate and the instantiating crate from Rust
+v0 mangling, and sum by symbol size. Then strip the trailing instantiating
+crate to obtain the symbol "shape" and count how many crates hold a copy of the
+same generic code. The scripts live in the session outputs (`mono_v2.py`,
+`mono_shapes.py`); commands are at the end.
 
-口径与局限：
+Scope and limitations:
 
-- 只统计符号表里的函数尺寸，不含数据段；函数被拆成 hot/cold 片段时会分别计数。
-- “实例化 crate”取符号里最后一个 crate 引用；当函数签名以另一个 crate 的类型结尾时
-  可能误判（例如 taffy 的部分实例被记到 core 名下），所以按 crate 的明细有少量噪声，
-  总量与“定义 crate”口径不受影响。
-- “额外副本”= 同一形状的总字节减去最大一份，是上限：相同形状在不同优化上下文里
-  生成的机器码未必逐字节相同。
-- Kindle 的 `.so` 是 strip 过的，无法按符号拆分；这里用 host 构建看构成，armv7 的
-  绝对数值不同，但各部分的相对关系一致。
+- Only function sizes in the symbol table are counted, not data sections;
+  functions split into hot/cold parts are counted separately.
+- The "instantiating crate" is the last crate reference in the symbol. When a
+  function signature ends in another crate's type this can misattribute a
+  symbol (for example some taffy instances are booked under core), so the
+  per-crate breakdown has some noise; the totals and the "defining crate"
+  view are unaffected.
+- "Extra copies" = total bytes of the same shape minus the largest copy, which
+  is an upper bound: identical shapes generated in different optimization
+  contexts are not necessarily byte-identical.
+- The Kindle `.so` is stripped and cannot be split per symbol. This uses the
+  host build to inspect the composition; the absolute numbers on armv7 differ,
+  but the relative proportions match.
 
-## 总览
+## Overview
 
-| 指标 | 数值 |
+| Metric | Value |
 |---|---:|
-| `.text` 总尺寸 | 16,361 KiB |
-| 能归属到某个定义 crate 的符号 | 16,337 KiB（99.9%） |
-| 实例落在定义 crate 之外的字节（跨 crate 单态化） | **9,623 KiB（58.8%）** |
-| 同一符号形状在 >1 个 crate 中出现的字节 | 8,392 KiB |
-| 其中“额外副本”（除最大一份外） | **4,045 KiB（24.7%）** |
+| `.text` total size | 16,361 KiB |
+| Symbols attributable to a defining crate | 16,337 KiB (99.9%) |
+| Bytes instantiated outside the defining crate (cross-crate monomorphization) | **9,623 KiB (58.8%)** |
+| Bytes where the same symbol shape appears in >1 crate | 8,392 KiB |
+| Of which "extra copies" (excluding the largest copy) | **4,045 KiB (24.7%)** |
 
-按类别（跨 crate 字节）：
+By category (cross-crate bytes):
 
-| 类别 | 跨 crate 字节 |
+| Category | Cross-crate bytes |
 |---|---:|
 | std / core / alloc | 3,882 KiB |
-| 排版引擎与样式（stylo、blitz、html5ever、taffy 等） | 2,623 KiB |
-| 图片解码器（image-webp、zune-jpeg、image、png、gif） | 1,276 KiB |
-| hashbrown / smallvec 等通用容器 | 677 KiB |
-| 字体与文本（read-fonts、skrifa、parley、fontique、harfrust） | 468 KiB |
-| 正则（regex、regex-automata、aho-corasick、memchr） | 221 KiB |
-| 本仓库 workspace crate | 140 KiB |
-| 其余 | 336 KiB |
+| Layout engine and style (stylo, blitz, html5ever, taffy, etc.) | 2,623 KiB |
+| Image decoders (image-webp, zune-jpeg, image, png, gif) | 1,276 KiB |
+| Generic containers such as hashbrown / smallvec | 677 KiB |
+| Fonts and text (read-fonts, skrifa, parley, fontique, harfrust) | 468 KiB |
+| Regex (regex, regex-automata, aho-corasick, memchr) | 221 KiB |
+| Workspace crates in this repository | 140 KiB |
+| Other | 336 KiB |
 
-## 按定义 crate 的明细
+## Breakdown by defining crate
 
-`cross` = 实例落在别的 crate 的字节；`self` = 定义 crate 自己实例化的字节；
-`crates` = 出现该 crate 代码的其他 crate 数。按 `cross` 降序，列到 ≥20 KiB。
+`cross` = bytes instantiated in other crates; `self` = bytes instantiated by
+the defining crate itself; `crates` = number of other crates containing that
+crate's code. Sorted by `cross` descending, showing crates at >=20 KiB.
 
-| 定义 crate | cross | total | self | crates | 主要实例化方（KiB） |
+| Defining crate | cross | total | self | crates | Main instantiators (KiB) |
 |---|---:|---:|---:|---:|---|
 | core | 2908 | 3045 | 138 | 99 | style:891, blitz_dom:537, alloc:242, cre_lib:175, cre_lua:118, usvg:104 |
 | style (stylo) | 1370 | 3028 | 1658 | 15 | core:610, alloc:440, blitz_dom:260, cssparser:23, selectors:13 |
@@ -90,60 +99,73 @@
 | gif | 16 | 22 | 6 | 7 | resvg:6, image:4, cre_book:3 |
 | thin_vec | 15 | 15 | 0 | 4 | style:7, blitz_dom:7 |
 | fontique | 14 | 45 | 32 | 6 | blitz_dom:5, parley:2, parley_engine:2 |
-| zune_core | 13 | 13 | 0 | 7 | 各消费者各 1–2 |
+| zune_core | 13 | 13 | 0 | 7 | 1-2 per consumer |
 | fdeflate | 13 | 32 | 19 | 2 | blitz_dom:7, cre_engine_api:7 |
 | flate2 | 10 | 11 | 1 | 6 | usvg:6, cre_engine_api:2 |
 
-更小的（<10 KiB）：roxmltree、cre_engine_blitz、memchr、cre_pdb、stylo_taffy、
-icu_casemap、rayon_core、data_url、cre_epub、indexmap、regex、lz4_flex、url、kurbo、
-comrak 等，合计约 150 KiB。`comrak` 的 total 是 234 KiB，但几乎全部（231 KiB）在自己
-crate 内，跨 crate 只有 4 KiB。
+Smaller entries (<10 KiB): roxmltree, cre_engine_blitz, memchr,
+cre_pdb, stylo_taffy, icu_casemap, rayon_core, data_url, cre_epub, indexmap,
+regex, lz4_flex, url, kurbo, comrak, etc., about 150 KiB in total. `comrak` has
+a total of 234 KiB, but almost all of it (231 KiB) is inside its own crate;
+only 4 KiB is cross-crate.
 
-## 图片解码器：被复制了多少份
+## Image decoders: how many copies exist
 
-这是“webp 为什么大”的完整答案，也是唯一一组纯粹由重复造成的明显浪费。
+This is the full answer to "why is webp so large", and the only cluster whose
+waste is purely from duplication.
 
-| 格式 | 总字节 | 份数 | 额外副本 | 主要函数（份数，总量/额外） |
+| Format | Total bytes | Copies | Extra copies | Main functions (copies, total/extra) |
 |---|---:|---:|---:|---|
-| image-webp | 634 KiB | 7 | 455 KiB | VP8 解码器 x7（269K/221K）、VP8L lossless x7（197K/164K）、WebP 容器 x6–7 |
-| zune-jpeg | 399 KiB | 7 | 247 KiB | 解码主循环 x6（171K/139K）、YUV/upsample x7（121K/79K） |
-| image（通用层） | 247 KiB | 6 | 144 KiB | ImageReader/解码分发，5 份 × 5 个函数 |
-| png | 98 KiB | 7 | 33 KiB | 解码器/编码器 6–7 份 |
-| gif | 22 KiB | 8 | 9 KiB | 很小，可以忽略 |
-| jpeg-decoder（cre-paint 专用） | 82 KiB | 3 | 7 KiB | cre_paint:45K 一份为主 |
+| image-webp | 634 KiB | 7 | 455 KiB | VP8 decoder x7 (269K/221K), VP8L lossless x7 (197K/164K), WebP container x6-7 |
+| zune-jpeg | 399 KiB | 7 | 247 KiB | decode main loop x6 (171K/139K), YUV/upsample x7 (121K/79K) |
+| image (generic layer) | 247 KiB | 6 | 144 KiB | ImageReader/decode dispatch, 5 copies of each of 5 functions |
+| png | 98 KiB | 7 | 33 KiB | decoder/encoder 6-7 copies |
+| gif | 22 KiB | 8 | 9 KiB | very small, ignorable |
+| jpeg-decoder (cre-paint only) | 82 KiB | 3 | 7 KiB | mostly one copy in cre_paint:45K |
 
-实例化方（image-webp / zune-jpeg 相同）：`image` 自己、`resvg`、`anyrender_svg`、
-`blitz_dom`、`cre_book`、`cre_engine_api`，以及 `image-webp`/`zune-jpeg` 自身。
-`cre_paint` 不在列表里，因为它走的是 `image::load_from_memory`（非泛型入口，代码只
-在 `image` crate 内实例化一次），这是避免副本的正确姿势。
+Instantiators (same for image-webp / zune-jpeg): `image` itself, `resvg`,
+`anyrender_svg`, `blitz_dom`, `cre_book`, `cre_engine_api`, plus
+`image-webp`/`zune-jpeg` themselves. `cre_paint` is not in the list because it
+goes through `image::load_from_memory` (a non-generic entry point, so the code
+is instantiated once inside the `image` crate) - the right way to avoid copies.
 
-## 结论与可选方向
+## Conclusions and options
 
-1. **单态化占 `.text` 的近六成（9.6 MB），其中约四分之一（4.0 MB）是同一形状的
-   重复副本。** 这是 Rust 泛型 + 无 LTO/ICF 的默认结果，不是 bug。
-2. **最大头是 std/core/alloc（3.9 MB）与 stylo/taffy（2.6 MB）**，属于语言与上游
-   架构的固有成本；除非在链接期做 ICF/LTO，否则本地代码改动动不了。
-3. **图片解码器（1.28 MB）是最明确的“可避免”集群**：`image` 的 reader API 对
-   `R: Read` 泛型，每个消费者用自己的 reader 类型各生成一份。我们自己的
-   cre_book / cre_engine_api 各贡献约 130–150 KiB 的副本；把“只取尺寸”的探测收敛到
-   一个非泛型 helper（像 cre_paint 那样走 `load_from_memory` 路径）可去掉 1–2 份。
-4. **字体栈**（read-fonts/skrifa/parley/fontique）跨 crate 约 468 KiB；read-fonts
-   在 8 个 crate 里都有实例，但单份不大。
-5. **本仓库自己的 crate 只贡献 140 KiB**，泛型面很小；没有需要重构的内部 API。
-6. 链接期 ICF 可以把“同形状”副本合并，host 上限约 4 MB；但设备工具链是 GNU ld
-   (bfd)，没有 `--icf`，ThinLTO 只能合并一部分。项目此前已决定不做体积优化
-   （`project_cre_rust_size_pass_reverted`），这里只作为事实记录。
+1. **Monomorphization accounts for nearly 60% of `.text` (9.6 MB), and about a
+   quarter (4.0 MB) of that is duplicate copies of the same shape.** This is
+   the normal result of Rust generics without LTO/ICF, not a bug.
+2. **The largest contributors are std/core/alloc (3.9 MB) and stylo/taffy
+   (2.6 MB)**, inherent to the language and upstream architecture; local code
+   changes cannot reduce them without link-time ICF/LTO.
+3. **Image decoders (1.28 MB) are the clearest avoidable cluster**: `image`'s
+   reader API is generic over `R: Read`, so every consumer generates its own
+   copy for its reader type. Our own cre_book / cre_engine_api contribute
+   about 130-150 KiB of copies each; moving "size only" probes into one
+   non-generic helper (like cre_paint using `load_from_memory`) can remove 1-2
+   copies.
+4. **The font stack** (read-fonts/skrifa/parley/fontique) is about 468 KiB
+   across crates; read-fonts is instantiated in 8 crates, but each copy is
+   small.
+5. **Our own crates contribute only 140 KiB**; the generic surface is small,
+   and no internal API needs redesign.
+6. Link-time ICF could merge same-shape copies, with an upper bound of about
+   4 MB on host; but the device toolchain uses GNU ld (bfd), which has no
+   `--icf`, and ThinLTO only merges part of it. The project previously decided
+   not to do size optimization (`project_cre_rust_size_pass_reverted`), so this
+   is recorded as a fact only.
 
-## 复现
+## Reproduction
 
 ```bash
 cd ~/src/cre-rust
-cargo build --release -p cre-lua           # 生成 target/release/libcre_lua.so
+cargo build --release -p cre-lua           # generates target/release/libcre_lua.so
 cargo metadata --format-version 1 > /tmp/meta.json
-python3 mono_v2.py target/release/libcre_lua.so /tmp/meta.json      # 按 crate
-python3 mono_shapes.py target/release/libcre_lua.so /tmp/meta.json  # 按形状
+python3 mono_v2.py target/release/libcre_lua.so /tmp/meta.json      # by crate
+python3 mono_shapes.py target/release/libcre_lua.so /tmp/meta.json  # by shape
 python3 mono_top.py target/release/libcre_lua.so /tmp/meta.json image_webp zune_jpeg core
 ```
 
-（三个脚本是本次审计用的临时工具，逻辑是解析 v0 mangling：第一个 crate 引用为定义
-crate，最后一个为实例化 crate；去掉尾部实例化引用得到“形状”。）
+(The three scripts are temporary tools used for this audit. Their logic parses
+v0 mangling: the first crate reference is the defining crate and the last is
+the instantiating crate; stripping the trailing instantiating reference gives
+the "shape".)
