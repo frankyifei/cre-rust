@@ -257,6 +257,20 @@ The first run downloads KOReader to `~/.cache/cre-qemu-kindle`. Use
 is ready, for page turns, TOC jumps and timing. See
 [`tools/qemu-kindle/README.md`](tools/qemu-kindle/README.md).
 
+Drive the real x86 KOReader emulator with a temporary probe plugin (long-press
+through `ReaderHighlight:onHold`, image/word hit tests, page screenshots,
+footer page-count convergence, embedded-font toggle and TOC jumps):
+
+```sh
+tools/koreader-emulator-probe/run-probe.sh ~/books/juliet.epub hold 1,2,3,4
+HEADLESS=1 tools/koreader-emulator-probe/run-probe.sh ~/books/juliet.epub pages 1,2,3
+```
+
+Set `KOREADER_DIR` if the checkout is not `$HOME/koreader`; `BUILD=0` skips
+rebuilding the x86 library. See
+[`tools/koreader-emulator-probe/README.md`](tools/koreader-emulator-probe/README.md)
+for modes, environment variables and output.
+
 ### Diagnostic environment variables
 
 | Variable | Effect |
