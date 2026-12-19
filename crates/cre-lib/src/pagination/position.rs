@@ -248,3 +248,76 @@ fn parse_path_segment(segment: &str) -> Result<PathSegment> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn tag() -> impl Strategy<Value = String> {
+        "[A-Za-z][A-Za-z0-9_:-]{0,7}".prop_map(String::from)
+    }
+
+    fn segment() -> impl Strategy<Value = PathSegment> {
+        (tag(), 1u32..=u32::MAX).prop_map(|(tag, index)| PathSegment { tag, index })
+    }
+
+    fn path() -> impl Strategy<Value = Vec<PathSegment>> {
+        prop::collection::vec(segment(), 0..8)
+    }
+
+    fn text_position() -> impl Strategy<Value = TextPosition> {
+        (
+            1u32..=u32::MAX,
+            path(),
+            prop::option::of(1u32..=u32::MAX),
+            any::<u32>(),
+        )
+            .prop_map(
+                |(spine_index, path, text_index, codepoint_offset)| TextPosition {
+                    spine_index,
+                    path,
+                    text_index,
+                    codepoint_offset,
+                    element: false,
+                },
+            )
+    }
+
+    fn element_position() -> impl Strategy<Value = TextPosition> {
+        (1u32..=u32::MAX, prop::collection::vec(segment(), 1..8)).prop_map(|(spine_index, path)| {
+            TextPosition {
+                spine_index,
+                path,
+                text_index: None,
+                codepoint_offset: 0,
+                element: true,
+            }
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn text_positions_round_trip_through_the_xpointer(position in text_position()) {
+            let encoded = position.to_xpointer();
+            let parsed = parse_text_position(&encoded)
+                .unwrap_or_else(|error| panic!("{encoded}: {error}"));
+            prop_assert_eq!(parsed, position);
+        }
+
+        #[test]
+        fn element_positions_round_trip_through_the_xpointer(position in element_position()) {
+            let encoded = position.to_xpointer();
+            let parsed = parse_text_position(&encoded)
+                .unwrap_or_else(|error| panic!("{encoded}: {error}"));
+            prop_assert_eq!(parsed, position);
+        }
+
+        #[test]
+        fn arbitrary_input_never_panics(input in prop::collection::vec(any::<char>(), 0..200)) {
+            let input: String = input.into_iter().collect();
+            let _ = parse_text_position(&input);
+        }
+    }
+}
